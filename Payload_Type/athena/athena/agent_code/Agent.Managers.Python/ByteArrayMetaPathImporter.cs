@@ -1,71 +1,76 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.IO.Compression;
 using System.Reflection;
-using ComponentAce.Compression.Libs.ZLib;
 using IronPython.Runtime;
 using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
-using IronPython.Zlib;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
-using static IronPython.Modules._ast;
 
 namespace IronPython.Modules
 {
     /// <summary>
-    /// Implementes a resource-based meta_path importer as described in PEP 302.
+    /// Implements a resource-based meta_path importer as described in PEP 302.
     /// </summary>
     [PythonType]
     public class ByteArrayMetaPathImporter
     {
         private readonly PackedByteLoader _loader;
-        private readonly IDictionary<string, PackedResourceInfo> _unpackedLibrary;
-        private readonly IDictionary<string, PackedResourceInfo[]> _unpackedModules;
-        private readonly string _unpackingError;
+        private readonly IDictionary<string, string> _unpackedLibrary;
+        private readonly string? _unpackingError;
 
-        private static readonly Dictionary<string, ModuleCodeType> SearchOrder;
+        private static readonly Dictionary<string, ModuleCodeType> SearchOrder = new()
+        {
+            { Path.DirectorySeparatorChar + "__init__.py", ModuleCodeType.Package | ModuleCodeType.Source },
+            { ".py", ModuleCodeType.Source },
+        };
 
         [Flags]
         private enum ModuleCodeType
         {
             Source = 0,
-            //ByteCode,
-            Package,
-        }
-
-        static ByteArrayMetaPathImporter()
-        {
-            // we currently don't support bytecode, so just include the source versions.
-            SearchOrder = new Dictionary<string, ModuleCodeType> {
-                                                                     {
-                                                                         Path.DirectorySeparatorChar + "__init__.py",
-                                                                         ModuleCodeType.Package |
-                                                                         ModuleCodeType.Source
-                                                                         },
-                                                                     {".py", ModuleCodeType.Source},
-                                                                 };
+            Package = 1,
         }
 
         /// <summary>
-        /// Instantiates a new meta_path importer using an embedded ZIP resource file.
+        /// Instantiates a new meta_path importer using an in-memory ZIP archive.
         /// </summary>
-        /// <param name="fromBytes"></param>
-        /// 
-
+        /// <param name="fromBytes">Raw ZIP archive bytes.</param>
         public ByteArrayMetaPathImporter(byte[] fromBytes)
         {
             _loader = new PackedByteLoader(fromBytes);
 
-            if (_loader.LoadZipDirectory(out _unpackedLibrary, out _unpackedModules,
-                                         out _unpackingError))
+            if (_loader.LoadZipDirectory(out IDictionary<string, string>? library, out _unpackingError) && library is not null)
+            {
+                _unpackedLibrary = library;
                 return;
+            }
 
-            _unpackedLibrary = new Dictionary<string, PackedResourceInfo>();
-            _unpackedModules = new Dictionary<string, PackedResourceInfo[]>();
-            if (!String.IsNullOrEmpty(_unpackingError))
-                throw MakeError("meta_path importer initialization error: {0}", _unpackingError);
+            _unpackedLibrary = new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        private ByteArrayMetaPathImporter(PackedByteLoader loader, IDictionary<string, string> unpackedLibrary)
+        {
+            _loader = loader;
+            _unpackedLibrary = unpackedLibrary;
+            _unpackingError = null;
+        }
+
+        internal bool IsValid => string.IsNullOrEmpty(_unpackingError);
+
+        internal static bool TryCreate(byte[] fromBytes, out ByteArrayMetaPathImporter? importer)
+        {
+            var loader = new PackedByteLoader(fromBytes);
+            if (!loader.LoadZipDirectory(out IDictionary<string, string>? library, out _) || library is null)
+            {
+                importer = null;
+                return false;
+            }
+
+            importer = new ByteArrayMetaPathImporter(loader, library);
+            return true;
         }
 
         [Documentation(
@@ -77,16 +82,23 @@ instance itself if the module was found, or None if it wasn't.
 The optional 'path' argument is ignored -- it's there for compatibility
 with the importer protocol."
             )]
-        public object find_module(CodeContext /*!*/ context, string fullname, params object[] args)
+        public object? find_module(CodeContext context, string fullname, params object[] args)
         {
-            var packedName = MakeFilename(fullname);
-
-            foreach (var entry in SearchOrder)
+            string packedName = MakeFilename(fullname);
+            if (string.IsNullOrEmpty(packedName))
             {
-                var temp = packedName + entry.Key;
-                if (_unpackedLibrary.ContainsKey(temp))
-                    return this;
+                return null;
             }
+
+            foreach (KeyValuePair<string, ModuleCodeType> entry in SearchOrder)
+            {
+                string temp = packedName + entry.Key;
+                if (_unpackedLibrary.ContainsKey(temp))
+                {
+                    return this;
+                }
+            }
+
             return null;
         }
 
@@ -95,46 +107,50 @@ with the importer protocol."
 
 Load the module specified by 'fullname'. 'fullname' must be the
 fully qualified (dotted) module name. It returns the imported
-module, or raises ResourceImportError if it wasn't found."
+module, or raises ImportError if it wasn't found."
             )]
-        public object load_module(CodeContext /*!*/ context, string fullname)
+        public object? load_module(CodeContext context, string fullname)
         {
             PythonContext langContext = context.LanguageContext;
-            IDictionary<object, object> modules = (IDictionary<object, object>)typeof(PythonContext).GetProperty("SystemStateModules", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(langContext);
+            var modules = typeof(PythonContext)
+                .GetProperty("SystemStateModules", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(langContext) as IDictionary<object, object>;
 
-            if (modules.TryGetValue(fullname, out var module))
-                return module;
-
-            bool ispackage;
-            string modpath;
-            var code = GetModuleCode(context, fullname, out ispackage, out modpath);
-            if (code == null)
+            if (modules is null)
+            {
                 return null;
+            }
 
-            var pythonContext = context.LanguageContext;
-            ScriptCode script;
-            CustomMemoryStreamContentProvider provider = new CustomMemoryStreamContentProvider(pythonContext, code, modpath);
-            dynamic mod = pythonContext.CompileModule(modpath, fullname,
-                                                  new SourceUnit(pythonContext,
-                                                                 provider,
-                                                                 modpath, SourceCodeKind.File),
-                                                  ModuleOptions.None, out script);
-            //Might need to add this to my obfuscar.xml to support obfuscation:
-            //<SkipNamespace name="IronPython.Modules" />
+            if (modules.TryGetValue(fullname, out object? module))
+            {
+                return module;
+            }
+
+            byte[]? code = GetModuleCode(fullname, out bool ispackage, out string modpath);
+            if (code is null)
+            {
+                return null;
+            }
+
+            var provider = new CustomMemoryStreamContentProvider(langContext, code, modpath);
+            dynamic mod = langContext.CompileModule(
+                modpath,
+                fullname,
+                new SourceUnit(langContext, provider, modpath, SourceCodeKind.File),
+                ModuleOptions.None,
+                out ScriptCode script);
+
+            // Might need to add this to obfuscar.xml to support obfuscation:
+            // <SkipNamespace name="IronPython.Modules" />
             var dict = mod.__dict__;
-            // we do these here because we don't want CompileModule to initialize the module until we've set 
-            // up some additional stuff
             dict.Add("__name__", fullname);
             dict.Add("__loader__", this);
-            // ReSharper disable AssignNullToNotNullAttribute
             dict.Add("__package__", null);
-            // ReSharper restore AssignNullToNotNullAttribute
             dict.Add("__file__", "<resource>");
 
             if (ispackage)
             {
-                var pkgpath = new PythonList();
-                dict.Add("__path__", pkgpath);
+                dict.Add("__path__", new PythonList());
             }
 
             modules.Add(fullname, mod);
@@ -147,115 +163,71 @@ module, or raises ResourceImportError if it wasn't found."
                 modules.Remove(fullname);
                 throw;
             }
+
             return mod;
         }
 
-        private byte[] GetModuleCode(CodeContext /*!*/ context, string fullname, out bool ispackage,
-                                     out string modpath)
+        private byte[]? GetModuleCode(string fullname, out bool ispackage, out string modpath)
         {
-            var path = MakeFilename(fullname);
+            string path = MakeFilename(fullname);
             ispackage = false;
             modpath = string.Empty;
 
-            if (String.IsNullOrEmpty(path))
-                return null;
-
-            foreach (var entry in SearchOrder)
+            if (string.IsNullOrEmpty(path))
             {
-                var temp = path + entry.Key;
-                if (!_unpackedLibrary.ContainsKey(temp))
-                    continue;
+                return null;
+            }
 
-                var tocEntry = _unpackedLibrary[temp];
-                ispackage = (entry.Value & ModuleCodeType.Package) == ModuleCodeType.Package;
-
-                // we currently don't support bytecode modules, so we don't check
-                // the time of the bytecode file vs. the time of the source file.
-                byte[] code = GetCodeFromData(context, false, tocEntry);
-                if (code == null)
+            foreach (KeyValuePair<string, ModuleCodeType> entry in SearchOrder)
+            {
+                string temp = path + entry.Key;
+                if (!_unpackedLibrary.TryGetValue(temp, out string? rawEntryName))
                 {
                     continue;
                 }
-                modpath = tocEntry.FullName;
+
+                ispackage = (entry.Value & ModuleCodeType.Package) == ModuleCodeType.Package;
+                byte[]? code = GetData(rawEntryName);
+                if (code is null)
+                {
+                    continue;
+                }
+
+                modpath = temp;
                 return code;
             }
+
             throw MakeError("can't find module '{0}'", fullname);
         }
 
-        private byte[] GetCodeFromData(CodeContext /*!*/ context, bool isbytecode, PackedResourceInfo tocEntry)
+        private byte[] GetData(string rawEntryName)
         {
-            byte[] data = GetData(tocEntry);
-            byte[] code = null;
-
-            if (data != null)
+            if (!_loader.GetData(rawEntryName, out byte[]? result, out string? unpackingError) || result is null)
             {
-                if (isbytecode)
-                {
-                    // would put in code to unmarshal the bytecode here...                                     
-                }
-                else
-                {
-                    code = data;
-                }
+                throw MakeError(unpackingError ?? "Failed to read ZIP entry.");
             }
-            return code;
-        }
 
-        private byte[] GetData(PackedResourceInfo tocEntry)
-        {
-            string unpackingError;
-            byte[] result;
-            if (!_loader.GetData(tocEntry, out result, out unpackingError))
-                throw MakeError(unpackingError);
             return result;
         }
 
         private static Exception MakeError(params object[] args)
         {
-            return IronPython.Runtime.Operations.PythonOps.CreateThrowable(PythonExceptions.ImportError, args);
+            return PythonOps.CreateThrowable(PythonExceptions.ImportError, args);
         }
 
         private static string MakeFilename(string name)
         {
+            if (string.IsNullOrEmpty(name))
+            {
+                return string.Empty;
+            }
+
             return name.Replace('.', Path.DirectorySeparatorChar);
         }
 
-        private struct PackedResourceInfo
-        {
-            private int _fileSize;
-
-            public string FullName;
-            public int Compress;
-            public int DataSize;
-            public int FileOffset;
-
-            public static PackedResourceInfo Create(string fullName, int compress,
-                                                    int dataSize, int fileSize, int fileOffset)
-            {
-                PackedResourceInfo result;
-                result.FullName = fullName;
-                result.Compress = compress;
-                result.DataSize = dataSize;
-                result._fileSize = fileSize;
-                result.FileOffset = fileOffset;
-                return result;
-            }
-
-#if DEBUG
-            public override string ToString()
-            {
-                var sizeDesc = String.Format("{0} bytes", _fileSize);
-                if (Convert.ToDouble(_fileSize) / 1024.0 > 1.0)
-                    sizeDesc = String.Format("{0} KB", Math.Round(Convert.ToDouble(_fileSize) / 1024.0, 1));
-                return String.Format("{0} ({1})", FullName, sizeDesc);
-            }
-#endif
-        }
-
-        private class PackedByteLoader
+        private sealed class PackedByteLoader
         {
             private readonly byte[] _zipBytes;
-            private const int MaxPathLen = 256;
 
             public PackedByteLoader(byte[] zipBytes)
             {
@@ -263,237 +235,86 @@ module, or raises ResourceImportError if it wasn't found."
             }
 
             public bool LoadZipDirectory(
-                out IDictionary<string, PackedResourceInfo> files,
-                out IDictionary<string, PackedResourceInfo[]> modules,
-                out string unpackingError)
+                out IDictionary<string, string>? files,
+                out string? unpackingError)
             {
-                if (!ReadZipDirectory(out files, out unpackingError))
+                files = null;
+                unpackingError = null;
+
+                if (_zipBytes is null || _zipBytes.Length == 0)
                 {
-                    modules = null;
+                    unpackingError = "Can't read ZIP resource: Empty Resource.";
                     return false;
                 }
 
                 try
                 {
-                    var parsedSources =
-                        from entry in files.Values
-                        let isPyFile = entry.FullName.EndsWith(".py", StringComparison.OrdinalIgnoreCase)
-                        where isPyFile
-                        let name = entry.FullName.Substring(0, entry.FullName.Length - 3)
-                        let dottedName = name.Replace('\\', '.').Replace('/', '.')
-                        let lineage = dottedName.Split('.')
-                        let fileName = lineage.Last()
-                        let path = lineage.Take(lineage.Length - 1).ToArray()
-                        orderby fileName
-                        select new
+                    using var stream = new MemoryStream(_zipBytes, writable: false);
+                    using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+
+                    var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name))
                         {
-                            name = fileName,
-                            path,
-                            dottedPath = String.Join(".", path),
-                            entry
-                        };
-                    var moduleContents =
-                        from source in parsedSources
-                        orderby source.dottedPath
-                        group source by source.dottedPath
-                        into moduleGroup
-                        select new
-                        {
-                            moduleGroup.Key,
-                            Items = moduleGroup.Select(item => item.entry).ToArray()
-                        };
-                    modules = moduleContents.ToDictionary(
-                        moduleGroup => moduleGroup.Key,
-                        moduleGroup => moduleGroup.Items);
+                            continue;
+                        }
+
+                        string normalizedName = NormalizeEntryName(entry.FullName);
+                        entries[normalizedName] = entry.FullName;
+                    }
+
+                    files = entries;
                     return true;
                 }
                 catch (Exception exception)
                 {
-                    files = null;
-                    modules = null;
-                    unpackingError = String.Format("{0}: {1}", exception.GetType().Name, exception.Message);
+                    unpackingError = $"{exception.GetType().Name}: {exception.Message}";
                     return false;
                 }
             }
 
-            private Stream GetZipArchive()
+            public bool GetData(string rawEntryName, out byte[]? result, out string? unpackingError)
             {
-                return new MemoryStream(this._zipBytes);
-            }
-
-            private bool ReadZipDirectory(out IDictionary<string, PackedResourceInfo> result,
-                                          out string unpackingError)
-            {
-                unpackingError = null;
                 result = null;
+                unpackingError = null;
+
+                if (_zipBytes is null || _zipBytes.Length == 0)
+                {
+                    unpackingError = "Resource not found.";
+                    return false;
+                }
+
                 try
                 {
-                    var stream = GetZipArchive();
-                    if (stream == null)
+                    using var stream = new MemoryStream(_zipBytes, writable: false);
+                    using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+
+                    ZipArchiveEntry? entry = archive.GetEntry(rawEntryName);
+                    if (entry is null)
                     {
-                        unpackingError = "Resource not found.";
+                        unpackingError = $"Entry '{rawEntryName}' not found in ZIP resource.";
                         return false;
                     }
-                    using (var reader = new BinaryReader(stream))
-                    {
-                        if (reader.BaseStream.Length < 2)
-                        {
-                            unpackingError = "Can't read ZIP resource: Empty Resource.";
-                            return false;
-                        }
 
-                        var endofCentralDir = new byte[22];
-
-                        reader.BaseStream.Seek(-22, SeekOrigin.End);
-                        var headerPosition = (int)reader.BaseStream.Position;
-                        if (reader.Read(endofCentralDir, 0, 22) != 22)
-                        {
-                            unpackingError = "Can't read ZIP resource: Invalid ZIP Directory.";
-                            return false;
-                        }
-
-                        if (BitConverter.ToUInt32(endofCentralDir, 0) != 0x06054B50)
-                        {
-                            // Bad: End of Central Dir signature
-                            unpackingError = "Can't read ZIP resource: Not a ZIP file.";
-                            return false;
-                        }
-
-                        var headerSize = BitConverter.ToInt32(endofCentralDir, 12);
-                        var headerOffset = BitConverter.ToInt32(endofCentralDir, 16);
-                        var arcOffset = headerPosition - headerOffset - headerSize;
-                        headerOffset += arcOffset;
-                        var directoryEntries = ReadZipDirectory(reader, headerOffset, arcOffset);
-                        result = directoryEntries
-                            .OrderBy(entry => entry.FullName)
-                            .ToDictionary(entry => entry.FullName);
-                        return true;
-                    }
+                    using Stream entryStream = entry.Open();
+                    using var output = new MemoryStream();
+                    entryStream.CopyTo(output);
+                    result = output.ToArray();
+                    return true;
                 }
                 catch (Exception exception)
                 {
-                    unpackingError = String.Format("{0}: {1}", exception.GetType().Name, exception.Message);
+                    unpackingError = $"{exception.GetType().Name}: {exception.Message}";
                     return false;
                 }
             }
 
-            private static IEnumerable<PackedResourceInfo> ReadZipDirectory(BinaryReader reader, int headerOffset,
-                                                                            int arcoffset)
+            private static string NormalizeEntryName(string fullName)
             {
-                while (true)
-                {
-                    var name = string.Empty;
-                    reader.BaseStream.Seek(headerOffset, SeekOrigin.Begin); // Start of file header
-                    int l = reader.ReadInt32();
-                    if (l != 0x02014B50)
-                    {
-                        break; // Bad: Central Dir File Header
-                    }
-                    reader.BaseStream.Seek(headerOffset + 10, SeekOrigin.Begin);
-                    var compress = reader.ReadInt16();
-                    /*var time =*/
-                    reader.ReadInt16();
-                    /*var date =*/
-                    reader.ReadInt16();
-                    /*var crc =*/
-                    reader.ReadInt32();
-                    var dataSize = reader.ReadInt32();
-                    var fileSize = reader.ReadInt32();
-                    var nameSize = reader.ReadInt16();
-                    var headerSize = 46 + nameSize +
-                                     reader.ReadInt16() +
-                                     reader.ReadInt16();
-
-                    reader.BaseStream.Seek(headerOffset + 42, SeekOrigin.Begin);
-                    var fileOffset = reader.ReadInt32() + arcoffset;
-                    if (nameSize > MaxPathLen)
-                        nameSize = MaxPathLen;
-
-                    for (int i = 0; i < nameSize; i++)
-                    {
-                        char c = reader.ReadChar();
-                        if (c == '/')
-                            c = Path.DirectorySeparatorChar;
-                        name += c;
-                    }
-                    headerOffset += headerSize;
-
-                    yield return
-                        PackedResourceInfo.Create(name, compress, dataSize, fileSize, fileOffset);
-                }
-            }
-
-            public bool GetData(PackedResourceInfo tocEntry, out byte[] result, out string unpackingError)
-            {
-                unpackingError = null;
-                result = null;
-                var fileOffset = tocEntry.FileOffset;
-                var dataSize = tocEntry.DataSize;
-                var compress = tocEntry.Compress;
-                try
-                {
-                    var stream = GetZipArchive();
-                    if (stream == null)
-                    {
-                        unpackingError = "Resource not found.";
-                        return false;
-                    }
-                    using (var reader = new BinaryReader(stream))
-                    {
-                        // Check to make sure the local file header is correct
-                        reader.BaseStream.Seek(fileOffset, SeekOrigin.Begin);
-                        var l = reader.ReadInt32();
-                        if (l != 0x04034B50)
-                        {
-                            // Bad: Local File Header
-                            unpackingError = "Bad local file header in ZIP resource.";
-                            return false;
-                        }
-                        reader.BaseStream.Seek(fileOffset + 26, SeekOrigin.Begin);
-                        l = 30 + reader.ReadInt16() + reader.ReadInt16(); // local header size
-                        fileOffset += l; // start of file data
-
-                        reader.BaseStream.Seek(fileOffset, SeekOrigin.Begin);
-                        byte[] rawData;
-                        try
-                        {
-                            rawData = reader.ReadBytes(compress == 0 ? dataSize : dataSize + 1);
-                        }
-                        catch
-                        {
-                            unpackingError = "Can't read data";
-                            return false;
-                        }
-
-                        if (compress != 0)
-                        {
-                            rawData[dataSize] = (byte)'Z';
-                        }
-
-
-
-                        Assembly assembly = Assembly.GetAssembly(typeof(IronPython.Zlib.ZlibModule));
-                        Type internalType = assembly.GetType("IronPython.Zlib.ZlibModule");
-                        MethodInfo methodInfo = internalType.GetMethod("Decompress", BindingFlags.NonPublic | BindingFlags.Static);
-
-                        if (methodInfo == null)
-                        {
-                            throw new Exception("Failed to find method.");
-                        }
-
-                        int wbits = -15; // assuming a default value for wbits
-                        int bufsize = 1024; // assuming a default value for bufsize
-                        byte[] decompressedData = (byte[])result;
-                        // Now you can use the decompressedData as needed
-                        result = compress == 0 ? rawData : (byte[])methodInfo.Invoke(null, new object[] { rawData, wbits, bufsize });
-                        return true;
-                    }
-                }
-                catch (Exception exception)
-                {
-                    unpackingError = String.Format("{0}: {1}", exception.GetType().Name, exception.Message);
-                    return false;
-                }
+                return fullName
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .Replace('\\', Path.DirectorySeparatorChar);
             }
         }
     }

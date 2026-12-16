@@ -1,8 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.plugin_utilities import *
-from .athena_utils.bof_utilities import *
-import json
+from .athena_utils.plugin_utilities import SubtaskCommandBase
 
 # create a class that extends TaskArguments class that will supply all the arguments needed for this command
 class DsConnectArguments(TaskArguments):
@@ -79,7 +77,7 @@ class DsConnectArguments(TaskArguments):
 
 
 # this is information about the command itself
-class DsConnectCommand(CommandBase):
+class DsConnectCommand(SubtaskCommandBase):
     cmd = "ds-connect"
     needs_admin = False
     script_only = True
@@ -97,28 +95,20 @@ class DsConnectCommand(CommandBase):
     attackmapping = []
     attributes = CommandAttributes(
     )
-    completion_functions = {"command_callback": default_completion_callback}
+
     # this function is called after all of your arguments have been parsed and validated that each "required" parameter has a non-None value
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        createSubtaskMessage = MythicRPCTaskCreateSubtaskMessage(taskData.Task.ID, 
-                                                                    CommandName="ds", 
-                                                                    Token=taskData.Task.TokenID,
-                                                                    SubtaskCallbackFunction="command_callback",
-                                                                    Params=json.dumps(
-                                                                    {"action": "connect", 
-                                                                        "username": taskData.args.get_arg("username"),
-                                                                        "password": taskData.args.get_arg("password"),
-                                                                        "domain": taskData.args.get_arg("domain"),
-                                                                        "server": taskData.args.get_arg("server"),})
-                                                                        )
-        subtask = await SendMythicRPCTaskCreateSubtask(createSubtaskMessage)
-
-
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
+        return await self.create_subtask(
+            taskData,
+            command_name="ds",
+            params={
+                "action": "connect",
+                "username": taskData.args.get_arg("username"),
+                "password": taskData.args.get_arg("password"),
+                "domain": taskData.args.get_arg("domain"),
+                "server": taskData.args.get_arg("server"),
+            },
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

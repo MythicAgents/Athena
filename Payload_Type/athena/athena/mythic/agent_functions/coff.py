@@ -200,7 +200,7 @@ class CoffCommand(CommandBase):
                     "int32": generate32bitInt,
                     "string": generateString,
                     "wchar": generateWString,
-                    "base64": generateBinary,
+                    "base64": generateBinaryFromBase64,
                 }
 
                 # Generate and serialize arguments

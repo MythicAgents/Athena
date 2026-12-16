@@ -25,25 +25,42 @@ namespace Agent
     public class Plugin : IFilePlugin
     {
         public string Name => "download";
+        private const int StatusBarWidth = 50;
         private IMessageManager messageManager { get; set; }
         private ILogger logger { get; set; }
         private ITokenManager tokenManager { get; set; }
         private IAgentConfig config { get; set; }
         private ConcurrentDictionary<string, ServerDownloadJob> downloadJobs { get; set; }
-        private Dictionary<string, FileStream> _streams { get; set; }
+        private ConcurrentDictionary<string, FileStream> _streams { get; set; }
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
             this.messageManager = messageManager;
             this.logger = logger;
             this.downloadJobs = new ConcurrentDictionary<string, ServerDownloadJob>();
-            this._streams = new Dictionary<string, FileStream>();
+            this._streams = new ConcurrentDictionary<string, FileStream>();
             this.tokenManager = tokenManager;
             this.config = config;
         }
 
         public async Task Execute(ServerJob job)
         {
-            DownloadArgs args = JsonSerializer.Deserialize<DownloadArgs>(job.task.parameters);
+            DownloadArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<DownloadArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.AddTaskResponse(new DownloadTaskResponse
+                {
+                    status = "error",
+                    user_output = e.Message,
+                    completed = true,
+                    task_id = job.task.id
+                }.ToJson());
+                return;
+            }
+
             string message = string.Empty;
 
             //Validate params
@@ -52,7 +69,7 @@ namespace Agent
                 messageManager.AddTaskResponse(new DownloadTaskResponse
                 {
                     status = "error",
-                    user_output = message,
+                    user_output = string.IsNullOrEmpty(message) ? "Invalid parameters" : message,
                     completed = true,
                     task_id = job.task.id
                 }.ToJson());
@@ -66,7 +83,7 @@ namespace Agent
             downloadJob.total_chunks = GetTotalChunks(downloadJob);
 
             //Something went wrong
-            if (downloadJob.total_chunks == 0)
+            if (downloadJob.total_chunks <= 0)
             {
                 messageManager.AddTaskResponse(new DownloadTaskResponse
                 {
@@ -82,7 +99,20 @@ namespace Agent
             //Add our file stream to the tracker
             try
             {
-                _streams.Add(job.task.id, new FileStream(downloadJob.path, FileMode.Open, FileAccess.Read));
+                FileStream stream = new FileStream(downloadJob.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (!_streams.TryAdd(job.task.id, stream))
+                {
+                    stream.Dispose();
+                    messageManager.AddTaskResponse(new DownloadTaskResponse
+                    {
+                        status = "error",
+                        user_output = "Failed to register download stream.",
+                        completed = true,
+                        task_id = job.task.id
+                    }.ToJson());
+                    this.CompleteDownloadJob(job.task.id);
+                    return;
+                }
             }
             catch (Exception e)
             {
@@ -127,7 +157,12 @@ namespace Agent
         public async Task HandleNextMessage(ServerTaskingResponse response)
         {
             // Get the associated download job
-            ServerDownloadJob downloadJob = GetJob(response.task_id);
+            ServerDownloadJob? downloadJob = GetJob(response.task_id);
+            if (downloadJob is null)
+            {
+                messageManager.WriteLine("Failed to get download job.", response.task_id, true, "error");
+                return;
+            }
 
             // Handle cancellation or server error
             if (response.status != "success" || downloadJob.cancellationtokensource.IsCancellationRequested)
@@ -204,6 +239,11 @@ namespace Agent
         /// <param name="job">Download job that's being tracked</param>
         private int GetTotalChunks(ServerDownloadJob job)
         {
+            if (job.chunk_size <= 0)
+            {
+                return 0;
+            }
+
             try
             {
                 var fi = new FileInfo(job.path);
@@ -220,13 +260,11 @@ namespace Agent
         /// <param name="task_id">The task ID of the download job to complete</param>
         public void CompleteDownloadJob(string task_id)
         {
-            downloadJobs.Remove(task_id, out _);
+            downloadJobs.TryRemove(task_id, out _);
 
-            if (_streams.ContainsKey(task_id) && _streams[task_id] is not null)
+            if (_streams.TryRemove(task_id, out var stream) && stream is not null)
             {
-                _streams[task_id].Close();
-                _streams[task_id].Dispose();
-                _streams.Remove(task_id);
+                stream.Dispose();
             }
             this.messageManager.CompleteJob(task_id);
         }
@@ -238,7 +276,7 @@ namespace Agent
         {
             chunk = string.Empty;
 
-            if (!_streams.TryGetValue(job.task.id, out var stream))
+            if (!_streams.TryGetValue(job.task.id, out var stream) || stream is null)
             {
                 chunk = "No stream available.";
                 return false;
@@ -246,8 +284,9 @@ namespace Agent
 
             try
             {
-                long totalBytesRead = job.chunk_size * (job.chunk_num - 1);
-                long remainingBytes = new FileInfo(job.path).Length - totalBytesRead;
+                long streamLength = stream.Length;
+                long totalBytesRead = (long)job.chunk_size * (job.chunk_num - 1);
+                long remainingBytes = streamLength - totalBytesRead;
 
                 // Determine the buffer size based on remaining bytes.
                 int bufferSize = (int)Math.Min(job.chunk_size, remainingBytes);
@@ -265,10 +304,10 @@ namespace Agent
                 job.bytesRead += bytesRead;
 
                 // Encode the chunk to Base64.
-                chunk = Misc.Base64Encode(buffer);
+                chunk = Convert.ToBase64String(buffer, 0, bytesRead);
 
                 // Mark job as complete if all bytes are read.
-                if (job.bytesRead >= new FileInfo(job.path).Length)
+                if (job.bytesRead >= streamLength)
                 {
                     job.complete = true;
                 }
@@ -288,16 +327,15 @@ namespace Agent
         /// Get a download job by ID
         /// </summary>
         /// <param name="task_id">ID of the download job</param>
-        public ServerDownloadJob GetJob(string task_id)
+        public ServerDownloadJob? GetJob(string task_id)
         {
-            return downloadJobs[task_id];
+            return downloadJobs.TryGetValue(task_id, out var job) ? job : null;
         }
         string GetStatusBar(int chunk_num, int total_chunks)
         {
-            int barWidth = 50; // Width of the status bar in characters
-            double progress = (double)chunk_num / total_chunks;
-            int filledBars = (int)(progress * barWidth);
-            int emptyBars = barWidth - filledBars;
+            double progress = total_chunks > 0 ? Math.Clamp((double)chunk_num / total_chunks, 0.0, 1.0) : 0.0;
+            int filledBars = (int)(progress * StatusBarWidth);
+            int emptyBars = StatusBarWidth - filledBars;
 
             string bar = new string('#', filledBars) + new string('-', emptyBars);
             return $"[{bar}] {progress:P0}"; // \r overwrites the current line

@@ -3,106 +3,101 @@ using IronPython.Hosting;
 using IronPython.Modules;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Hosting;
-using System.IO;
 using System.Text;
 
 namespace Agent.Managers
 {
     public class PythonManager : IPythonManager
     {
-        List<byte[]> loaded_libraries = new List<byte[]>();
-        dynamic? _runtime;
-        public PythonManager()
-        {
-            _runtime = IronPython.Hosting.Python.CreateRuntime();
-        }
+        private readonly object _libLock = new();
+        private readonly List<byte[]> loaded_libraries = new();
 
         public string ExecuteScript(string script, string[] args)
         {
-
-            if (_runtime is null)
+            if (string.IsNullOrEmpty(script))
             {
-                return "Not Initialized.";
+                return string.Empty;
             }
+
+            ScriptRuntime? runtime = null;
+            using var stdOut = new MemoryStream();
 
             try
             {
-                MemoryStream stdOut = new MemoryStream();
-                var runtime = IronPython.Hosting.Python.CreateRuntime();
+                runtime = IronPython.Hosting.Python.CreateRuntime();
 
-                runtime.IO.SetErrorOutput(stdOut, Encoding.ASCII);
-                runtime.IO.SetOutput(stdOut, Encoding.ASCII);
+                runtime.IO.SetErrorOutput(stdOut, Encoding.UTF8);
+                runtime.IO.SetOutput(stdOut, Encoding.UTF8);
 
-                var engine = IronPython.Hosting.Python.GetEngine(runtime);
-                var sysScope = engine.GetSysModule();
-                var metaPath = sysScope.GetVariable("meta_path");
-                //MemoryStream stdOut = new MemoryStream();
-                //ScriptScope engine = IronPython.Hosting.Python.GetEngine(_runtime);
-                //_runtime.IO.SetErrorOutput(stdOut, Encoding.ASCII);
-                //_runtime.IO.SetOutput(stdOut, Encoding.ASCII);
-                //var runtime = engine.IO.SetOutput(stdOut, Encoding.Default);
-                //IronPython.Hosting.Python.GetSysModule(engine);
-                //var sysScope = engine.Get
-                //var sysScope = engine.GetSysModule();
-                //var scope = engine.CreateScope();
-                //var metaPath = engine.GetVariable("meta_path");
+                ScriptEngine engine = IronPython.Hosting.Python.GetEngine(runtime);
+                ScriptScope sysScope = engine.GetSysModule();
+                dynamic metaPath = sysScope.GetVariable("meta_path");
 
-                foreach (var lib in loaded_libraries)
+                byte[][] libraries;
+                lock (_libLock)
                 {
-                    try
+                    libraries = loaded_libraries.ToArray();
+                }
+
+                foreach (byte[] lib in libraries)
+                {
+                    if (ByteArrayMetaPathImporter.TryCreate(lib, out ByteArrayMetaPathImporter? importer) && importer is not null)
                     {
-                        var importer = new ByteArrayMetaPathImporter(lib);
                         metaPath.Add(importer);
                     }
-                    catch
-                    {
-                    }
                 }
+
                 sysScope.SetVariable("meta_path", metaPath);
-                sysScope.SetVariable("argv", args);
-                //engine.SetVariable("meta_path", metaPath);
-                //engine.SetVariable("argv", args);
-                //engine.argv = args;
+                sysScope.SetVariable("argv", args ?? Array.Empty<string>());
+
                 ScriptSource ss = engine.CreateScriptSourceFromString(script, SourceCodeKind.AutoDetect);
-                //ScriptSource ss = engine.CreateScriptSourceFromString(script, SourceCodeKind.AutoDetect);
                 ss.Execute();
 
-                return Encoding.ASCII.GetString(stdOut.ToArray());
+                return Encoding.UTF8.GetString(stdOut.ToArray());
             }
             catch (Exception e)
             {
                 return "Error executing python: " + Environment.NewLine + e.ToString();
             }
+            finally
+            {
+                try
+                {
+                    runtime?.Shutdown();
+                }
+                catch
+                {
+                }
+            }
         }
 
         public Task<string> ExecuteScriptAsync(string[] args, string script)
         {
-            throw new NotImplementedException();
+            return Task.Run(() => ExecuteScript(script, args));
         }
 
         public bool LoadPyLib(byte[] bytes)
         {
-            loaded_libraries.Add(bytes);
-            //if(_metaPath is null || _sysScope is null)
-            //{
-            //    return false;
-            //}
+            if (bytes is null || bytes.Length == 0)
+            {
+                return false;
+            }
 
-            //try
-            //{
-            //    var importer = new ByteArrayMetaPathImporter(bytes);
-            //    _metaPath.Add(importer);
-            //    _sysScope.SetVariable("meta_path", _metaPath);
-            //}
-            //catch
-            //{
-            //    return false;
-            //}
+            lock (_libLock)
+            {
+                loaded_libraries.Add(bytes);
+            }
+
             return true;
         }
+
         public bool ClearPyLib()
         {
-            loaded_libraries.Clear();
+            lock (_libLock)
+            {
+                loaded_libraries.Clear();
+            }
+
             return true;
         }
     }

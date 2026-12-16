@@ -1,6 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
 class NidhoggEnableEtwTiArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -13,7 +12,7 @@ class NidhoggEnableEtwTiArguments(TaskArguments):
             if self.command_line[0] == "{":
                 self.load_args_from_json_string(self.command_line)
 
-class NidhoggEnableEtwTiCommand(CoffCommandBase):
+class NidhoggEnableEtwTiCommand(NidhoggCommandBase):
     cmd = "nidhogg-enableetwti"
     needs_admin = False
     help_cmd = """nidhogg-enableetwti -path HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\test -value testvalue"""
@@ -30,23 +29,7 @@ class NidhoggEnableEtwTiCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "enableetwti",
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
+        return await self.dispatch_nidhogg(taskData, "enableetwti")
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

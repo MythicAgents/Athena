@@ -17,25 +17,22 @@ namespace http_server
 
         public bool Validate()
         {
-            try
-            {
-                switch (this.action.ToLower())
-                {
-                    case "":
-                        return false;
-                    case "start":
-                        return this.port > 0 ? true : false;
-                    case "host":
-                        return (!String.IsNullOrEmpty(this.fileContents) && !String.IsNullOrEmpty(this.fileName));
-                    case "list":
-                        return true;
-                    default:
-                        return false;
-                }
-            }
-            catch
+            if (string.IsNullOrEmpty(this.action))
             {
                 return false;
+            }
+
+            switch (this.action.ToLower())
+            {
+                case "start":
+                    return this.port > 0;
+                case "host":
+                    return !String.IsNullOrEmpty(this.fileContents) && !String.IsNullOrEmpty(this.fileName);
+                case "stop":
+                case "list":
+                    return true;
+                default:
+                    return false;
             }
         }
     }

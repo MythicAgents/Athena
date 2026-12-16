@@ -1,6 +1,7 @@
-﻿using Microsoft.Win32.SafeHandles;
+﻿using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using Agent.Models;
 using Agent.Interfaces;
 using Agent.Utilities;
@@ -9,8 +10,10 @@ namespace Agent.Managers
 {
     public class TokenManager : ITokenManager
     {
-        static Dictionary<int, SafeAccessTokenHandle> tokens = new Dictionary<int, SafeAccessTokenHandle>();
-        private ILogger logger { get; set; }
+        private static readonly ConcurrentDictionary<int, SafeAccessTokenHandle> tokens = new();
+        private static int _nextTokenId = 0;
+        private readonly ILogger logger;
+
         public TokenManager(ILogger logger)
         {
             this.logger = logger;
@@ -18,35 +21,101 @@ namespace Agent.Managers
 
         public bool Impersonate(int i)
         {
-            if (tokens.ContainsKey(i))
+            if (tokens.TryGetValue(i, out var handle) && !handle.IsInvalid && !handle.IsClosed)
             {
-                return Native.ImpersonateLoggedOnUser(tokens[i]);
+                return Native.ImpersonateLoggedOnUser(handle);
             }
             return false;
         }
 
         public void RunTaskImpersonated(IPlugin plug, ServerJob job)
         {
-            _ = WindowsIdentity.RunImpersonated(this.GetImpersonationContext(job.task.token), async () =>
+            if (plug is null || job?.task is null)
             {
-                await plug.Execute(job);
-            });
+                return;
+            }
+
+            var handle = this.GetImpersonationContext(job.task.token);
+            if (handle is null || handle.IsInvalid || handle.IsClosed)
+            {
+                logger.Debug($"Invalid or missing token handle for token ID {job.task.token}.");
+                return;
+            }
+
+            _ = RunImpersonatedSafeAsync(handle, () => plug.Execute(job));
         }
 
         public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
         {
-            _ = WindowsIdentity.RunImpersonated(this.GetImpersonationContext(job.task.token), async () =>
+            if (plug is null || job?.task is null)
             {
-                await plug.HandleNextMessage(response);
-            });
+                return;
+            }
+
+            var handle = this.GetImpersonationContext(job.task.token);
+            if (handle is null || handle.IsInvalid || handle.IsClosed)
+            {
+                logger.Debug($"Invalid or missing token handle for token ID {job.task.token}.");
+                return;
+            }
+
+            _ = RunImpersonatedSafeAsync(handle, () => plug.HandleNextMessage(response));
         }
 
         public void HandleInteractivePluginImpersonated(IInteractivePlugin plug, ServerJob job, InteractMessage message)
         {
-            WindowsIdentity.RunImpersonated(this.GetImpersonationContext(job.task.token), () =>
+            if (plug is null || job?.task is null)
             {
-                plug.Interact(message);
-            });
+                return;
+            }
+
+            var handle = this.GetImpersonationContext(job.task.token);
+            if (handle is null || handle.IsInvalid || handle.IsClosed)
+            {
+                logger.Debug($"Invalid or missing token handle for token ID {job.task.token}.");
+                return;
+            }
+
+            try
+            {
+                WindowsIdentity.RunImpersonated(handle, () =>
+                {
+                    try
+                    {
+                        plug.Interact(message);
+                    }
+                    catch (Exception e)
+                    {
+                        logger.Debug(e.ToString());
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                logger.Debug(e.ToString());
+            }
+        }
+
+        private async Task RunImpersonatedSafeAsync(SafeAccessTokenHandle handle, Func<Task> action)
+        {
+            try
+            {
+                await WindowsIdentity.RunImpersonatedAsync(handle, async () =>
+                {
+                    try
+                    {
+                        await action().ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        logger.Debug(e.ToString());
+                    }
+                }).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                logger.Debug(e.ToString());
+            }
         }
 
         public string List(ServerJob job)
@@ -54,7 +123,7 @@ namespace Agent.Managers
             Dictionary<string, string> toks = new Dictionary<string, string>();
             foreach (var token in tokens)
             {
-                toks.Add(token.Key.ToString(), token.Value.DangerousGetHandle().ToString());
+                toks[token.Key.ToString()] = token.Value.DangerousGetHandle().ToString();
             }
 
             return new TaskResponse()
@@ -84,16 +153,39 @@ namespace Agent.Managers
 
         public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string task_id)
         {
+            if (hToken is null || hToken.IsInvalid || hToken.IsClosed)
+            {
+                return new TokenTaskResponse()
+                {
+                    completed = true,
+                    status = "error",
+                    user_output = "Invalid token handle.",
+                    task_id = task_id,
+                };
+            }
+
+            if (tokenOptions is null || string.IsNullOrWhiteSpace(tokenOptions.username))
+            {
+                return new TokenTaskResponse()
+                {
+                    completed = true,
+                    status = "error",
+                    user_output = "Username is required.",
+                    task_id = task_id,
+                };
+            }
+
+            int tokenId = Interlocked.Increment(ref _nextTokenId);
             Token token = new Token()
             {
                 action = "add",
                 Handle = hToken.DangerousGetHandle().ToInt64(),
                 description = tokenOptions.name,
-                token_id = tokens.Count + 1
+                token_id = tokenId
             };
-            if (tokenOptions.username.Contains("@"))
+            if (tokenOptions.username.Contains('@'))
             {
-                string[] split = tokenOptions.username.Split('@');
+                string[] split = tokenOptions.username.Split('@', 2);
                 token.user = $"{split[1]}\\{split[0]}";
             }
             else
@@ -101,7 +193,7 @@ namespace Agent.Managers
                 token.user = $"{tokenOptions.domain}\\{tokenOptions.username}";
             }
 
-            tokens.Add(token.token_id, hToken);
+            tokens[token.token_id] = hToken;
 
             return new TokenTaskResponse()
             {
@@ -121,7 +213,7 @@ namespace Agent.Managers
 
         public SafeAccessTokenHandle GetImpersonationContext(int id)
         {
-            return tokens[id];
+            return tokens.TryGetValue(id, out var handle) ? handle : SafeAccessTokenHandle.InvalidHandle;
         }
     }
 }

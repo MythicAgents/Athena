@@ -14,7 +14,7 @@ namespace Agent
             this.messageManager = messageManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             messageManager.AddInteractMessage(new InteractMessage()
             {
@@ -22,16 +22,28 @@ namespace Agent
                 data = Misc.Base64Encode("Ready to echo"),
                 message_type = InteractiveMessageType.Output,
             });
+            return Task.CompletedTask;
         }
 
-        public async void Interact(InteractMessage message)
+        public void Interact(InteractMessage message)
         {
-            messageManager.AddInteractMessage(new InteractMessage()
+            if (message is null)
             {
-                task_id = message.task_id,
-                data = message.data,
-                message_type = InteractiveMessageType.Output,
-            });
+                return;
+            }
+
+            try
+            {
+                messageManager.AddInteractMessage(new InteractMessage()
+                {
+                    task_id = message.task_id,
+                    data = message.data,
+                    message_type = InteractiveMessageType.Output,
+                });
+            }
+            catch
+            {
+            }
         }
     }
 }

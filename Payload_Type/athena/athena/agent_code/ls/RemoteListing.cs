@@ -29,7 +29,7 @@ namespace Agent
                     return GetRemoteDirectory(parser, task_id, host);
                 }
 
-                return GetRemoteSingleFile(parser, task_id, host);    
+                return GetRemoteSingleFile(parser, host, task_id);
             }
             catch (Exception e)
             {

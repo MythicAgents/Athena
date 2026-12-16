@@ -19,31 +19,25 @@ public class Worker : BackgroundService
         _logger = logger;
     }
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("Worker running at: {time}", DateTimeOffset.Now);
 
-        //
-        // Start the agent
-        //
-        _ = Task.Run(async () =>
-        {        
+        try
+        {
             var containerBuilder = Agent.Config.ContainerBuilder.Build();
-            var container = containerBuilder.Build();
-            using (var scope = container.BeginLifetimeScope())
-            {
-                var agent = scope.Resolve<IAgent>();
-                _ = agent.Start();
-            }        
-
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                _logger.LogInformation("Worker working at: {time}", DateTimeOffset.Now);
-                await Task.Delay(1000, stoppingToken); // Simulate work
-            }
-        });
-
-        return Task.CompletedTask; // Return a completed task
+            using var container = containerBuilder.Build();
+            using var scope = container.BeginLifetimeScope();
+            var agent = scope.Resolve<IAgent>();
+            await agent.Start();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Worker stopped unexpectedly.");
+        }
     }
 }
 

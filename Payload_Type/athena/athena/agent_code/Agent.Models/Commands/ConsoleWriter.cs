@@ -14,32 +14,68 @@ namespace Agent.Models
             Value = value;
         }
     }
-    public class ConsoleWriter : TextWriter, IDisposable
+    public class ConsoleWriter : TextWriter
     {
         public override Encoding Encoding { get { return Encoding.UTF8; } }
         private readonly TextWriter originalOutput;
+        private readonly TextWriter originalError;
+        private bool disposed;
+
         public ConsoleWriter()
         {
             originalOutput = Console.Out;
+            originalError = Console.Error;
             Console.SetOut(this);
             Console.SetError(this);
         }
 
-        public override void Write(string value)
+        public override void Write(char value)
         {
-            if (WriteEvent != null) WriteEvent(this, new ConsoleWriterEventArgs(value));
+            WriteEvent?.Invoke(this, new ConsoleWriterEventArgs(value.ToString()));
         }
 
-        public override void WriteLine(string value)
+        public override void Write(char[] buffer, int index, int count)
         {
-            if (WriteLineEvent != null) WriteLineEvent(this, new ConsoleWriterEventArgs(value));
+            if (buffer is null || count <= 0 || index < 0 || index + count > buffer.Length)
+            {
+                return;
+            }
+
+            WriteEvent?.Invoke(this, new ConsoleWriterEventArgs(new string(buffer, index, count)));
         }
 
-        public event EventHandler<ConsoleWriterEventArgs> WriteEvent;
-        public event EventHandler<ConsoleWriterEventArgs> WriteLineEvent;
-        public void Dispose()
+        public override void Write(string? value)
         {
-            Console.SetOut(originalOutput);
+            if (value is null)
+            {
+                return;
+            }
+
+            WriteEvent?.Invoke(this, new ConsoleWriterEventArgs(value));
+        }
+
+        public override void WriteLine(string? value)
+        {
+            WriteLineEvent?.Invoke(this, new ConsoleWriterEventArgs(value ?? string.Empty));
+        }
+
+        public event EventHandler<ConsoleWriterEventArgs>? WriteEvent;
+        public event EventHandler<ConsoleWriterEventArgs>? WriteLineEvent;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (!disposed)
+            {
+                if (disposing)
+                {
+                    Console.SetOut(originalOutput);
+                    Console.SetError(originalError);
+                }
+
+                disposed = true;
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

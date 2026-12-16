@@ -18,14 +18,30 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            ExecArgs args = JsonSerializer.Deserialize<ExecArgs>(job.task.parameters);
+            ExecArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<ExecArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = $"Failed to parse arguments: {e.Message}",
+                    status = "error",
+                    completed = true
+                });
+                return;
+            }
 
-            if(args is null)
+            if (args is null)
             {
                 messageManager.AddTaskResponse(new TaskResponse()
                 {
                     task_id = job.task.id,
                     user_output = "Args is null",
+                    status = "error",
                     completed = true
                 });
                 return;
@@ -37,6 +53,7 @@ namespace Agent
                 {
                     task_id = job.task.id,
                     user_output = "Missing commandline",
+                    status = "error",
                     completed = true
                 });
                 return;
@@ -52,6 +69,14 @@ namespace Agent
                 });
                 return;
             }
+
+            messageManager.AddTaskResponse(new TaskResponse()
+            {
+                task_id = job.task.id,
+                user_output = "Failed to spawn process.",
+                status = "error",
+                completed = true
+            });
         }
     }
 }

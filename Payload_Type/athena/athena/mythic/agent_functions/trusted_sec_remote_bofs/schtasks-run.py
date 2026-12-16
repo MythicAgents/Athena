@@ -1,8 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
 
 class SchTasksRunArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -72,45 +69,15 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        arch = taskData.Callback.Architecture
-
-        # Ensure architecture compatibility
-        if arch != "x64":
-            raise Exception("BOF's are currently only supported on x64 architectures.")
-        
-        encoded_args = base64.b64encode(
-            SerializeArgs([
-            generateWString(taskData.args.get_arg("hostname") or ""),  # Use empty string if no hostname is provided
-            generateWString(taskData.args.get_arg("taskname")),
-            ])
-        ).decode()
-
-        file_id = await compile_and_upload_bof_to_mythic(
-            taskData.Task.ID,
+        return await self.dispatch_bof(
+            taskData,
             "trusted_sec_remote_bofs/schtasksrun",
-            f"schtasksrun.{arch}.o"
+            "schtasksrun.{arch}.o",
+            encoded_args=[
+                generateWString(taskData.args.get_arg("hostname") or ""),
+                generateWString(taskData.args.get_arg("taskname")),
+            ],
         )
-        
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="coff",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "coffFile": file_id,
-                "functionName": "go",
-                "arguments": encoded_args,
-                "timeout": "60",
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-
-        # We did it!
-        return response
 
     async def process_response(self, response: AgentResponse):
         response.response["output"] = response.response["output"].replace("\\r\\n", "\r\n")

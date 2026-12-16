@@ -1,19 +1,35 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-namespace Agent.Tests.TestClasses
+﻿namespace Agent.Tests.TestClasses
 {
-    internal class TestAgentConfig : IAgentConfig
+    internal sealed class TestAgentConfig : IAgentConfig
     {
-        public string? uuid { get; set; }
+        private string? _uuid;
+        private string? _psk;
+
+        public string? uuid
+        {
+            get => _uuid;
+            set
+            {
+                _uuid = value;
+                SetAgentConfigUpdated?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
         public int sleep { get; set; }
         public int jitter { get; set; }
-        public string? psk { get; set; }
+
+        public string? psk
+        {
+            get => _psk;
+            set
+            {
+                _psk = value;
+                SetAgentConfigUpdated?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
         public DateTime killDate { get; set; }
-        public int chunk_size { get; set; } = 51200;
+        public int chunk_size { get; set; }
         public bool prettyOutput { get; set; }
         public bool debug { get; set; }
         public int inject { get; set; }
@@ -22,12 +38,12 @@ namespace Agent.Tests.TestClasses
 
         public TestAgentConfig()
         {
-            this.uuid = Guid.NewGuid().ToString();
-            this.sleep = 10;
-            this.jitter = 10;
-            this.chunk_size = 512000;
-            this.psk = "FNOUq5pAqNs0FwoPCOk0YMZIkyGOi1FOMBEoluRdiF0=";
-            this.killDate = DateTime.Now.AddYears(1);
+            _uuid = Guid.NewGuid().ToString();
+            sleep = 10;
+            jitter = 10;
+            chunk_size = 512000;
+            _psk = "FNOUq5pAqNs0FwoPCOk0YMZIkyGOi1FOMBEoluRdiF0=";
+            killDate = DateTime.Now.AddYears(1);
         }
     }
 }

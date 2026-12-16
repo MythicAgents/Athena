@@ -22,11 +22,35 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            NsLookupArgs args = JsonSerializer.Deserialize<NsLookupArgs>(job.task.parameters);
-            StringBuilder sb = new StringBuilder();
-            if(args is null){
+            NsLookupArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<NsLookupArgs>(job.task.parameters);
+            }
+            catch (Exception ex)
+            {
+                messageManager.AddTaskResponse(new TaskResponse
+                {
+                    completed = true,
+                    user_output = $"Failed to parse parameters: {ex.Message}",
+                    task_id = job.task.id,
+                    status = "error",
+                });
                 return;
             }
+
+            if (args is null)
+            {
+                messageManager.AddTaskResponse(new TaskResponse
+                {
+                    completed = true,
+                    user_output = "Invalid parameters.",
+                    task_id = job.task.id,
+                    status = "error",
+                });
+                return;
+            }
+
             if (!args.Validate(out var message))
             {
                 messageManager.AddTaskResponse(new TaskResponse
@@ -36,24 +60,45 @@ namespace Agent
                     task_id = job.task.id,
                     status = "error",
                 });
+                return;
             }
 
             IEnumerable<string> hosts;
-            if (!string.IsNullOrEmpty(args.targetlist)){
-                hosts = GetTargetsFromFile(Misc.Base64DecodeToByteArray(args.targetlist));
-            }
-            else
+            try
             {
-                hosts = args.hosts.Split(',');
+                if (!string.IsNullOrEmpty(args.targetlist))
+                {
+                    hosts = GetTargetsFromFile(Misc.Base64DecodeToByteArray(args.targetlist));
+                }
+                else
+                {
+                    hosts = args.hosts.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                }
+            }
+            catch (Exception ex)
+            {
+                messageManager.AddTaskResponse(new TaskResponse
+                {
+                    completed = true,
+                    user_output = $"Failed to parse target list: {ex.Message}",
+                    task_id = job.task.id,
+                    status = "error",
+                });
+                return;
             }
 
-            foreach (var host in hosts)
+            StringBuilder sb = new StringBuilder();
+            foreach (var rawHost in hosts)
             {
+                string host = rawHost.Trim();
+                if (string.IsNullOrEmpty(host))
+                {
+                    continue;
+                }
+
                 try
                 {
-                    IPAddress ipAddy;
-
-                    if (IPAddress.TryParse(host, out ipAddy))
+                    if (IPAddress.TryParse(host, out IPAddress? ipAddy))
                     {
                         sb.AppendLine(ReverseLookup(ipAddy));
                     }
@@ -62,9 +107,9 @@ namespace Agent
                         sb.AppendLine(LookUpByHost(host));
                     }
                 }
-                catch (Exception e)
+                catch
                 {
-                    sb.AppendLine(String.Format($"{host}\t\tNOTFOUND"));
+                    sb.AppendLine($"{host}\t\tNOTFOUND");
                 }
             }
 
@@ -88,16 +133,29 @@ namespace Agent
             try
             {
                 IPHostEntry hostInfo = Dns.GetHostEntry(ip);
-                IPAddress[] address = hostInfo.AddressList;
 
-                foreach(var alias in hostInfo.Aliases)
+                if (!string.IsNullOrEmpty(hostInfo.HostName))
                 {
-                    sb.AppendLine(String.Format($"{ip}\t\t{alias}"));
+                    sb.AppendLine($"{ip}\t\t{hostInfo.HostName}");
+                }
+
+                foreach (var alias in hostInfo.Aliases)
+                {
+                    if (!string.IsNullOrEmpty(alias) &&
+                        !string.Equals(alias, hostInfo.HostName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        sb.AppendLine($"{ip}\t\t{alias}");
+                    }
+                }
+
+                if (sb.Length == 0)
+                {
+                    sb.AppendLine($"{ip}\t\tNOTFOUND");
                 }
             }
             catch
             {
-                sb.AppendLine(String.Format($"{ip}\t\tNOTFOUND"));
+                sb.AppendLine($"{ip}\t\tNOTFOUND");
             }
 
             return sb.ToString();

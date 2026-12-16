@@ -6,8 +6,9 @@ namespace Agent.Models
     /// <summary>
     /// Base object to track Athena tasks
     /// </summary>
-    public class ServerJob
+    public class ServerJob : IDisposable
     {
+        private bool disposed;
         public bool started { get; set; }
         public bool complete { get; set; }
         public ServerTask task { get; set; }
@@ -33,6 +34,26 @@ namespace Agent.Models
             };
         }
 
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        protected virtual void Dispose(bool disposing)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            if (disposing)
+            {
+                cancellationtokensource?.Dispose();
+            }
+
+            disposed = true;
+        }
     }
     
     /// <summary>
@@ -53,7 +74,7 @@ namespace Agent.Models
             this.chunk_size = chunk_size;
             this.started = job.started;
             this.complete = job.complete;
-            this.cancellationtokensource = new CancellationTokenSource();
+            this.cancellationtokensource = job.cancellationtokensource ?? new CancellationTokenSource();
             this.chunk_num = 0;
             this.path = path.Replace("\"", string.Empty);
         }
@@ -76,7 +97,7 @@ namespace Agent.Models
             this.chunk_size = chunk_size;
             this.started = job.started;
             this.complete = job.complete;
-            this.cancellationtokensource = new CancellationTokenSource();
+            this.cancellationtokensource = job.cancellationtokensource ?? new CancellationTokenSource();
             this.chunk_num = 0;
         }
     }

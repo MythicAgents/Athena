@@ -6,12 +6,12 @@ using Agent.Models;
 
 public class ConsoleApplicationExecutor
 {
-    private AssemblyLoadContext alc = new AssemblyLoadContext(Misc.RandomString(10));
+    private readonly ExecuteAssemblyContext alc = new ExecuteAssemblyContext(Misc.RandomString(10));
     private readonly byte[] asmBytes;
     private readonly string[] args;
     private readonly string task_id;
     private readonly IMessageManager? messageManager;
-    private bool running = false;
+    private volatile bool running = false;
     public ConsoleApplicationExecutor(byte[] asmBytes, string[] args, string task_id, IMessageManager messageManager)
     {
         this.messageManager = messageManager;
@@ -19,40 +19,77 @@ public class ConsoleApplicationExecutor
         this.args = args;
         this.task_id = task_id;
     }
-    public async void Execute()
+    public void Execute()
     {
-        if(messageManager is null){
+        if (messageManager is null)
+        {
             return;
         }
 
-        using (var redirector = new ConsoleWriter())
+        running = true;
+        bool completedSent = false;
+        try
         {
-            redirector.WriteEvent += consoleWriter_WriteEvent;
-            redirector.WriteLineEvent += consoleWriter_WriteLineEvent;
-            running = true;
-            // Load the assembly
-            try
+            using (var redirector = new ConsoleWriter())
             {
-                Assembly assembly = alc.LoadFromStream(new MemoryStream(this.asmBytes));
-                if(assembly is null){
-                    messageManager.WriteLine("Failed to find assembly.", this.task_id, true, "error");
-                    return;
-                }
+                redirector.WriteEvent += consoleWriter_WriteEvent;
+                redirector.WriteLineEvent += consoleWriter_WriteLineEvent;
+                try
+                {
+                    using var ms = new MemoryStream(this.asmBytes);
+                    Assembly assembly = alc.LoadFromStream(ms);
+                    if (assembly is null)
+                    {
+                        messageManager.WriteLine("Failed to find assembly.", this.task_id, true, "error");
+                        completedSent = true;
+                        return;
+                    }
 
-                if(assembly.EntryPoint is null){
-                    messageManager.WriteLine("Failed to find entrypoint.", this.task_id, true, "error");
-                    return;
-                }
+                    if (assembly.EntryPoint is null)
+                    {
+                        messageManager.WriteLine("Failed to find entrypoint.", this.task_id, true, "error");
+                        completedSent = true;
+                        return;
+                    }
 
-                assembly.EntryPoint.Invoke(null, new object[] { this.args });
+                    var parameters = assembly.EntryPoint.GetParameters();
+                    object?[]? invokeArgs = parameters.Length == 0 ? null : new object?[] { this.args };
+                    assembly.EntryPoint.Invoke(null, invokeArgs);
+                }
+                catch (Exception e)
+                {
+                    messageManager.WriteLine(e.ToString(), this.task_id, true, "error");
+                    completedSent = true;
+                }
+                finally
+                {
+                    redirector.WriteEvent -= consoleWriter_WriteEvent;
+                    redirector.WriteLineEvent -= consoleWriter_WriteLineEvent;
+                }
             }
-            catch (Exception e)
+
+            if (!completedSent)
+            {
+                messageManager.Write(string.Empty, this.task_id, true);
+            }
+        }
+        catch (Exception e)
+        {
+            if (!completedSent)
             {
                 messageManager.WriteLine(e.ToString(), this.task_id, true, "error");
             }
-            redirector.WriteEvent -= consoleWriter_WriteEvent;
-            redirector.WriteLineEvent -= consoleWriter_WriteLineEvent;
+        }
+        finally
+        {
             running = false;
+            try
+            {
+                alc.Unload();
+            }
+            catch
+            {
+            }
         }
     }
 

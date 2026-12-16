@@ -22,100 +22,131 @@ namespace Agent
             this.logger = logger;
             this.tokenManager = tokenManager;
         }
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
-            RegArgs args = JsonSerializer.Deserialize<RegArgs>(job.task.parameters);            
+            RegArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<RegArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    status = "error",
+                    completed = true,
+                    user_output = $"Failed to parse arguments: {e.Message}"
+                });
+                return Task.CompletedTask;
+            }
+
             TaskResponse rr = new TaskResponse()
             {
                 task_id = job.task.id,
             };
 
-            RegistryKey rk;
-            string response = string.Empty;
-            args.keyPath = NormalizeKey(args.keyPath);
-            if (!TryGetRegistryKey(args.hostName, args.keyPath, out rk, out response))
+            if (args is null || string.IsNullOrEmpty(args.keyPath) || string.IsNullOrEmpty(args.action))
             {
                 rr.status = "error";
                 rr.completed = true;
-                rr.user_output = response;
+                rr.user_output = "Invalid registry arguments.";
                 this.messageManager.AddTaskResponse(rr);
-                return;
+                return Task.CompletedTask;
             }
-            switch (args.action)
+
+            string action = args.action.ToLowerInvariant();
+            bool createIfMissing = action == "add";
+            bool writable = action == "add" || action == "delete";
+
+            args.keyPath = NormalizeKey(args.keyPath);
+            if (!TryGetRegistryKey(args.hostName, args.keyPath, writable, createIfMissing, out RegistryKey? baseKey, out RegistryKey? rk, out string response) || rk is null)
             {
-                case "query":
-                    if (!TryQueryRegKey(rk, args.keyPath, out response))
-                    {
+                baseKey?.Dispose();
+                rr.status = "error";
+                rr.completed = true;
+                rr.user_output = string.IsNullOrEmpty(response) ? "Registry key not found." : response;
+                this.messageManager.AddTaskResponse(rr);
+                return Task.CompletedTask;
+            }
+
+            using (baseKey)
+            using (rk)
+            {
+                switch (action)
+                {
+                    case "query":
+                        if (!TryQueryRegKey(rk, args.keyPath, out response))
+                        {
+                            rr.status = "error";
+                        }
+                        rr.user_output = response;
+                        rr.completed = true;
+                        break;
+                    case "add":
+                        bool ok = false;
+                        switch (args.keyType?.ToLowerInvariant())
+                        {
+                            case "string":
+                                ok = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.String, out response);
+                                break;
+                            case "dword":
+                                ok = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.DWord, out response);
+                                break;
+                            case "qword":
+                                ok = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.QWord, out response);
+                                break;
+                            case "binary":
+                                ok = TryAddRegKey(rk, args.keyName, Misc.Base64DecodeToByteArray(args.keyValue), RegistryValueKind.Binary, out response);
+                                break;
+                            case "multi_string":
+                                ok = TryAddRegKey(rk, args.keyName, (args.keyValue ?? string.Empty).Split(','), RegistryValueKind.MultiString, out response);
+                                break;
+                            case "expand_string":
+                                ok = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.ExpandString, out response);
+                                break;
+                            default:
+                                ok = false;
+                                response = "Invalid key type selected.";
+                                break;
+                        }
+                        if (!ok)
+                        {
+                            rr.status = "error";
+                        }
+                        rr.user_output = response;
+                        rr.completed = true;
+                        break;
+                    case "delete":
+                        if (!TryDeleteRegKey(rk, args.keyPath, args.keyName, out response))
+                        {
+                            rr.status = "error";
+                        }
+                        rr.user_output = response;
+                        rr.completed = true;
+                        break;
+                    default:
                         rr.status = "error";
-                    }
-                    rr.user_output = response;
-                    rr.completed = true;
-                    break;
-                case "add":
-                    bool err = false;
-                    switch (args.keyType){
-                        case "string":
-                            err = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.String, out response);
-                            break;
-                        case "dword":
-                            err = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.DWord, out response);
-                            break;
-                        case "qword":
-                            err = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.QWord, out response);
-                            break;
-                        case "binary":
-                            err = TryAddRegKey(rk, args.keyName, Misc.Base64DecodeToByteArray(args.keyValue), RegistryValueKind.Binary, out response);
-                            break;
-                        case "multi_string":
-                            err = TryAddRegKey(rk, args.keyName, args.keyValue.Split(','), RegistryValueKind.MultiString, out response);
-                            break;
-                        case "expand_string":
-                            err = TryAddRegKey(rk, args.keyName, args.keyValue, RegistryValueKind.ExpandString, out response);
-                            break;
-                        default:
-                            err = true;
-                            response = "Invalid key type selected.";
-                            break;
-                    }
-                    if (!err)
-                    {
-                        rr.status = "error";
-                    }
-                    rr.user_output = response;
-                    rr.completed = true;
-                    break;
-                case "delete":
-                    if(!TryDeleteRegKey(rk, args.keyPath, args.keyName, out response))
-                    {
-                        rr.status = "error";
-                    }
-                    rr.user_output = response;
-                    rr.completed = true;
-                    break;
-                default:
-                    break;
+                        rr.user_output = $"Invalid action: {args.action}";
+                        rr.completed = true;
+                        break;
+                }
             }
 
             messageManager.AddTaskResponse(rr);
+            return Task.CompletedTask;
         }
-        private bool TryDeleteRegKey(RegistryKey rk, string keyPath,string keyName, out string message)
+        private bool TryDeleteRegKey(RegistryKey rk, string keyPath, string keyName, out string message)
         {
             try
             {
-                RegistryKey dk;
-                string hive = keyPath.Split('\\')[0];
-                hive = hive.ToUpper();
-                keyPath = keyPath.Replace(hive, "").TrimStart('\\');
-                dk = rk.OpenSubKey(keyPath);
-
-                if(rk is null)
+                if (rk is null)
                 {
-                    message = "key not found.";
+                    message = "Key not found.";
                     return false;
                 }
-                
-                rk.DeleteValue(keyName, true);
 
+                rk.DeleteValue(keyName, true);
                 message = "Success.";
                 return true;
             }
@@ -193,44 +224,66 @@ namespace Agent
 
             return text;
         }
-        private bool TryGetRegistryKey(string hostname, string keyPath, out RegistryKey rk, out string err)
+        private bool TryGetRegistryKey(string hostname, string keyPath, bool writable, bool createIfMissing, out RegistryKey? remoteBaseKey, out RegistryKey? rk, out string err)
         {
+            remoteBaseKey = null;
+            rk = null;
             string[] regParts = keyPath.Split('\\');
-            string hive = regParts[0];
-            hive = hive.ToUpper();
-            string path = string.Join('\\', regParts, 1, regParts.Length - 1);
+            string hive = regParts[0].ToUpperInvariant();
+            string path = regParts.Length > 1 ? string.Join('\\', regParts, 1, regParts.Length - 1) : string.Empty;
             try
             {
-                switch (hive)
+                RegistryKey? root;
+                if (string.IsNullOrEmpty(hostname))
                 {
-                    case "HKCU":
-                        rk = string.IsNullOrEmpty(hostname) ? Registry.CurrentUser.CreateSubKey(path) :
-                            RegistryKey.OpenRemoteBaseKey(RegistryHive.CurrentUser, hostname).CreateSubKey(path);
-                        err = "";
-                        return true;
-                    case "HKU":
-                        rk = string.IsNullOrEmpty(hostname) ? Registry.Users.CreateSubKey(path) :
-                            RegistryKey.OpenRemoteBaseKey(RegistryHive.Users, hostname).CreateSubKey(path);
-                        err = "";
-                        return true;
-                    case "HKCC":
-                        rk = string.IsNullOrEmpty(hostname) ? Registry.CurrentConfig.CreateSubKey(path) :
-                            RegistryKey.OpenRemoteBaseKey(RegistryHive.CurrentConfig, hostname).CreateSubKey(path);
-                        err = "";
-                        return true;
-                    case "HKLM":
-                        rk = string.IsNullOrEmpty(hostname) ? Registry.LocalMachine.CreateSubKey(path) :
-                            RegistryKey.OpenRemoteBaseKey(RegistryHive.LocalMachine, hostname).CreateSubKey(path);
-                        err = "";
-                        return true;
-                    default:
-                        rk = null;
+                    root = hive switch
+                    {
+                        "HKCU" => Registry.CurrentUser,
+                        "HKU" => Registry.Users,
+                        "HKCC" => Registry.CurrentConfig,
+                        "HKLM" => Registry.LocalMachine,
+                        _ => null
+                    };
+                }
+                else
+                {
+                    RegistryHive? regHive = hive switch
+                    {
+                        "HKCU" => RegistryHive.CurrentUser,
+                        "HKU" => RegistryHive.Users,
+                        "HKCC" => RegistryHive.CurrentConfig,
+                        "HKLM" => RegistryHive.LocalMachine,
+                        _ => null
+                    };
+                    if (regHive is null)
+                    {
                         err = "Invalid hive selected.";
                         return false;
+                    }
+                    remoteBaseKey = RegistryKey.OpenRemoteBaseKey(regHive.Value, hostname);
+                    root = remoteBaseKey;
                 }
+
+                if (root is null)
+                {
+                    err = "Invalid hive selected.";
+                    return false;
+                }
+
+                rk = createIfMissing ? root.CreateSubKey(path) : root.OpenSubKey(path, writable);
+                if (rk is null)
+                {
+                    err = $"Registry key '{keyPath}' not found.";
+                    return false;
+                }
+
+                err = string.Empty;
+                return true;
             }
             catch (Exception e)
             {
+                remoteBaseKey?.Dispose();
+                remoteBaseKey = null;
                 rk = null;
                 err = e.ToString();
                 return false;

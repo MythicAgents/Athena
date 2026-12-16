@@ -1,8 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.bof_utilities import CoffCommandBase
 
 class DriverSigsArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -35,38 +32,12 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        arch = taskData.Callback.Architecture
-
-        # Ensure architecture compatibility
-        if taskData.Callback.Architecture != "x64":
-            raise Exception("BOFs are currently only supported on x64 architectures.")
-
-        file_id = await compile_and_upload_bof_to_mythic(
-            taskData.Task.ID,
+        return await self.dispatch_bof(
+            taskData,
             "trusted_sec_bofs/driversigs",
-            f"driversigs.{taskData.Callback.Architecture}.o"
+            "driversigs.{arch}.o",
+            timeout=30,
         )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="coff",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "coffFile": file_id,
-                "functionName": "go",
-                "arguments": "",
-                "timeout": "30",
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

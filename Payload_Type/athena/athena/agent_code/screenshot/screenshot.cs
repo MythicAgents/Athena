@@ -18,8 +18,7 @@ namespace Agent
     {
         public string Name => "screenshot";
         private IMessageManager messageManager { get; set; }
-        private System.Timers.Timer? screenshotTimer;
-        public CancellationTokenSource cts = new CancellationTokenSource();
+        private CancellationTokenSource? cts;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
@@ -29,47 +28,99 @@ namespace Agent
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
         public async Task Execute(ServerJob job)
         {
-            ScreenshotArgs args = JsonSerializer.Deserialize<ScreenshotArgs>(job.task.parameters);
-            if(args is null){
+            ScreenshotArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<ScreenshotArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.Write($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                return;
+            }
+
+            if (args is null)
+            {
+                messageManager.Write("Invalid screenshot parameters.", job.task.id, true, "error");
                 return;
             }
 
             if (args.interval <= 0)
             {
+                StopPeriodicCapture();
                 await CaptureAndSendScreenshot(job.task.id);
-                cts.Cancel();
             }
             else
             {
-                cts = new CancellationTokenSource();
-                screenshotTimer = new System.Timers.Timer(args.interval * 1000); // Convert seconds to milliseconds
-                screenshotTimer.Elapsed += async (sender, e) =>
-                {
-                    if (!cts.Token.IsCancellationRequested)
-                    {
-                        await CaptureAndSendScreenshot(job.task.id);
-                    }
-                };
+                StopPeriodicCapture();
+                var localCts = new CancellationTokenSource();
+                cts = localCts;
+                int intervalSeconds = args.interval;
+                _ = Task.Run(() => RunPeriodicCaptureAsync(job.task.id, intervalSeconds, localCts.Token));
 
-                // Set AutoReset to false for a one-time execution if the interval is greater than 0
-                screenshotTimer.AutoReset = args.interval > 0;
-                screenshotTimer.Enabled = true;
                 messageManager.AddTaskResponse(new TaskResponse
                 {
                     completed = true,
-                    user_output = $"Capturing screenshots every {args.interval} seconds!!.",
+                    user_output = $"Capturing screenshots every {args.interval} seconds.",
                     task_id = job.task.id,
                 });
             }
         }
-        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-        private async Task CaptureAndSendScreenshot(string task_id)
+
+        private void StopPeriodicCapture()
         {
+            var previous = Interlocked.Exchange(ref cts, null);
+            if (previous is not null)
+            {
+                try
+                {
+                    previous.Cancel();
+                }
+                finally
+                {
+                    previous.Dispose();
+                }
+            }
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private async Task RunPeriodicCaptureAsync(string task_id, int intervalSeconds, CancellationToken token)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSeconds));
             try
             {
-                var bitmaps = ScreenCapture.Capture();
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    await CaptureAndSendScreenshot(task_id);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception e)
+            {
+                messageManager.Write($"Periodic screenshot error: {e.Message}", task_id, true, "error");
+            }
+        }
 
-                // Determine the size of the combined bitmap
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private Task CaptureAndSendScreenshot(string task_id)
+        {
+            List<Bitmap>? bitmaps = null;
+            try
+            {
+                if (!ScreenCapture.TryCapture(out bitmaps, out string captureError))
+                {
+                    messageManager.Write($"Failed to capture screenshot: {captureError}", task_id, true, "error");
+                    return Task.CompletedTask;
+                }
+
+                if (bitmaps.Count == 0)
+                {
+                    messageManager.Write("No monitors detected.", task_id, true, "error");
+                    return Task.CompletedTask;
+                }
+
                 int combinedWidth = 0;
                 int maxHeight = 0;
                 foreach (var bitmap in bitmaps)
@@ -81,33 +132,41 @@ namespace Agent
                     }
                 }
 
-                // Create a new bitmap to hold the combined image
-                var combinedBitmap = new Bitmap(combinedWidth, maxHeight);
+                if (combinedWidth <= 0 || maxHeight <= 0)
+                {
+                    messageManager.Write("Invalid display dimensions.", task_id, true, "error");
+                    return Task.CompletedTask;
+                }
 
-                // Draw each screen's bitmap onto the combined bitmap
-                int x = 0;
-                foreach (var bitmap in bitmaps)
+                byte[] outputBytes;
+                using (var combinedBitmap = new Bitmap(combinedWidth, maxHeight))
                 {
                     using (var graphics = Graphics.FromImage(combinedBitmap))
                     {
-                        graphics.DrawImage(bitmap, x, 0);
+                        int x = 0;
+                        foreach (var bitmap in bitmaps)
+                        {
+                            graphics.DrawImage(bitmap, x, 0);
+                            x += bitmap.Width;
+                        }
                     }
-                    x += bitmap.Width;
-                }
 
-                // Convert to base64
-                var converter = new ImageConverter();
-                var combinedBitmapBytes = (byte[])converter.ConvertTo(combinedBitmap, typeof(byte[]));
-                byte[] outputBytes;
-
-                // Compress the image
-                using (var memoryStream = new MemoryStream())
-                {
-                    using (var gzipStream = new GZipStream(memoryStream, CompressionMode.Compress))
+                    var converter = new ImageConverter();
+                    var combinedBitmapBytes = converter.ConvertTo(combinedBitmap, typeof(byte[])) as byte[];
+                    if (combinedBitmapBytes is null)
                     {
-                        gzipStream.Write(combinedBitmapBytes, 0, combinedBitmapBytes.Length);
+                        messageManager.Write("Failed to convert screenshot to bytes.", task_id, true, "error");
+                        return Task.CompletedTask;
                     }
-                    outputBytes = memoryStream.ToArray();
+
+                    using (var memoryStream = new MemoryStream())
+                    {
+                        using (var gzipStream = new GZipStream(memoryStream, CompressionMode.Compress))
+                        {
+                            gzipStream.Write(combinedBitmapBytes, 0, combinedBitmapBytes.Length);
+                        }
+                        outputBytes = memoryStream.ToArray();
+                    }
                 }
 
                 var combinedBitmapBase64 = Convert.ToBase64String(outputBytes);
@@ -121,61 +180,68 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.Write($"Failed to capture screenshot: {e.ToString()}", task_id, true, "error");
+                messageManager.Write($"Failed to capture screenshot: {e}", task_id, true, "error");
             }
+            finally
+            {
+                if (bitmaps is not null)
+                {
+                    foreach (var bitmap in bitmaps)
+                    {
+                        bitmap.Dispose();
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
         }
     }
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     internal class ScreenCapture
     {
-        internal static List<Bitmap> Capture()
+        internal static bool TryCapture(out List<Bitmap> bitmaps, out string error)
         {
-            var bitmaps = new List<Bitmap>();
-            foreach (var screen in GetScreens())
+            bitmaps = new List<Bitmap>();
+            error = string.Empty;
+
+            if (!TryGetDisplayInfos(out var displays, out error))
             {
-                var bitmap = new Bitmap(screen.Width, screen.Height);
-                using (var graphics = Graphics.FromImage(bitmap))
+                return false;
+            }
+
+            try
+            {
+                foreach (var displayInfo in displays)
                 {
-                    graphics.CopyFromScreen(screen.X, screen.Y, 0, 0, bitmap.Size);
+                    var bounds = displayInfo.Bounds;
+                    if (bounds.Width <= 0 || bounds.Height <= 0)
+                    {
+                        continue;
+                    }
+
+                    var bitmap = new Bitmap(bounds.Width, bounds.Height);
+                    using (var graphics = Graphics.FromImage(bitmap))
+                    {
+                        graphics.CopyFromScreen(bounds.X, bounds.Y, 0, 0, bitmap.Size);
+                    }
+                    bitmaps.Add(bitmap);
                 }
-                bitmaps.Add(bitmap);
-            }
-            return bitmaps;
-        }
 
-        private static IEnumerable<Screen> GetScreens()
-        {
-            var screens = new List<Screen>();
-            foreach (var displayInfo in GetDisplayInfos())
+                return true;
+            }
+            catch (Exception e)
             {
-                var bounds = new Rectangle(
-                    displayInfo.Bounds.X,
-                    displayInfo.Bounds.Y,
-                    displayInfo.Bounds.Width,
-                    displayInfo.Bounds.Height);
-
-                screens.Add(new Screen(bounds));
-            }
-            return screens;
-        }
-
-        private class Screen
-        {
-            public int X { get; }
-            public int Y { get; }
-            public int Width { get; }
-            public int Height { get; }
-
-            public Screen(Rectangle bounds)
-            {
-                X = bounds.X;
-                Y = bounds.Y;
-                Width = bounds.Width;
-                Height = bounds.Height;
+                foreach (var bmp in bitmaps)
+                {
+                    bmp.Dispose();
+                }
+                bitmaps.Clear();
+                error = e.Message;
+                return false;
             }
         }
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
 
         private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
@@ -194,25 +260,28 @@ namespace Agent
             public Rectangle Bounds { get; set; }
         }
 
-        private static List<DisplayInfo> GetDisplayInfos()
+        private static bool TryGetDisplayInfos(out List<DisplayInfo> monitors, out string error)
         {
-            var monitors = new List<DisplayInfo>();
+            monitors = new List<DisplayInfo>();
+            error = string.Empty;
 
+            var list = monitors;
             var proc = new MonitorEnumProc((IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData) =>
             {
-                var mi = new DisplayInfo();
-                mi.Bounds = new Rectangle(lprcMonitor.left, lprcMonitor.top, lprcMonitor.right - lprcMonitor.left, lprcMonitor.bottom - lprcMonitor.top);
-                monitors.Add(mi);
-
+                list.Add(new DisplayInfo
+                {
+                    Bounds = new Rectangle(lprcMonitor.left, lprcMonitor.top, lprcMonitor.right - lprcMonitor.left, lprcMonitor.bottom - lprcMonitor.top)
+                });
                 return true;
             });
 
             if (!EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero))
             {
-                throw new System.ComponentModel.Win32Exception();
+                error = $"EnumDisplayMonitors failed with Win32 error {Marshal.GetLastWin32Error()}.";
+                return false;
             }
 
-            return monitors;
+            return true;
         }
     }
 }

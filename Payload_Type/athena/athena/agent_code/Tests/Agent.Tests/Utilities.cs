@@ -1,112 +1,64 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO.Compression;
-using System.Linq;
-using System.Reflection.Metadata.Ecma335;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.IO.Compression;
 
 namespace Agent.Tests
 {
     public static class Utilities
     {
-        public static string CreateTempDirectoryWithRandomFiles()
+        private const string AlphanumericChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+        public static string CreateTempDirectoryWithFiles(int fileCount = 6, int seed = 1337)
         {
-            int fileCount = 6;
-            // Create a temporary directory
-            string tempDirectoryPath = Path.Combine(Path.GetTempPath(), "RandomFiles_" + Guid.NewGuid().ToString());
+            string tempDirectoryPath = Path.Combine(Path.GetTempPath(), "AthenaTestFiles_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDirectoryPath);
 
-            // Random number generator for file content
-            Random random = new Random();
-
+            var random = new Random(seed);
             for (int i = 0; i < fileCount; i++)
             {
-                // Generate a random file name and content length
                 string filePath = Path.Combine(tempDirectoryPath, $"RandomFile_{i + 1}.txt");
-                int contentLength = random.Next(100, 500); // random data size between 100 and 500 bytes
-
-                // Generate random content for the file
+                int contentLength = random.Next(100, 500);
                 byte[] fileContent = new byte[contentLength];
                 random.NextBytes(fileContent);
-
-                // Write the random content to the file
                 File.WriteAllBytes(filePath, fileContent);
             }
 
             return tempDirectoryPath;
         }
-        public static bool CreateZipFile(string zipFilePath)
+
+        public static void CreateZipFile(string zipFilePath, int numberOfFiles = 6, int seed = 1337)
         {
-            // Define the number of files and their random data size range
-            int numberOfFiles = 6;
-            Random random = new Random();
-            try
+            var random = new Random(seed);
+            using var zipToOpen = new FileStream(zipFilePath, FileMode.Create, FileAccess.Write);
+            using var archive = new ZipArchive(zipToOpen, ZipArchiveMode.Create);
+
+            for (int i = 0; i < numberOfFiles; i++)
             {
-                // Create the zip archive
-                using (FileStream zipToOpen = new FileStream(zipFilePath, FileMode.Create))
-                using (ZipArchive archive = new ZipArchive(zipToOpen, ZipArchiveMode.Create))
-                {
-                    for (int i = 0; i < numberOfFiles; i++)
-                    {
-                        // Generate a random file name and content length
-                        string fileName = $"RandomFile_{i + 1}.txt";
-                        int contentLength = random.Next(100, 500); // random data size between 100 and 500 bytes
+                string fileName = $"RandomFile_{i + 1}.txt";
+                int contentLength = random.Next(100, 500);
+                byte[] fileContent = new byte[contentLength];
+                random.NextBytes(fileContent);
 
-                        // Generate random content for the file
-                        byte[] fileContent = new byte[contentLength];
-                        random.NextBytes(fileContent);
-
-                        // Add the file to the zip archive
-                        ZipArchiveEntry entry = archive.CreateEntry(fileName);
-                        using (Stream entryStream = entry.Open())
-                        {
-                            entryStream.Write(fileContent, 0, fileContent.Length);
-                        }
-                    }
-                }
-
-                return true;
-            }
-            catch
-            {
-                return false;
+                ZipArchiveEntry entry = archive.CreateEntry(fileName);
+                using Stream entryStream = entry.Open();
+                entryStream.Write(fileContent, 0, fileContent.Length);
             }
         }
-        public static string GenerateRandomText(long sizeInBytes)
+
+        public static string GenerateDeterministicText(int sizeInBytes, int seed = 42)
         {
-            // Define characters to be used for random text
-            const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-            // Create a random number generator
-            Random random = new Random();
-
-            // Generate random text of the specified size
-            char[] randomText = new char[sizeInBytes];
+            var random = new Random(seed);
+            char[] text = new char[sizeInBytes];
             for (int i = 0; i < sizeInBytes; i++)
             {
-                randomText[i] = chars[random.Next(chars.Length)];
+                text[i] = AlphanumericChars[random.Next(AlphanumericChars.Length)];
             }
 
-            return new string(randomText);
+            return new string(text);
         }
-        public static void CreateTemporaryFileWithRandomText(string filePath, long fileSizeInBytes)
+
+        public static void CreateTemporaryFileWithText(string filePath, int fileSizeInBytes, int seed = 42)
         {
-            try
-            {
-                // Generate random text
-                string randomText = GenerateRandomText(fileSizeInBytes);
-
-                // Write the random text to the temporary file
-                File.WriteAllText(filePath, randomText);
-                Console.WriteLine(randomText);
-
-                Console.WriteLine($"Temporary file '{filePath}' created successfully with size {fileSizeInBytes} bytes.");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error creating the temporary file: {ex.Message}");
-            }
+            string text = GenerateDeterministicText(fileSizeInBytes, seed);
+            File.WriteAllText(filePath, text);
         }
     }
 }

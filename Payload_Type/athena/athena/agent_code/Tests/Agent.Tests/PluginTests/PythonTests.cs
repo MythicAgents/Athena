@@ -1,168 +1,110 @@
-﻿using Agent.Models;
-using Agent.Utilities;
-using System.Reflection;
+﻿using System.Reflection;
 using System.Text.Json;
+using Agent.Managers;
+using Agent.Utilities;
 
 namespace Agent.Tests.PluginTests
 {
     [TestClass]
-    public class PythonTests
+    public sealed class PythonTests
     {
-        IEnumerable<IProfile> _profiles = new List<IProfile>() { new TestProfile() };
-        ITaskManager _taskManager = new TestTaskManager();
-        ILogger _logger = new TestLogger();
-        IAgentConfig _config = new TestAgentConfig();
-        ITokenManager _tokenManager = new TestTokenManager();
-        ICryptoManager _cryptoManager = new TestCryptoManager();
-        IMessageManager _messageManager = new TestMessageManager();
-        IPythonManager _pythonManager;
-        IPlugin _pythonExecPlugin { get; set; }
-        IPlugin _pythonLoadPlugin { get; set; }
-        public PythonTests()
+        private static byte[] ExtractEmbeddedZip(string resourceSuffix)
         {
-            _pythonManager = GetPythonManager();
-            _pythonExecPlugin = new PluginLoader(_messageManager).LoadPluginFromDisk("python-exec");
-            _pythonLoadPlugin = new PluginLoader(_messageManager).LoadPluginFromDisk("python-load");
+            Assembly asm = Assembly.GetExecutingAssembly();
+            string? resourceName = asm.GetManifestResourceNames()
+                .FirstOrDefault(name => name.EndsWith(resourceSuffix, StringComparison.OrdinalIgnoreCase));
+            Assert.IsNotNull(resourceName, $"Embedded resource '{resourceSuffix}' not found.");
+
+            using Stream? stream = asm.GetManifestResourceStream(resourceName);
+            Assert.IsNotNull(stream);
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            return ms.ToArray();
         }
 
-        private IPythonManager GetPythonManager()
+        private static (IPlugin PythonExec, IFilePlugin PythonLoad, TestMessageManager MessageManager) CreateHarness()
         {
-            var path = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "..", "..", "..", "Agent.Managers.Python", "bin", "Debug", "net8.0", $"Agent.Managers.Python.dll");
-            byte[] buf = File.ReadAllBytes(path);
-            Assembly asm = Assembly.Load(buf);
+            var mm = new TestMessageManager();
+            var sharedPythonManager = new PythonManager();
+            var loader = new PluginLoader(mm, pyManager: sharedPythonManager);
 
-            return this.ParseAssemblyForPlugin(asm);
-        }
-        private IPythonManager ParseAssemblyForPlugin(Assembly asm)
-        {
-            foreach (Type t in asm.GetTypes())
-            {
-                if (typeof(IPythonManager).IsAssignableFrom(t))
-                {
-                    IPythonManager manager = (IPythonManager)Activator.CreateInstance(t);
-                    return manager;
-                }
-            }
-            return null;
+            IPlugin? execPlugin = loader.LoadPluginFromDisk("python-exec");
+            IPlugin? loadPlugin = loader.LoadPluginFromDisk("python-load");
+            Assert.IsNotNull(execPlugin, "Failed to load python-exec plugin.");
+            Assert.IsNotNull(loadPlugin, "Failed to load python-load plugin.");
+
+            return (execPlugin, (IFilePlugin)loadPlugin, mm);
         }
 
         [TestMethod]
-        public async Task TestLibraryLoad()
+        public async Task PythonLoad_ValidZipChunk_LoadsLibraryAndReportsLoaded()
         {
-            string embeddedZip = Misc.Base64Encode(ExtractResource("python313.zip"));
+            // Arrange
+            var (_, pythonLoad, mm) = CreateHarness();
+            string embeddedZip = Misc.Base64Encode(ExtractEmbeddedZip("python313.zip"));
+            Assert.IsFalse(string.IsNullOrEmpty(embeddedZip));
 
-            Assert.IsTrue(embeddedZip.Length > 0);
-
-            Dictionary<string, object> parameters = new Dictionary<string, object>
+            using var job = new ServerJob(new ServerTask
             {
-                { "file", "123"},
-            };
+                id = "py-load-1",
+                command = "python-load",
+                parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["file"] = "123" }),
+            });
 
-            ServerJob job = new ServerJob()
+            // Act
+            await pythonLoad.Execute(job);
+            UploadTaskResponse? init = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(init?.upload);
+            Assert.AreEqual("123", init.upload.file_id);
+
+            await pythonLoad.HandleNextMessage(new ServerTaskingResponse
             {
-                task = new ServerTask()
-                {
-                    id = "1",
-                    parameters = JsonSerializer.Serialize(parameters),
-                    command = "python-load"
-                }
-            };
-
-            await _pythonLoadPlugin.Execute(job);
-            UploadTaskResponse ur = JsonSerializer.Deserialize<UploadTaskResponse>(((TestMessageManager)_messageManager).GetRecentOutput());
-            Assert.IsTrue(ur is not null);
-            //Test to make sure the plugin parses local paths like we expect
-
-            //Call HandleNextChunk
-            ServerTaskingResponse responseResult = new ServerTaskingResponse()
-            {
-                task_id = "1",
+                task_id = "py-load-1",
                 file_id = "123",
                 total_chunks = 1,
-                chunk_data = embeddedZip,
                 chunk_num = 1,
-            };
-            await ((IFilePlugin)_pythonLoadPlugin).HandleNextMessage(responseResult);
-            string response = ((TestMessageManager)_messageManager).GetRecentOutput();
-            ur = JsonSerializer.Deserialize<UploadTaskResponse>(response);
-            Assert.IsTrue(ur.user_output.Contains("Loaded."));
+                chunk_data = embeddedZip,
+            });
+
+            UploadTaskResponse? loaded = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
+
+            // Assert
+            Assert.IsNotNull(loaded);
+            Assert.IsTrue(loaded.completed);
+            Assert.AreEqual("Loaded.", loaded.user_output);
         }
+
         [TestMethod]
-        public async Task TestStandaloneScript()
+        public async Task PythonExec_ScriptWithQuotedArgs_PassesSysArgvCorrectly()
         {
-
-        }
-        [TestMethod]
-        public async Task TestStdLibScript()
-        {
-            string embeddedZip = Misc.Base64Encode(ExtractResource("python313.zip"));
-
-            Assert.IsTrue(embeddedZip.Length > 0);
-
-            Dictionary<string, object> parameters = new Dictionary<string, object>
-            {
-                { "file", embeddedZip},
-            };
-
-            //ServerJob job = new ServerJob()
-            //{
-            //    task = new ServerTask()
-            //    {
-            //        id = "1",
-            //        parameters = JsonSerializer.Serialize(parameters),
-            //        command = "python-load"
-            //    }
-            //};
-
-            //await _pythonLoadPlugin.Execute(job);
-            //var mm = (TestMessageManager)_messageManager;
-            //string output = ((TestMessageManager)_messageManager).GetRecentOutput();
-            //Console.WriteLine(output);
-
-            //Assert.IsTrue(output.Contains("Loaded."));
-
-
-            string script = @"
+            // Arrange
+            var (pythonExec, _, mm) = CreateHarness();
+            const string script = """
 import sys
+print('|'.join(sys.argv))
+""";
 
-def main():
-    print('Arguments passed to __main__: ', sys.argv)
-
-main()
-";
-
-
-            parameters = new Dictionary<string, object>
+            using var job = new ServerJob(new ServerTask
             {
-                { "file", Misc.Base64Encode(script)},
-                { "args", "myarg1 myarg3 \"my arg 4\"" }
-            };
-            ServerJob job = new ServerJob()
-            {
-                task = new ServerTask()
+                id = "py-exec-1",
+                command = "python-exec",
+                parameters = JsonSerializer.Serialize(new Dictionary<string, object>
                 {
-                    id = "2",
-                    parameters = JsonSerializer.Serialize(parameters),
-                    command = "python-exec"
-                }
-            };
-            await _pythonExecPlugin.Execute(job);
-            Thread.Sleep(1000);
-            string output = ((TestMessageManager)_messageManager).GetRecentOutput();
-            TaskResponse rr = JsonSerializer.Deserialize<TaskResponse>(output);
+                    ["file"] = Misc.Base64Encode(script),
+                    ["args"] = "myarg1 myarg3 \"my arg 4\"",
+                }),
+            });
 
-            Assert.IsTrue(rr.user_output.Contains("myarg1") && rr.user_output.Contains("myarg3") && rr.user_output.Contains("my arg 4"));
+            // Act
+            await pythonExec.Execute(job);
+            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
-            Console.WriteLine(rr.user_output);
-        }
-        public static byte[] ExtractResource(string filename)
-        {
-            List<string> sources = Assembly.GetExecutingAssembly().GetManifestResourceNames().ToList();
-            Stream resFilestream = Assembly.GetExecutingAssembly().GetManifestResourceStream(sources.Find(item => item.Contains(filename)));
-            if (resFilestream == null) return null;
-            byte[] ba = new byte[resFilestream.Length];
-            resFilestream.Read(ba, 0, ba.Length);
-            return ba;
+            // Assert
+            Assert.IsNotNull(response);
+            Assert.IsTrue(response.completed);
+            StringAssert.Contains(response.user_output, "myarg1");
+            StringAssert.Contains(response.user_output, "myarg3");
+            StringAssert.Contains(response.user_output, "my arg 4");
         }
     }
 }

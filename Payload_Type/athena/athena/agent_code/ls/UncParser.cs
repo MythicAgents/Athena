@@ -12,62 +12,72 @@ namespace Agent
 
         internal UNCPathParser(string uncPath)
         {
-            this.FullPath = uncPath.TrimEnd('\\');
+            this.FullPath = (uncPath ?? string.Empty).TrimEnd('\\');
+        }
+
+        internal bool TryGetParentPath(out string parentPath, bool includeServer = false)
+        {
+            if (!IsUNCPathValid())
+            {
+                parentPath = string.Empty;
+                return false;
+            }
+
+            int lastSeparatorIndex = FullPath.LastIndexOf('\\');
+            if (lastSeparatorIndex <= 1)
+            {
+                parentPath = string.Empty; // No parent path, root directory
+                return true;
+            }
+
+            if (includeServer)
+            {
+                parentPath = FullPath.Substring(0, lastSeparatorIndex + 1); // Include the separator
+                return true;
+            }
+
+            int serverEndIndex = FullPath.IndexOf('\\', 2); // Start searching after the first two backslashes
+            if (serverEndIndex != -1 && serverEndIndex < FullPath.Length - 1)
+            {
+                parentPath = FullPath.Substring(serverEndIndex + 1, lastSeparatorIndex - serverEndIndex).TrimEnd('\\');
+            }
+            else
+            {
+                parentPath = FullPath.Substring(0, lastSeparatorIndex).TrimEnd('\\');
+            }
+
+            return true;
         }
 
         internal string GetParentPath(bool includeServer = false)
         {
-            // Check if the path is valid UNC path
+            return TryGetParentPath(out string parentPath, includeServer) ? parentPath : string.Empty;
+        }
+
+        internal bool TryGetFileName(out string fileName)
+        {
             if (!IsUNCPathValid())
             {
-                throw new ArgumentException("Invalid UNC path.");
+                fileName = string.Empty;
+                return false;
             }
 
-            // Remove the server part and extract the parent path
             int lastSeparatorIndex = FullPath.LastIndexOf('\\');
-            if (lastSeparatorIndex > 1)
+            if (lastSeparatorIndex != -1 && lastSeparatorIndex < FullPath.Length - 1)
             {
-                if (includeServer)
-                {
-                    return FullPath.Substring(0, lastSeparatorIndex + 1); // Include the separator
-                }
-                else
-                {
-                    int serverEndIndex = FullPath.IndexOf('\\', 2); // Start searching after the first two backslashes
-                    if (serverEndIndex != -1 && serverEndIndex < FullPath.Length - 1)
-                    {
-                        return FullPath.Substring(serverEndIndex + 1, lastSeparatorIndex - serverEndIndex).TrimEnd('\\');
-                    }
-                    else
-                    {
-                        return FullPath.Substring(0, lastSeparatorIndex).TrimEnd('\\');
-                    }
-                }
+                fileName = FullPath.Substring(lastSeparatorIndex + 1);
             }
             else
             {
-                return string.Empty; // No parent path, root directory
+                fileName = FullPath; // Path is the root directory itself
             }
+
+            return true;
         }
 
         internal string GetFileName()
         {
-            // Check if the path is valid UNC path
-            if (!IsUNCPathValid())
-            {
-                throw new ArgumentException("Invalid UNC path.");
-            }
-
-            // Extract the file or directory name
-            int lastSeparatorIndex = FullPath.LastIndexOf('\\');
-            if (lastSeparatorIndex != -1 && lastSeparatorIndex < FullPath.Length - 1)
-            {
-                return FullPath.Substring(lastSeparatorIndex + 1);
-            }
-            else
-            {
-                return FullPath; // Path is the root directory itself
-            }
+            return TryGetFileName(out string fileName) ? fileName : string.Empty;
         }
 
         internal bool IsUNCPathValid()

@@ -1,49 +1,43 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
-using System.Reflection.Metadata.Ecma335;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.Collections.Concurrent;
 
 namespace Agent.Tests.TestClasses
 {
-    internal class TestTaskManager : ITaskManager
+    internal sealed class TestTaskManager : ITaskManager
     {
-        public List<ServerJob> jobs = new List<ServerJob>();
-        public async Task HandleDelegateResponses(List<DelegateMessage> responses)
+        public ConcurrentQueue<ServerJob> jobs { get; } = new();
+        public ConcurrentQueue<(string Type, List<ServerDatagram> Responses)> ProxyResponses { get; } = new();
+        public ConcurrentQueue<List<DelegateMessage>> DelegateResponses { get; } = new();
+        public ConcurrentQueue<List<ServerTaskingResponse>> ServerResponses { get; } = new();
+        public ConcurrentQueue<List<InteractMessage>> InteractiveResponses { get; } = new();
+
+        public Task HandleDelegateResponses(List<DelegateMessage> responses)
         {
-            return;
+            DelegateResponses.Enqueue(responses);
+            return Task.CompletedTask;
         }
 
-        public async Task HandleInteractiveResponses(List<InteractMessage> responses)
+        public Task HandleInteractiveResponses(List<InteractMessage> responses)
         {
-            return;
+            InteractiveResponses.Enqueue(responses);
+            return Task.CompletedTask;
         }
 
-        public async Task HandleProxyResponses(string type, List<ServerDatagram> responses)
+        public Task HandleProxyResponses(string type, List<ServerDatagram> responses)
         {
-            return;
+            ProxyResponses.Enqueue((type, responses));
+            return Task.CompletedTask;
         }
 
-        public async Task HandleServerResponses(List<ServerTaskingResponse> responses)
+        public Task HandleServerResponses(List<ServerTaskingResponse> responses)
         {
-            return;
+            ServerResponses.Enqueue(responses);
+            return Task.CompletedTask;
         }
 
-        public async Task StartTaskAsync(ServerJob job)
+        public Task StartTaskAsync(ServerJob job)
         {
-            jobs.Add(job);
-            return;
-        }
-
-        public void WaitForNumberOfJobs(int numberOfJobs)
-        {
-            Stopwatch timer = new Stopwatch();
-            timer.Start();
-
-            while (timer.Elapsed.TotalSeconds < 30 && jobs.Count < numberOfJobs) { };
-            timer.Stop();
+            jobs.Enqueue(job);
+            return Task.CompletedTask;
         }
     }
 }

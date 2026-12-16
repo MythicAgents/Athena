@@ -1,8 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
 
 class ScEnumArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -56,41 +53,15 @@ class ScEnumCommand(CoffCommandBase):
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        # Ensure architecture compatibility
-        if taskData.Callback.Architecture != "x64":
-            raise Exception("BOFs are currently only supported on x64 architectures.")
-
-        # Prepare arguments
         hostname = taskData.args.get_arg("hostname")
-        encoded_args = ""
-        if hostname:
-            encoded_args = base64.b64encode(SerializeArgs([generateWString(hostname)])).decode()
+        encoded_args = [generateWString(hostname)] if hostname else None
 
-        file_id = await compile_and_upload_bof_to_mythic(
-            taskData.Task.ID,
+        return await self.dispatch_bof(
+            taskData,
             "trusted_sec_bofs/sc_enum",
-            f"sc_enum.{taskData.Callback.Architecture}.o"
+            "sc_enum.{arch}.o",
+            encoded_args=encoded_args,
         )
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="coff",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "coffFile": file_id,
-                "functionName": "go",
-                "arguments": encoded_args,
-                "timeout": "60",
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-
-        # We did it!
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

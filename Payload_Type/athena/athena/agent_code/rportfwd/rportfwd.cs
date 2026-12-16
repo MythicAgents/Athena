@@ -7,67 +7,145 @@ namespace Agent
 {
     public class Plugin : IPlugin, IProxyPlugin
     {
+        private const int MinPort = 1;
+        private const int MaxPort = 65535;
+
         public string Name => "rportfwd";
-        private IMessageManager messageManager { get; set; }
-        private ILogger logger { get; set; }
-        private ConcurrentDictionary<int, ConnectionConfig> connections { get; set; }
-        public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+
+        private readonly IMessageManager _messageManager;
+        private readonly ILogger _logger;
+        private readonly ConcurrentDictionary<int, RportfwdListener> _listeners = new();
+        private readonly ConcurrentDictionary<int, ProxySession> _sessions = new();
+        private int _nextConnectionId;
+
+        public Plugin(
+            IMessageManager messageManager,
+            IAgentConfig config,
+            ILogger logger,
+            ITokenManager tokenManager,
+            ISpawner spawner,
+            IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.connections = new ConcurrentDictionary<int, ConnectionConfig>();
-            this.logger = logger;
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(logger);
+
+            _messageManager = messageManager;
+            _logger = logger;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
-            var parameters = Misc.ConvertJsonStringToDict(job.task.parameters);
-            int port;
-            if (int.TryParse(parameters["lport"], out port))
+            ArgumentNullException.ThrowIfNull(job);
+
+            Dictionary<string, string> parameters = Misc.ConvertJsonStringToDict(job.task.parameters);
+            if (!parameters.TryGetValue("lport", out string? lportStr)
+                || !int.TryParse(lportStr, out int port)
+                || port < MinPort
+                || port > MaxPort)
             {
-                if (connections.ContainsKey(port))
-                {
-                    await ReturnError("Port in use.", job.task.id);
-                    return;
-                }
+                ReturnError($"Invalid port. Expected an integer between {MinPort} and {MaxPort}.", job.task.id);
+                return Task.CompletedTask;
+            }
 
-                ConnectionConfig cc = new ConnectionConfig(port, messageManager);
-                if(this.connections.TryAdd(port, cc))
-                {
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = "Listening.",
-                        completed = true
-                    });
-                    return;
-                }
-                await ReturnError("Failed to start (Unknown)", job.task.id);
+            string action = parameters.TryGetValue("action", out string? rawAction) && !string.IsNullOrWhiteSpace(rawAction)
+                ? rawAction.Trim()
+                : "start";
 
+            if (string.Equals(action, "stop", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleStop(port, job.task.id);
+                return Task.CompletedTask;
+            }
+
+            if (string.Equals(action, "start", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleStart(port, job.task.id);
+                return Task.CompletedTask;
+            }
+
+            ReturnError($"Unknown action '{action}'. Expected 'start' or 'stop'.", job.task.id);
+            return Task.CompletedTask;
+        }
+
+        public Task HandleDatagram(ServerDatagram sm)
+        {
+            if (sm is null || !_sessions.TryGetValue(sm.server_id, out ProxySession? session))
+            {
+                return Task.CompletedTask;
+            }
+
+            return session.EnqueueInboundAsync(sm.data, sm.exit);
+        }
+
+        private void HandleStart(int port, string taskId)
+        {
+            if (_listeners.ContainsKey(port))
+            {
+                ReturnError("Port in use.", taskId);
                 return;
             }
 
-            await ReturnError("Failed to parse port, please use a valid numerical value.", job.task.id);
+            RportfwdListener listener;
+            try
+            {
+                listener = new RportfwdListener(port, _messageManager, _logger, AllocateConnectionId, _sessions);
+            }
+            catch (Exception ex)
+            {
+                ReturnError($"Failed to bind port {port}: {ex.Message}", taskId);
+                return;
+            }
 
-            return;
+            if (!_listeners.TryAdd(port, listener))
+            {
+                listener.Dispose();
+                ReturnError("Port in use.", taskId);
+                return;
+            }
+
+            listener.StartAcceptLoop();
+            _messageManager.AddTaskResponse(new TaskResponse
+            {
+                task_id = taskId,
+                user_output = "Listening.",
+                completed = true
+            });
         }
 
-        public async Task HandleDatagram(ServerDatagram sm)
+        private void HandleStop(int port, string taskId)
         {
-            foreach (var connection in this.connections)
+            if (!_listeners.TryRemove(port, out RportfwdListener? listener))
             {
-                if (connection.Value.HasClient(sm.server_id))
+                ReturnError($"Not listening on port {port}.", taskId);
+                return;
+            }
+
+            listener.Dispose();
+            _messageManager.AddTaskResponse(new TaskResponse
+            {
+                task_id = taskId,
+                user_output = $"Stopped listening on port {port}.",
+                completed = true
+            });
+        }
+
+        private int AllocateConnectionId()
+        {
+            while (true)
+            {
+                int id = Interlocked.Increment(ref _nextConnectionId) & int.MaxValue;
+                if (id != 0 && !_sessions.ContainsKey(id))
                 {
-                    _ = connection.Value.HandleMessage(sm);
-                    break;
+                    return id;
                 }
             }
         }
 
-        private async Task ReturnError(string message, string task_id)
+        private void ReturnError(string message, string taskId)
         {
-            messageManager.AddTaskResponse(new TaskResponse()
+            _messageManager.AddTaskResponse(new TaskResponse
             {
-                task_id = task_id,
+                task_id = taskId,
                 user_output = message,
                 status = "error",
                 completed = true

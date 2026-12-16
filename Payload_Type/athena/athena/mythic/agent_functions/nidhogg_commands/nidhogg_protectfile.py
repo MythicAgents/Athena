@@ -1,6 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
 class NidhoggProtectFileArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -27,7 +26,7 @@ class NidhoggProtectFileArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NidhoggProtectFileCommand(CoffCommandBase):
+class NidhoggProtectFileCommand(NidhoggCommandBase):
     cmd = "nidhogg-protectfile"
     needs_admin = False
     help_cmd = """nidhogg-protectfile C:\\Path\\to\\myfile.txt"""
@@ -44,24 +43,13 @@ class NidhoggProtectFileCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
+        return await self.dispatch_nidhogg(
+            taskData,
+            "protectfile",
+            {
+                "path": taskData.args.get_arg("path"),
+            },
         )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "protectfile",
-                "path": taskData.args.get_arg("path")
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -1,8 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.bof_utilities import CoffCommandBase, generateString
 
 class NanoRubeusArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -138,121 +135,47 @@ kerberoast -spn <spn> - perform Kerberoasting against specified SPN"""
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        # Ensure architecture compatibility
-        if taskData.Callback.Architecture != "x64":
-            raise Exception("BOFs are currently only supported on x64 architectures.")
-
-        OfArgs = []
-
         action = str(taskData.args.get_arg("action")).lower()
-        #Action First
-        OfArgs.append(generateString(action))
-        # luid - get current logon IDX
-        # sessions [/luid <0x0>| /all] - get logon sessions
-        # klist [/luid <0x0> | /all] - list Kerberos tickets
-        # dump [/luid <0x0> | /all] - dump Kerberos tickets
-        # ptt <base64> [/luid <0x0>] - import Kerberos ticket into a logon session
-        # purge [/luid <0x0>] - purge Kerberos tickets
-        # tgtdeleg <spn> - retrieve a usable TGT for the current user
-        # kerberoast <spn> - perform Kerberoasting against specified SPN
-        #Specifying a LUID returns "Unknown Command"
+        of_args = [generateString(action)]
 
         if action == "luid":
             pass
-        elif action == "sessions":
+        elif action in {"sessions", "klist", "dump"}:
             luid = taskData.args.get_arg("luid")
             do_all = taskData.args.get_arg("all")
-            if do_all:
-                OfArgs.append(generateString("/all"))
-            elif luid:
-                if luid.lower() == "all":
-                    OfArgs.append(generateString("/all"))
-                else:
-                    OfArgs.append(generateString("/luid"))
-                    OfArgs.append(generateString(luid))
+            if do_all or not luid or luid.lower() == "all":
+                of_args.append(generateString("/all"))
             else:
-                OfArgs.append(generateString("/all"))
-        elif action == "klist":
-            luid = taskData.args.get_arg("luid")
-            do_all = taskData.args.get_arg("all")
-            if do_all:
-                OfArgs.append(generateString("/all"))
-            elif luid:
-                if luid.lower() == "all":
-                    OfArgs.append(generateString("/all"))
-                else:
-                    OfArgs.append(generateString("/luid"))
-                    OfArgs.append(generateString(luid))
-            else:
-                OfArgs.append(generateString("/all"))
-        elif action == "dump":
-            luid = taskData.args.get_arg("luid")
-            do_all = taskData.args.get_arg("all")
-            if do_all:
-                OfArgs.append(generateString("/all"))
-            elif luid:
-                if luid.lower() == "all":
-                    OfArgs.append(generateString("/all"))
-                else:
-                    OfArgs.append(generateString("/luid"))
-                    OfArgs.append(generateString(luid))
-            else:
-                OfArgs.append(generateString("/all"))
+                of_args.append(generateString("/luid"))
+                of_args.append(generateString(luid))
         elif action == "ptt":
             ticket = taskData.args.get_arg("ticket")
-            luid = taskData.args.get_arg("luid")
-
-            if ticket:
-                OfArgs.append(generateString(ticket))
-            else:
+            if not ticket:
                 raise Exception("No ticket specified")
-            
+            of_args.append(generateString(ticket))
+            luid = taskData.args.get_arg("luid")
             if luid:
-                    OfArgs.append(generateString("/luid"))
-                    OfArgs.append(generateString(luid))
+                of_args.append(generateString("/luid"))
+                of_args.append(generateString(luid))
         elif action == "purge":
             luid = taskData.args.get_arg("luid")
             if luid:
-                    OfArgs.append(generateString("/luid"))
-                    OfArgs.append(generateString(luid))
-        elif action == "tgtdeleg":
+                of_args.append(generateString("/luid"))
+                of_args.append(generateString(luid))
+        elif action in {"tgtdeleg", "kerberoast"}:
             spn = taskData.args.get_arg("spn")
-            if spn:
-                OfArgs.append((generateString(spn)))
-            else:
+            if not spn:
                 raise Exception("No SPN specified")
-        elif action == "kerberoast":
-            spn = taskData.args.get_arg("spn")
-            if spn:
-                OfArgs.append((generateString(spn)))
-            else:
-                raise Exception("No SPN specified")
+            of_args.append(generateString(spn))
         else:
             raise Exception("Invalid action specified")
 
-        encoded_args = base64.b64encode(SerializeArgs(OfArgs)).decode()
-
-        file_id = await compile_and_upload_bof_to_mythic(taskData.Task.ID,"misc_bofs/nanorubeus",f"nanorobeus.{taskData.Callback.Architecture}.o")
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="coff",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "coffFile": file_id,
-                "functionName": "go",
-                "arguments": encoded_args,
-                "timeout": "60",
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-
-        # We did it!
-        return response
+        return await self.dispatch_bof(
+            taskData,
+            "misc_bofs/nanorubeus",
+            "nanorobeus.{arch}.o",
+            encoded_args=of_args,
+        )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

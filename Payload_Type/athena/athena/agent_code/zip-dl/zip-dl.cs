@@ -23,10 +23,11 @@ namespace Agent
     }
     public class Plugin : IFilePlugin
     {
+        private const long MaxInMemoryZipBytes = 1073741824;
         public string Name => "zip-dl";
         private IMessageManager messageManager { get; set; }
         private IAgentConfig agentConfig { get; set; }
-        private Dictionary<string, Stream> _streams = new Dictionary<string, Stream>();
+        private ConcurrentDictionary<string, Stream> _streams = new ConcurrentDictionary<string, Stream>();
         private ConcurrentDictionary<string, ServerDownloadJob> downloadJobs { get; set; }
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
@@ -59,62 +60,128 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            ZipDlArgs args = JsonSerializer.Deserialize<ZipDlArgs>(job.task.parameters);
-            if(args is null){
-                return;
-            }
-            if(!string.IsNullOrEmpty(args.destination))
+            Stream? createdStream = null;
+            try
             {
-                args.write = true;
-            }
-
-            var dirInfo = new DirectoryInfo(args.source);
-
-            if (!dirInfo.Exists)
-            {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Directory doesn't exist.",
-                    completed = true,
-                    status = "error"
-                });
-                return;
-            }
-            long directorySize = GetFolderSize(dirInfo);
-
-            // Create a new in-memory zip archive
-            if (args.write)
-            {
-                ZipFile.CreateFromDirectory(args.source, args.destination, CompressionLevel.SmallestSize, false);
-                Stream fs = File.OpenRead(args.destination);
-                _streams.Add(job.task.id, fs);
-                await StartSendFile(job, agentConfig.chunk_size, fs.Length, dirInfo.Name);
-            }
-            else
-            {
-                if (directorySize > 1073741824 && !args.force)
+                ZipDlArgs? args = JsonSerializer.Deserialize<ZipDlArgs>(job.task.parameters);
+                if (args is null || string.IsNullOrEmpty(args.source))
                 {
                     messageManager.AddTaskResponse(new TaskResponse()
                     {
                         task_id = job.task.id,
-                        user_output = $"This zip is gonna be pretty big, the folder is ({directorySize}) bytes, consider specifying write=true to flush to disk first, or specify force=true to specify force it to be in memory",
+                        user_output = "Invalid parameters.",
                         completed = true,
                         status = "error"
                     });
                     return;
                 }
-                MemoryStream str = new MemoryStream();
-                ZipFile.CreateFromDirectory(args.source,str, CompressionLevel.SmallestSize, false);
-                _streams.Add(job.task.id, str);
-                await StartSendFile(job, agentConfig.chunk_size, str.Length, dirInfo.Name);
+
+                if (!string.IsNullOrEmpty(args.destination))
+                {
+                    args.write = true;
+                }
+
+                if (!args.Validate())
+                {
+                    messageManager.AddTaskResponse(new TaskResponse()
+                    {
+                        task_id = job.task.id,
+                        user_output = "Destination path is required when write=true.",
+                        completed = true,
+                        status = "error"
+                    });
+                    return;
+                }
+
+                var dirInfo = new DirectoryInfo(args.source);
+
+                if (!dirInfo.Exists)
+                {
+                    messageManager.AddTaskResponse(new TaskResponse()
+                    {
+                        task_id = job.task.id,
+                        user_output = "Directory doesn't exist.",
+                        completed = true,
+                        status = "error"
+                    });
+                    return;
+                }
+
+                long directorySize = GetFolderSize(dirInfo);
+
+                if (args.write)
+                {
+                    ZipFile.CreateFromDirectory(args.source, args.destination, CompressionLevel.SmallestSize, false);
+                    createdStream = File.OpenRead(args.destination);
+                }
+                else
+                {
+                    if (directorySize > MaxInMemoryZipBytes && !args.force)
+                    {
+                        messageManager.AddTaskResponse(new TaskResponse()
+                        {
+                            task_id = job.task.id,
+                            user_output = $"This zip is gonna be pretty big, the folder is ({directorySize}) bytes, consider specifying write=true to flush to disk first, or specify force=true to specify force it to be in memory",
+                            completed = true,
+                            status = "error"
+                        });
+                        return;
+                    }
+
+                    MemoryStream memStream = new MemoryStream();
+                    createdStream = memStream;
+                    ZipFile.CreateFromDirectory(args.source, memStream, CompressionLevel.SmallestSize, false);
+                }
+
+                if (!_streams.TryAdd(job.task.id, createdStream))
+                {
+                    createdStream.Dispose();
+                    createdStream = null;
+                    messageManager.AddTaskResponse(new TaskResponse()
+                    {
+                        task_id = job.task.id,
+                        user_output = "Failed to register download stream.",
+                        completed = true,
+                        status = "error"
+                    });
+                    return;
+                }
+
+                long streamLength = createdStream.Length;
+                createdStream = null; // Ownership transferred to _streams
+                await StartSendFile(job, agentConfig.chunk_size, streamLength, dirInfo.Name);
+            }
+            catch (Exception e)
+            {
+                createdStream?.Dispose();
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = e.ToString(),
+                    completed = true,
+                    status = "error"
+                });
+                CompleteDownloadJob(job.task.id);
             }
         }
         private async Task StartSendFile(ServerJob server_job, int chunk_size, long stream_size, string file_name)
         {
             ServerDownloadJob job = new ServerDownloadJob(server_job, "", chunk_size);
-            
+
             job.total_chunks = GetTotalChunks(stream_size, chunk_size);
+            if (job.total_chunks <= 0)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = "Failed calculating number of chunks.",
+                    completed = true,
+                    status = "error"
+                });
+                CompleteDownloadJob(job.task.id);
+                return;
+            }
+
             job.path = $"{file_name}.zip";
             downloadJobs.GetOrAdd(job.task.id, job);
 
@@ -140,7 +207,12 @@ namespace Agent
         public async Task HandleNextMessage(ServerTaskingResponse response)
         {
             // Get the associated download job
-            ServerDownloadJob downloadJob = GetJob(response.task_id);
+            ServerDownloadJob? downloadJob = GetJob(response.task_id);
+            if (downloadJob is null)
+            {
+                messageManager.WriteLine("Failed to get download job.", response.task_id, true, "error");
+                return;
+            }
 
             // Handle cancellation or server error
             if (response.status != "success" || downloadJob.cancellationtokensource.IsCancellationRequested)
@@ -215,6 +287,11 @@ namespace Agent
         /// <param name="job">Download job that's being tracked</param>
         private int GetTotalChunks(long size, int chunk_size)
         {
+            if (chunk_size <= 0)
+            {
+                return 0;
+            }
+
             try
             {
                 return (int)Math.Ceiling((double)size / chunk_size);
@@ -230,13 +307,11 @@ namespace Agent
         /// <param name="task_id">The task ID of the download job to complete</param>
         public void CompleteDownloadJob(string task_id)
         {
-            downloadJobs.Remove(task_id, out _);
+            downloadJobs.TryRemove(task_id, out _);
 
-            if (_streams.ContainsKey(task_id) && _streams[task_id] is not null)
+            if (_streams.TryRemove(task_id, out var stream) && stream is not null)
             {
-                _streams[task_id].Close();
-                _streams[task_id].Dispose();
-                _streams.Remove(task_id);
+                stream.Dispose();
             }
             this.messageManager.CompleteJob(task_id);
         }
@@ -246,7 +321,9 @@ namespace Agent
         /// <param name="job">Download job that's being tracked</param>
         public bool TryHandleNextChunk(ServerDownloadJob job, out string chunk)
         {
-            if (!_streams.ContainsKey(job.task.id))
+            chunk = string.Empty;
+
+            if (!_streams.TryGetValue(job.task.id, out var stream) || stream is null)
             {
                 chunk = "No stream available.";
                 return false;
@@ -254,18 +331,27 @@ namespace Agent
 
             try
             {
-                long totalBytesRead = job.chunk_size * (job.chunk_num - 1);
-                byte[] buffer = new byte[job.chunk_size];
+                long streamLength = stream.Length;
+                long totalBytesRead = (long)job.chunk_size * (job.chunk_num - 1);
+                long remainingBytes = streamLength - totalBytesRead;
+                int bufferSize = (int)Math.Min(job.chunk_size, remainingBytes);
 
-                if (_streams[job.task.id].Length - totalBytesRead < job.chunk_size)
+                if (bufferSize <= 0)
                 {
                     job.complete = true;
-                    buffer = new byte[_streams[job.task.id].Length - job.bytesRead];
+                    return false;
                 }
 
-                _streams[job.task.id].Seek(job.bytesRead, SeekOrigin.Begin);
-                job.bytesRead += _streams[job.task.id].Read(buffer, 0, buffer.Length);
-                chunk = Misc.Base64Encode(buffer);
+                if (remainingBytes <= job.chunk_size)
+                {
+                    job.complete = true;
+                }
+
+                byte[] buffer = new byte[bufferSize];
+                stream.Seek(job.bytesRead, SeekOrigin.Begin);
+                int bytesRead = stream.Read(buffer, 0, buffer.Length);
+                job.bytesRead += bytesRead;
+                chunk = Convert.ToBase64String(buffer, 0, bytesRead);
                 return true;
             }
             catch (Exception e)
@@ -279,9 +365,9 @@ namespace Agent
         /// Get a download job by ID
         /// </summary>
         /// <param name="task_id">ID of the download job</param>
-        public ServerDownloadJob GetJob(string task_id)
+        public ServerDownloadJob? GetJob(string task_id)
         {
-            return downloadJobs[task_id];
+            return downloadJobs.TryGetValue(task_id, out var job) ? job : null;
         }
     }
 }

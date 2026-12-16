@@ -11,85 +11,127 @@ namespace Agent
 {
     class IAT
     {
-        private readonly IntPtr iat_addr;
+        private const int DefaultIatPages = 2;
+        private IntPtr iat_addr;
         private int iat_pages;
         private int iat_count;
-        private readonly Dictionary<String, IntPtr> iat_entries;
+        private readonly Dictionary<string, IntPtr> iat_entries;
         private delegate IntPtr VaDelegate(IntPtr lpStartAddr, uint size, uint flAllocationType, uint flProtect);
         private delegate bool VfDelegate(IntPtr pAddress, uint size, uint freeType);
         private delegate IntPtr LlDelegate(string lpFileName);
         private delegate IntPtr GPADelegate(IntPtr hModule, string lpProcName);
         private delegate void ZMDelegate(IntPtr dest, int size);
         private delegate bool CTDelegate(IntPtr pAddress, uint size, uint freeType);
-        private bool resolved = false;
+
+        public string? LastError { get; private set; }
+        public bool IsInitialized => this.iat_addr != IntPtr.Zero;
+
         public IAT()
         {
-            this.iat_pages = 2;
+            this.iat_pages = DefaultIatPages;
 
             object[] vaParams = new object[] { IntPtr.Zero, (uint)(this.iat_pages * Environment.SystemPageSize), NativeDeclarations.MEM_COMMIT, NativeDeclarations.PAGE_EXECUTE_READWRITE };
             this.iat_addr = Generic.InvokeFunc<nint>(Resolver.GetFunc("va"), typeof(VaDelegate), ref vaParams);
 
-            //this.iat_addr = NativeDeclarations.VirtualAlloc(IntPtr.Zero, (uint)(this.iat_pages * Environment.SystemPageSize), NativeDeclarations.MEM_COMMIT, NativeDeclarations.PAGE_EXECUTE_READWRITE);
+            if (this.iat_addr == IntPtr.Zero)
+            {
+                this.LastError = "Failed to allocate memory for IAT.";
+            }
+
             this.iat_count = 0;
             this.iat_entries = new Dictionary<string, IntPtr>();
         }
+
         public IntPtr Resolve(string dll_name, string func_name)
         {
-            // do we already have it in our IAT table? It not lookup and add
-            if (!this.iat_entries.ContainsKey(dll_name + "$" + func_name))
+            if (this.iat_addr == IntPtr.Zero)
+            {
+                this.LastError = "IAT is not initialized.";
+                return IntPtr.Zero;
+            }
+
+            string key = dll_name + "$" + func_name;
+
+            // do we already have it in our IAT table? If not lookup and add
+            if (!this.iat_entries.ContainsKey(key))
             {
                 object[] llParams = new object[] { dll_name };
                 IntPtr dll_handle = Generic.InvokeFunc<IntPtr>(Resolver.GetFunc("ll"), typeof(LlDelegate), ref llParams);
-                //IntPtr dll_handle = NativeDeclarations.LoadLibrary(dll_name);
-
+                if (dll_handle == IntPtr.Zero)
+                {
+                    this.LastError = $"Unable to load library {dll_name}";
+                    return IntPtr.Zero;
+                }
 
                 object[] gpaParams = new object[] { dll_handle, func_name };
                 IntPtr func_ptr = Generic.InvokeFunc<IntPtr>(Resolver.GetFunc("gpa"), typeof(GPADelegate), ref gpaParams);
-                //IntPtr func_ptr = NativeDeclarations.GetProcAddress(dll_handle, func_name);
-                if (func_ptr == null || func_ptr.ToInt64() == 0)
+                if (func_ptr == IntPtr.Zero)
                 {
-                    throw new Exception($"Unable to resolve {func_name} from {dll_name}");
+                    this.LastError = $"Unable to resolve {func_name} from {dll_name}";
+                    return IntPtr.Zero;
                 }
-                Add(dll_name, func_name, func_ptr);
+
+                return Add(dll_name, func_name, func_ptr);
             }
 
-            return this.iat_entries[dll_name + "$" + func_name];
-
+            return this.iat_entries[key];
         }
 
         // This can also be called directly for functions where you already know the address (e.g. helper functions)
         public IntPtr Add(string dll_name, string func_name, IntPtr func_address)
         {
-            // check we have space in our IAT table
-            if (this.iat_count * 8 > (this.iat_pages * Environment.SystemPageSize))
+            if (this.iat_addr == IntPtr.Zero)
             {
-                throw new Exception("Run out of space for IAT entries!");
+                this.LastError = "IAT is not initialized.";
+                return IntPtr.Zero;
             }
 
-            Marshal.WriteInt64(this.iat_addr + (this.iat_count * 8), func_address.ToInt64());
-            this.iat_entries.Add(dll_name + "$" + func_name, this.iat_addr + (this.iat_count * 8));
-            this.iat_count++;
-            return this.iat_entries[dll_name + "$" + func_name]; 
+            // check we have space in our IAT table
+            if ((this.iat_count + 1) * IntPtr.Size > (this.iat_pages * Environment.SystemPageSize))
+            {
+                this.LastError = "Run out of space for IAT entries!";
+                return IntPtr.Zero;
+            }
 
+            string key = dll_name + "$" + func_name;
+            IntPtr entryAddr = this.iat_addr + (this.iat_count * IntPtr.Size);
+            Marshal.WriteInt64(entryAddr, func_address.ToInt64());
+            this.iat_entries[key] = entryAddr;
+            this.iat_count++;
+            return entryAddr;
         }
 
-        public void Update(string dll_name, string func_name, IntPtr func_address)
+        public bool Update(string dll_name, string func_name, IntPtr func_address, out string error)
         {
-            if (!this.iat_entries.ContainsKey(dll_name + "$" + func_name)) throw new Exception($"Unable to update IAT entry for {dll_name + "$" + func_name} as don't have an existing entry for it");
-            // Write the new address into our IAT memory. 
-            // we don't need to update our internal iat_entries dict as that is just a mapping of name to IAT memory location.
+            string key = dll_name + "$" + func_name;
+            if (!this.iat_entries.TryGetValue(key, out IntPtr entryAddr))
+            {
+                error = $"Unable to update IAT entry for {key} as don't have an existing entry for it";
+                this.LastError = error;
+                return false;
+            }
 
-            Marshal.WriteInt64(this.iat_entries[dll_name + "$" + func_name], func_address.ToInt64());
+            // Write the new address into our IAT memory.
+            // we don't need to update our internal iat_entries dict as that is just a mapping of name to IAT memory location.
+            Marshal.WriteInt64(entryAddr, func_address.ToInt64());
+            error = string.Empty;
+            return true;
         }
 
         internal void Clear()
         {
+            if (this.iat_addr == IntPtr.Zero)
+            {
+                return;
+            }
+
             // zero out memory
             NativeDeclarations.ZeroMemory(this.iat_addr, this.iat_pages * Environment.SystemPageSize);
 
             // free it
             object[] vfParams = new object[] { this.iat_addr, (uint)0, NativeDeclarations.MEM_RELEASE };
-            var result = Generic.InvokeFunc<bool>(Resolver.GetFunc("vf"), typeof(VfDelegate), ref vfParams);
+            Generic.InvokeFunc<bool>(Resolver.GetFunc("vf"), typeof(VfDelegate), ref vfParams);
+            this.iat_addr = IntPtr.Zero;
         }
     }
 }

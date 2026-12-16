@@ -1,54 +1,41 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Reflection;
-//using Agent.Config;
-using Agent.Managers;
+﻿using System.Reflection;
 using Agent.Interfaces;
-using Agent.Models;
-using System.ComponentModel;
-using static IronPython.Modules._ast;
+using Agent.Managers;
 
 namespace Agent.Tests
 {
-    public class PluginLoader
+    public sealed class PluginLoader
     {
-        public IMessageManager messageManager { get; set; } = new TestMessageManager();
+        public IMessageManager messageManager { get; set; }
         public IAgentConfig agentConfig { get; set; } = new TestAgentConfig();
         public ILogger logger { get; set; } = new TestLogger();
         public ITokenManager tokenManager { get; set; } = new TestTokenManager();
         public ISpawner spawner { get; set; } = new TestSpawner();
-        public IPythonManager pyManager { get; set; } = new PythonManager();
-        public IPlugin? LoadPluginFromDisk(string pluginName)
-        {
-            return GetPlugin(pluginName);
-        }
+        public IPythonManager pyManager { get; set; }
 
-        private IPlugin? GetPlugin(string pluginName)
-        {
-            try
-            {
-                Assembly _tasksAsm = Assembly.Load($"{pluginName}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
-                foreach (Type t in _tasksAsm.GetTypes())
-                {
-                    if (typeof(IPlugin).IsAssignableFrom(t))
-                    {
-                        IPlugin plug = (IPlugin)Activator.CreateInstance(t, messageManager, agentConfig, logger, tokenManager, spawner, pyManager);
-                        return plug;
-                    }
-                }
-                return null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-        public PluginLoader(IMessageManager messageManager)
+        public PluginLoader(IMessageManager messageManager, IAgentConfig? agentConfig = null, IPythonManager? pyManager = null)
         {
             this.messageManager = messageManager;
+            if (agentConfig is not null)
+            {
+                this.agentConfig = agentConfig;
+            }
+
+            this.pyManager = pyManager ?? new PythonManager();
+        }
+
+        public IPlugin? LoadPluginFromDisk(string pluginName)
+        {
+            Assembly pluginAsm = Assembly.Load($"{pluginName}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+            foreach (Type type in pluginAsm.GetTypes())
+            {
+                if (!type.IsAbstract && typeof(IPlugin).IsAssignableFrom(type))
+                {
+                    return (IPlugin?)Activator.CreateInstance(type, messageManager, agentConfig, logger, tokenManager, spawner, pyManager);
+                }
+            }
+
+            return null;
         }
     }
 }

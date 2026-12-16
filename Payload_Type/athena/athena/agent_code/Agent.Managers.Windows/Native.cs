@@ -5,17 +5,17 @@ namespace Agent.Utilities
 {
     public class Native
     {
-        [DllImport("kernel32.dll")]
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool CreateProcess(
-           string lpApplicationName,
+           string? lpApplicationName,
            string lpCommandLine,
            SECURITY_ATTRIBUTES lpProcessAttributes,
            SECURITY_ATTRIBUTES lpThreadAttributes,
            bool bInheritHandles,
            CreateProcessFlags dwCreationFlags,
            IntPtr lpEnvironment,
-           string lpCurrentDirectory,
+           string? lpCurrentDirectory,
            [In] ref STARTUPINFOEX lpStartupInfo,
            out PROCESS_INFORMATION lpProcessInformation
         );
@@ -77,7 +77,7 @@ namespace Agent.Utilities
         );
 
         [DllImport("ntdll.dll", SetLastError = true)]
-        public static extern Boolean NtReadVirtualMemory(
+        public static extern NTSTATUS NtReadVirtualMemory(
             IntPtr ProcessHandle,
             IntPtr BaseAddress,
             IntPtr Buffer,
@@ -85,7 +85,7 @@ namespace Agent.Utilities
             ref UInt32 liRet
         );
 
-        [DllImport("kernel32.dll")]
+        [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CreatePipe(out IntPtr hReadPipe, out IntPtr hWritePipe,
            ref SECURITY_ATTRIBUTES lpPipeAttributes, uint nSize);
 

@@ -13,7 +13,11 @@ namespace Agent.Utilities
 {
     public static class Misc
     {
-        private static Random random = new Random(DateTime.Now.GetHashCode());
+        private const int MinJitterPercent = 0;
+        private const int MaxJitterPercent = 100;
+        private const double PercentToFraction = 0.01;
+        private const int SmallRandomExclusiveUpperBound = 15;
+
         /// <summary>
         /// Calculate the current sleep time until next check-in
         /// </summary>
@@ -21,8 +25,13 @@ namespace Agent.Utilities
         /// <param name="jitter">Jitter percentage</param>
         public static int GetSleep(int sleep, int jitter)
         {
-            Random rand = new Random();
-            return rand.Next(Convert.ToInt32(sleep - (sleep * (jitter * 0.01))), Convert.ToInt32(sleep + (sleep * (jitter * 0.01))));
+            sleep = Math.Max(0, sleep);
+            jitter = Math.Clamp(jitter, MinJitterPercent, MaxJitterPercent);
+
+            long delta = (long)Math.Round(sleep * (jitter * PercentToFraction));
+            int min = (int)Math.Clamp((long)sleep - delta, 0, int.MaxValue);
+            int max = (int)Math.Clamp((long)sleep + delta, min, int.MaxValue);
+            return Random.Shared.Next(min, max);
         }
 
         /// <summary>
@@ -41,29 +50,42 @@ namespace Agent.Utilities
         /// Credit @daniel-earwicker https://stackoverflow.com/users/27423/daniel-earwicker
         /// https://stackoverflow.com/questions/298830/split-string-containing-command-line-parameters-into-string-in-c-sharp
         /// </summary>
-        /// <param name="commandLine">Command line string to split</param>
+        /// <param name="str">Command line string to split</param>
         public static string[] SplitCommandLine(string str)
         {
             var retval = new List<string>();
-            if (String.IsNullOrWhiteSpace(str)) return retval.ToArray();
-            int ndx = 0;
-            string s = String.Empty;
+            if (string.IsNullOrWhiteSpace(str))
+            {
+                return retval.ToArray();
+            }
+
+            var current = new StringBuilder();
             bool insideDoubleQuote = false;
             bool insideSingleQuote = false;
 
-            while (ndx < str.Length)
+            for (int ndx = 0; ndx < str.Length; ndx++)
             {
                 if (str[ndx] == ' ' && !insideDoubleQuote && !insideSingleQuote)
                 {
-                    if (!String.IsNullOrWhiteSpace(s.Trim())) retval.Add(s.Trim());
-                    s = String.Empty;
+                    string trimmed = current.ToString().Trim();
+                    if (!string.IsNullOrWhiteSpace(trimmed))
+                    {
+                        retval.Add(trimmed);
+                    }
+                    current.Clear();
                 }
+
                 if (str[ndx] == '"') insideDoubleQuote = !insideDoubleQuote;
                 if (str[ndx] == '\'') insideSingleQuote = !insideSingleQuote;
-                s += str[ndx];
-                ndx++;
+                current.Append(str[ndx]);
             }
-            if (!String.IsNullOrWhiteSpace(s.Trim())) retval.Add(s.Trim());
+
+            string remaining = current.ToString().Trim();
+            if (!string.IsNullOrWhiteSpace(remaining))
+            {
+                retval.Add(remaining);
+            }
+
             return retval.ToArray();
         }
 
@@ -73,6 +95,11 @@ namespace Agent.Utilities
         /// <param name="plainText">String to encode</param>
         public static string Base64Encode(string plainText)
         {
+            if (string.IsNullOrEmpty(plainText))
+            {
+                return string.Empty;
+            }
+
             var plainTextBytes = Encoding.UTF8.GetBytes(plainText);
             return Convert.ToBase64String(plainTextBytes);
         }
@@ -83,6 +110,11 @@ namespace Agent.Utilities
         /// <param name="bytes">Byte array to encode</param>
         public static string Base64Encode(byte[] bytes)
         {
+            if (bytes is null || bytes.Length == 0)
+            {
+                return string.Empty;
+            }
+
             return Convert.ToBase64String(bytes);
         }
 
@@ -92,8 +124,13 @@ namespace Agent.Utilities
         /// <param name="base64EncodedData">String to decode</param>
         public static string Base64Decode(string base64EncodedData)
         {
-            var base64EncodedBytes = Convert.FromBase64String(base64EncodedData);
-            return Encoding.UTF8.GetString(base64EncodedBytes);
+            byte[] decoded = Base64DecodeToByteArray(base64EncodedData);
+            if (decoded.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            return Encoding.UTF8.GetString(decoded);
         }
 
         /// <summary>
@@ -102,7 +139,19 @@ namespace Agent.Utilities
         /// <param name="base64EncodedData">String to decode</param>
         public static byte[] Base64DecodeToByteArray(string base64EncodedData)
         {
-            return Convert.FromBase64String(base64EncodedData);
+            if (string.IsNullOrEmpty(base64EncodedData))
+            {
+                return Array.Empty<byte>();
+            }
+
+            try
+            {
+                return Convert.FromBase64String(base64EncodedData);
+            }
+            catch (FormatException)
+            {
+                return Array.Empty<byte>();
+            }
         }
 
         /// <summary>
@@ -140,21 +189,31 @@ namespace Agent.Utilities
 
         public static Dictionary<string, string> ConvertJsonStringToDict(string json)
         {
-            if (String.IsNullOrEmpty(json))
+            Dictionary<string, string> parameters = new();
+            if (string.IsNullOrWhiteSpace(json))
             {
-                return new Dictionary<string, string>();
+                return parameters;
             }
-            else
+
+            try
             {
-                Dictionary<string, string> parameters = new();
-                JsonDocument jdoc = JsonDocument.Parse(json);
+                using JsonDocument jdoc = JsonDocument.Parse(json);
+                if (jdoc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return parameters;
+                }
 
                 foreach (var node in jdoc.RootElement.EnumerateObject())
                 {
-                    parameters.Add(node.Name, node.Value.ToString() ?? "");
+                    parameters[node.Name] = node.Value.ToString() ?? string.Empty;
                 }
-                return parameters;
             }
+            catch (JsonException)
+            {
+                return new Dictionary<string, string>();
+            }
+
+            return parameters;
         }
         public static void CheckExpiration(DateTime killdate)
         {
@@ -167,31 +226,27 @@ namespace Agent.Utilities
 
         public static int GenerateRandomNumber()
         {
-            return random.Next();
+            return Random.Shared.Next();
         }
         public static int GenerateSmallerRandomNumber()
         {
-            return random.Next(0, 15);
+            return Random.Shared.Next(0, SmallRandomExclusiveUpperBound);
         }
 
         public static string RandomString(int length)
         {
+            if (length <= 0)
+            {
+                return string.Empty;
+            }
+
             const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
             return new string(Enumerable.Repeat(chars, length)
-                .Select(s => s[random.Next(s.Length)]).ToArray());
+                .Select(s => s[Random.Shared.Next(s.Length)]).ToArray());
         }
         public static byte[] CombineByteArraysOld(byte[] array1, byte[] array2)
         {
-            if (array1 == null)
-                return array2;
-            if (array2 == null)
-                return array1;
-
-            byte[] combinedArray = new byte[array1.Length + array2.Length];
-            Buffer.BlockCopy(array1, 0, combinedArray, 0, array1.Length);
-            Buffer.BlockCopy(array2, 0, combinedArray, array1.Length, array2.Length);
-
-            return combinedArray;
+            return CombineByteArrays(array1, array2);
         }
         public static byte[] CombineByteArrays(byte[] array1, byte[] array2)
         {
@@ -215,28 +270,25 @@ namespace Agent.Utilities
         }
         public static byte[] CombineArrays(byte[] array1, byte[] array2)
         {
-            // Use Concat method from System.Linq to combine arrays
-            return array1.Concat(array2).ToArray();
+            return CombineByteArrays(array1, array2);
         }
         public static Encoding GetEncoding(byte[] fileContents)
         {
-            // Read the BOM
-            var bom = new byte[4];
-            using (var file = new MemoryStream(fileContents))
+            if (fileContents is null || fileContents.Length == 0)
             {
-                file.Read(bom, 0, 4);
+                return Encoding.ASCII;
             }
 
-            // Analyze the BOM
-            if (bom[0] == 0x2b && bom[1] == 0x2f && bom[2] == 0x76) return Encoding.UTF7;
-            if (bom[0] == 0xef && bom[1] == 0xbb && bom[2] == 0xbf) return Encoding.UTF8;
-            if (bom[0] == 0xff && bom[1] == 0xfe && bom[2] == 0 && bom[3] == 0) return Encoding.UTF32; //UTF-32LE
-            if (bom[0] == 0xff && bom[1] == 0xfe) return Encoding.Unicode; //UTF-16LE
-            if (bom[0] == 0xfe && bom[1] == 0xff) return Encoding.BigEndianUnicode; //UTF-16BE
-            if (bom[0] == 0 && bom[1] == 0 && bom[2] == 0xfe && bom[3] == 0xff) return new UTF32Encoding(true, true);  //UTF-32BE
+            ReadOnlySpan<byte> bom = fileContents;
 
-            // We actually have no idea what the encoding is if we reach this point, so
-            // you may wish to return null instead of defaulting to ASCII
+            // Analyze the BOM
+            if (bom.Length >= 3 && bom[0] == 0xef && bom[1] == 0xbb && bom[2] == 0xbf) return Encoding.UTF8;
+            if (bom.Length >= 4 && bom[0] == 0xff && bom[1] == 0xfe && bom[2] == 0 && bom[3] == 0) return Encoding.UTF32; //UTF-32LE
+            if (bom.Length >= 2 && bom[0] == 0xff && bom[1] == 0xfe) return Encoding.Unicode; //UTF-16LE
+            if (bom.Length >= 2 && bom[0] == 0xfe && bom[1] == 0xff) return Encoding.BigEndianUnicode; //UTF-16BE
+            if (bom.Length >= 4 && bom[0] == 0 && bom[1] == 0 && bom[2] == 0xfe && bom[3] == 0xff) return new UTF32Encoding(true, true);  //UTF-32BE
+
+            // Default to ASCII when no known BOM is present
             return Encoding.ASCII;
         }
     }

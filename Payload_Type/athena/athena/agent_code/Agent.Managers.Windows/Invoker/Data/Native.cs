@@ -26,6 +26,7 @@ public static class Native
         public IntPtr Buffer;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
     public struct PROCESS_BASIC_INFORMATION
     {
         public IntPtr ExitStatus;
@@ -33,7 +34,7 @@ public static class Native
         public IntPtr AffinityMask;
         public IntPtr BasePriority;
         public UIntPtr UniqueProcessId;
-        public int InheritedFromUniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
 
         public int Size => Marshal.SizeOf(typeof(PROCESS_BASIC_INFORMATION));
     }

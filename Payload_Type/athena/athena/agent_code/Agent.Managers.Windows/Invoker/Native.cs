@@ -80,29 +80,58 @@ public static class Native
                 break;
 
             default:
-                throw new InvalidOperationException($"Invalid ProcessInfoClass: {processInfoClass}");
+                pProcInfo = IntPtr.Zero;
+                return Data.Native.NTSTATUS.InvalidInfoClass;
         }
 
         object[] parameters = new object[] { hProcess, processInfoClass, pProcInfo, processInformationLength, retLen };
 
-        var status = Generic.InvokeApi<Data.Native.NTSTATUS>(
-            NTDLL, 
-            "NtQueryInformationProcess",
-            typeof(NtQueryInformationProcessDelegate), 
-            ref parameters);
+        try
+        {
+            var status = Generic.InvokeApi<Data.Native.NTSTATUS>(
+                NTDLL,
+                "NtQueryInformationProcess",
+                typeof(NtQueryInformationProcessDelegate),
+                ref parameters);
 
-        pProcInfo = (IntPtr)parameters[2];
-        return status;
+            pProcInfo = (IntPtr)parameters[2];
+            return status;
+        }
+        catch
+        {
+            if (pProcInfo != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(pProcInfo);
+                pProcInfo = IntPtr.Zero;
+            }
+            return Data.Native.NTSTATUS.Unsuccessful;
+        }
     }
 
     public static Data.Native.PROCESS_BASIC_INFORMATION NtQueryInformationProcessBasicInformation(IntPtr hProcess)
     {
-        _ = NtQueryInformationProcess(
-            hProcess, 
-            Data.Native.PROCESSINFOCLASS.ProcessBasicInformation,
-            out var pProcInfo);
+        IntPtr pProcInfo = IntPtr.Zero;
+        try
+        {
+            var status = NtQueryInformationProcess(
+                hProcess,
+                Data.Native.PROCESSINFOCLASS.ProcessBasicInformation,
+                out pProcInfo);
 
-        return Marshal.PtrToStructure<Data.Native.PROCESS_BASIC_INFORMATION>(pProcInfo);
+            if (status != Data.Native.NTSTATUS.Success || pProcInfo == IntPtr.Zero)
+            {
+                return default;
+            }
+
+            return Marshal.PtrToStructure<Data.Native.PROCESS_BASIC_INFORMATION>(pProcInfo);
+        }
+        finally
+        {
+            if (pProcInfo != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(pProcInfo);
+            }
+        }
     }
 
     public static uint NtProtectVirtualMemory(IntPtr processHandle, ref IntPtr baseAddress, ref IntPtr regionSize,

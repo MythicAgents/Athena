@@ -2,6 +2,7 @@
 using Agent.Models;
 using Agent;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -34,14 +35,17 @@ namespace sftp
             this.chunk_size = chunk_size;
             this.chunk_num = 0;
             this.total_chunks = 0;
-            this.chunk_size = chunk_size;
-            this.path = path;
         }
         public bool SetTotalChunks(double totalSize)
         {
+            if (chunk_size <= 0)
+            {
+                return false;
+            }
+
             try
             {
-                this.total_chunks = (int)Math.Ceiling((double)totalSize / chunk_size);
+                this.total_chunks = (int)Math.Ceiling(totalSize / chunk_size);
                 return true;
             }
             catch
@@ -53,13 +57,13 @@ namespace sftp
 
     public class Plugin : IInteractivePlugin, IFilePlugin
     {
+        private const int DefaultSftpPort = 22;
+        private const int StatusBarWidth = 50;
+
         public string Name => "sftp";
-        //Dictionary<string, SftpSession> sessions = new Dictionary<string, SftpSession>();
-        Dictionary<string, SftpClient> sessions = new Dictionary<string, SftpClient>();
-        //Dictionary<string, SftpFileStream> streams = new Dictionary<string, SftpFileStream>();
-        Dictionary<string, SftpFileJob> downloadJobs = new Dictionary<string, SftpFileJob>();
-        Dictionary<string, SftpFileJob> uploadJobs = new Dictionary<string, SftpFileJob>();
-        string currentSession = "";
+        private readonly ConcurrentDictionary<string, SftpClient> sessions = new();
+        private readonly ConcurrentDictionary<string, SftpFileJob> downloadJobs = new();
+        private readonly ConcurrentDictionary<string, SftpFileJob> uploadJobs = new();
         private IMessageManager messageManager { get; set; }
         private IAgentConfig agentConfig { get; set; }
 
@@ -70,46 +74,87 @@ namespace sftp
         }
         public async Task Execute(ServerJob job)
         {
-            SftpArgs args = JsonSerializer.Deserialize<SftpArgs>(job.task.parameters);
+            SftpArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<SftpArgs>(job.task.parameters);
+            }
+            catch (Exception ex)
+            {
+                ReturnOutput($"Failed to parse parameters: {ex.Message}", job.task.id);
+                return;
+            }
+
+            if (args is null || string.IsNullOrEmpty(args.hostname) || string.IsNullOrEmpty(args.username))
+            {
+                ReturnOutput("Invalid parameters. Hostname and username are required.", job.task.id);
+                return;
+            }
+
             await Connect(job.task.id, args, job.cancellationtokensource.Token);
         }
 
         public void Interact(InteractMessage message)
         {
-            if(!sessions.ContainsKey(message.task_id) || !sessions[message.task_id].IsConnected){
+            if (!sessions.TryGetValue(message.task_id, out var client) || !client.IsConnected)
+            {
                 ReturnOutput("Session is no longer valid. Please initiate a new session.", message.task_id);
                 return;
             }
-            message.data = Misc.Base64Decode(message.data);
-            var actions = new Dictionary<string, Action>
-            {
-                { "get", () => StartDownload(message.task_id, message.data) },
-                { "ls", () => ListDirectories(message.task_id, message.data) },
-                { "cd", () => ChangeDirectory(message.task_id, message.data) },
-                { "pwd", () => ReturnOutput(sessions[message.task_id].WorkingDirectory, message.task_id) },
-                { "put", () => StartUpload(message.task_id, message.data) },
-                { "bye", () => Disconnect(message.task_id) },
-                { "exit", () => Disconnect(message.task_id) },
-                { "mkdir", () => CreateDirectory(message.task_id, message.data) },
-                { "delete", () => DeleteObject(message.task_id, message.data) },
-                { "rmdir", () => DeleteObject(message.task_id, message.data) },
-                { "cat", () => CatFile(message.task_id, message.data) },
-                { "help", () => GetHelp(message.task_id) },
-            };
 
             if (string.IsNullOrEmpty(message.data))
             {
                 ReturnOutput("No command specified.", message.task_id);
+                return;
             }
-            var parts = Misc.SplitCommandLine(message.data);
-            if (!actions.ContainsKey(parts[0].ToLower())){
-                GetHelp(message.task_id);
-            }
-            else
+
+            string decodedData;
+            try
             {
-                actions[parts[0].ToLower()]();
+                decodedData = Misc.Base64Decode(message.data);
             }
-            
+            catch (Exception ex)
+            {
+                ReturnOutput($"Failed to decode command: {ex.Message}", message.task_id);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(decodedData))
+            {
+                ReturnOutput("No command specified.", message.task_id);
+                return;
+            }
+
+            var parts = Misc.SplitCommandLine(decodedData);
+            if (parts.Length == 0)
+            {
+                ReturnOutput("No command specified.", message.task_id);
+                return;
+            }
+
+            var actions = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "get", () => StartDownload(message.task_id, decodedData) },
+                { "ls", () => ListDirectories(message.task_id, decodedData) },
+                { "cd", () => ChangeDirectory(message.task_id, decodedData) },
+                { "pwd", () => ReturnOutput(client.WorkingDirectory, message.task_id) },
+                { "put", () => StartUpload(message.task_id, decodedData) },
+                { "bye", () => Disconnect(message.task_id) },
+                { "exit", () => Disconnect(message.task_id) },
+                { "mkdir", () => CreateDirectory(message.task_id, decodedData) },
+                { "delete", () => DeleteObject(message.task_id, decodedData) },
+                { "rmdir", () => DeleteObject(message.task_id, decodedData) },
+                { "cat", () => CatFile(message.task_id, decodedData) },
+                { "help", () => GetHelp(message.task_id) },
+            };
+
+            if (!actions.TryGetValue(parts[0], out var action))
+            {
+                GetHelp(message.task_id);
+                return;
+            }
+
+            action();
         }
 
         public async Task HandleNextMessage(ServerTaskingResponse response)
@@ -120,13 +165,15 @@ namespace sftp
             }
             else if (downloadJobs.ContainsKey(response.task_id))
             {
-                 await HandleDownloadMessage(response);
+                await HandleDownloadMessage(response);
             }
         }
         private async Task HandleDownloadMessage(ServerTaskingResponse response)
         {
-            //These jobs will be uncancellable
-            SftpFileJob downloadJob = downloadJobs[response.task_id];
+            if (!downloadJobs.TryGetValue(response.task_id, out var downloadJob))
+            {
+                return;
+            }
 
             // Handle cancellation or server error
             if (response.status != "success")
@@ -188,15 +235,14 @@ namespace sftp
         }
         private async Task<string> DownloadNextChunk(SftpFileJob job)
         {
-            var chunk = string.Empty;
-            if(job is null || job.stream is null)
+            if (job is null || job.stream is null)
             {
                 return string.Empty;
             }
 
             try
             {
-                long totalBytesRead = job.chunk_size * (job.chunk_num - 1);
+                long totalBytesRead = (long)job.chunk_size * (job.chunk_num - 1);
                 long remainingBytes = job.stream.Length - totalBytesRead;
 
                 // Determine the buffer size based on remaining bytes.
@@ -213,10 +259,16 @@ namespace sftp
                 // Seek and read from the stream.
                 job.stream.Seek(job.bytesRead, SeekOrigin.Begin);
                 int bytesRead = await job.stream.ReadAsync(buffer, 0, bufferSize);
+                if (bytesRead <= 0)
+                {
+                    job.complete = true;
+                    return string.Empty;
+                }
+
                 job.bytesRead += bytesRead;
 
-                // Encode the chunk to Base64.
-                chunk = Misc.Base64Encode(buffer);
+                // Encode the chunk to Base64 using actual bytes read.
+                string chunk = Convert.ToBase64String(buffer, 0, bytesRead);
 
                 // Mark job as complete if all bytes are read.
                 if (job.bytesRead >= job.stream.Length)
@@ -236,7 +288,11 @@ namespace sftp
         }
         private async Task HandleUploadMessage(ServerTaskingResponse response)
         {
-            SftpFileJob uploadJob = uploadJobs[response.task_id];
+            if (!uploadJobs.TryGetValue(response.task_id, out var uploadJob))
+            {
+                return;
+            }
+
             //Update the chunks required for the upload
             if (uploadJob.total_chunks == 0)
             {
@@ -300,29 +356,18 @@ namespace sftp
 
             //Return response
             messageManager.AddTaskResponse(ur.ToJson());
-            //These jobs will be uncancellable
         }
         private void CompleteFileJob(string task_id)
         {
-            if (uploadJobs.ContainsKey(task_id))
+            if (uploadJobs.TryRemove(task_id, out var uploadJob) && uploadJob?.stream is not null)
             {
-                uploadJobs.Remove(task_id, out var job);
-                if (job is null)
-                {
-                    return;
-                }
-                job.stream.Close();
-                job.stream.Dispose();
+                uploadJob.stream.Close();
+                uploadJob.stream.Dispose();
             }
-            else if (downloadJobs.ContainsKey(task_id))
+            else if (downloadJobs.TryRemove(task_id, out var downloadJob) && downloadJob?.stream is not null)
             {
-                downloadJobs.Remove(task_id, out var job);
-                if (job is null)
-                {
-                    return;
-                }
-                job.stream.Close();
-                job.stream.Dispose();
+                downloadJob.stream.Close();
+                downloadJob.stream.Dispose();
             }
         }
         private async Task<bool> UploadNextChunk(byte[] bytes, SftpFileJob job)
@@ -346,14 +391,22 @@ namespace sftp
         void CreateDirectory(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length == 1 || parts[1] == ".")
+            if (parts.Length < 2 || parts[1] == ".")
             {
                 ReturnOutput("Please specify a valid directory", task_id);
+                return;
             }
+
+            if (!sessions.TryGetValue(task_id, out var client))
+            {
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
             try
             {
-                sessions[task_id].CreateDirectory(parts[1]);
-                ReturnOutput($"Successfully created directory", task_id);
+                client.CreateDirectory(parts[1]);
+                ReturnOutput("Successfully created directory", task_id);
             }
             catch (Exception e)
             {
@@ -362,10 +415,10 @@ namespace sftp
         }
         async Task Connect(string task_id, SftpArgs args, CancellationToken ct)
         {
-            string hostname = args.hostname ?? string.Empty; // Ensure args.hostname is not null
-            int port = 22; // Default port
+            string hostname = args.hostname ?? string.Empty;
+            int port = DefaultSftpPort;
 
-            if (hostname.Contains(":"))
+            if (hostname.Contains(':'))
             {
                 string[] hostnameParts = hostname.Split(':');
                 hostname = hostnameParts[0];
@@ -375,111 +428,140 @@ namespace sftp
                 }
             }
 
-            ConnectionInfo ci = null;
-            AuthenticationMethod authMethod = null;
-            if (!string.IsNullOrEmpty(args.keypath))
+            SftpClient? sftpClient = null;
+            PrivateKeyFile? pkf = null;
+            try
             {
-                PrivateKeyFile pkf = null;
-                if (string.IsNullOrEmpty(args.password))
+                AuthenticationMethod authMethod;
+                if (!string.IsNullOrEmpty(args.keypath))
                 {
-                    pkf = new PrivateKeyFile(args.keypath);
+                    pkf = string.IsNullOrEmpty(args.password)
+                        ? new PrivateKeyFile(args.keypath)
+                        : new PrivateKeyFile(args.keypath, args.password);
+                    authMethod = new PrivateKeyAuthenticationMethod(args.username, [pkf]);
                 }
                 else
                 {
-                    pkf = new PrivateKeyFile(args.keypath, args.password);
+                    authMethod = new PasswordAuthenticationMethod(args.username, args.password);
                 }
-                authMethod = new PrivateKeyAuthenticationMethod(args.username, [pkf]);
-            }
-            else
-            {
-                authMethod = new PasswordAuthenticationMethod(args.username, args.password);
-            }
-            ci = new ConnectionInfo(hostname, port, args.username, authMethod);
-            SftpClient sftpClient = new SftpClient(ci);
 
-            try
-            {
+                ConnectionInfo ci = new ConnectionInfo(hostname, port, args.username, authMethod);
+                sftpClient = new SftpClient(ci);
+
                 await sftpClient.ConnectAsync(ct);
 
-                if (sftpClient.IsConnected)
+                if (sftpClient.IsConnected && sessions.TryAdd(task_id, sftpClient))
                 {
                     string guid = Guid.NewGuid().ToString();
-                    sessions.Add(task_id, sftpClient);
                     ReturnOutput($"Successfully initiated session {sftpClient.ConnectionInfo.Username}@{sftpClient.ConnectionInfo.Host} - {guid}", task_id);
+                    return;
                 }
 
+                sftpClient.Dispose();
+                pkf?.Dispose();
+                ReturnOutput("Failed to establish SFTP session.", task_id);
+            }
+            catch (Exception e)
+            {
+                sftpClient?.Dispose();
+                pkf?.Dispose();
+                ReturnOutput(e.ToString(), task_id);
+            }
+        }
+        void Disconnect(string task_id)
+        {
+            if (sessions.TryRemove(task_id, out var client))
+            {
+                try
+                {
+                    if (client.IsConnected)
+                    {
+                        client.Disconnect();
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    client.Dispose();
+                }
+            }
+
+            ReturnOutput("Goodbye.", task_id);
+        }
+        void ListDirectories(string task_id, string args)
+        {
+            if (!sessions.TryGetValue(task_id, out var client))
+            {
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
+            var parts = Misc.SplitCommandLine(args);
+            try
+            {
+                string path = (parts.Length < 2 || parts[1] == ".")
+                    ? client.WorkingDirectory
+                    : parts[1];
+
+                var files = client.ListDirectory(path);
+                StringBuilder sb = new StringBuilder(path + Environment.NewLine);
+                foreach (SftpFile file in files)
+                {
+                    sb.AppendLine($"{FormatPermissions(file)} {file.Attributes.Size.ToString().PadLeft(10)} {file.LastAccessTime} {file.Name}");
+                }
+
+                ReturnOutput(sb.ToString(), task_id);
             }
             catch (Exception e)
             {
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void Disconnect(string task_id)
-        {
-            if (sessions[task_id].IsConnected)
-            {
-                try
-                {
-                    sessions[task_id].Disconnect();
-                }
-                catch
-                {
-
-                }
-            }
-
-            sessions.Remove(task_id);
-            ReturnOutput("Goodbye.", task_id);
-        }
-        void ListDirectories(string task_id, string args)
-        {
-            var parts = Misc.SplitCommandLine(args);
-            string path = string.Empty;
-            if (parts.Length == 1 || parts[1] == ".")
-            {
-                path = sessions[task_id].WorkingDirectory;
-            }
-            else
-            {
-                path = parts[1];
-            }
-
-            var files = sessions[task_id].ListDirectory(path);
-            StringBuilder sb = new StringBuilder(path + Environment.NewLine);
-            foreach (SftpFile file in files)
-            {
-                sb.AppendLine($"{FormatPermissions(file)} {file.Attributes.Size.ToString().PadLeft(10)} {file.LastAccessTime} {file.Name}");
-            }
-
-            ReturnOutput(sb.ToString(), task_id);
-        }
         void ChangeDirectory(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length == 1 || parts[1] == ".")
+            if (parts.Length < 2 || parts[1] == ".")
             {
                 ReturnOutput("Please specify a valid directory", task_id);
+                return;
             }
+
+            if (!sessions.TryGetValue(task_id, out var client))
+            {
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
             try
             {
-                sessions[task_id].ChangeDirectory(parts[1]);
-                ReturnOutput($"Successfully changed directory to: {sessions[task_id].WorkingDirectory}", task_id);
+                client.ChangeDirectory(parts[1]);
+                ReturnOutput($"Successfully changed directory to: {client.WorkingDirectory}", task_id);
             }
             catch (Exception e)
             {
-                ReturnOutput(e.ToString(), task_id);    
+                ReturnOutput(e.ToString(), task_id);
             }
         }
         void DeleteObject(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length == 1 || parts[1] == ".")
+            if (parts.Length < 2 || parts[1] == ".")
             {
                 ReturnOutput("Please specify a valid file/directory", task_id);
+                return;
             }
+
+            if (!sessions.TryGetValue(task_id, out var client))
+            {
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
             try
             {
-                sessions[task_id].Delete(parts[1]);
+                client.Delete(parts[1]);
                 ReturnOutput($"Successfully deleted {parts[1]}", task_id);
             }
             catch (Exception e)
@@ -489,46 +571,80 @@ namespace sftp
         }
         void GetHelp(string task_id)
         {
-            ReturnOutput("figure it out dummy", task_id);
+            string helpText = string.Join(Environment.NewLine,
+                "Available SFTP commands:",
+                "  get <remote_path>               - Download a remote file",
+                "  put <file_id> <remote_path>     - Upload a file to the remote path",
+                "  ls [path]                       - List directory contents",
+                "  cd <path>                       - Change working directory",
+                "  pwd                             - Print current working directory",
+                "  mkdir <path>                    - Create a directory",
+                "  delete <path> / rmdir <path>    - Delete a file or directory",
+                "  cat <remote_path>               - Display contents of a remote file",
+                "  exit / bye                      - Disconnect the SFTP session",
+                "  help                            - Display this help message");
+            ReturnOutput(helpText, task_id);
         }
         void CatFile(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length == 1 || parts[1] == ".")
+            if (parts.Length < 2 || parts[1] == ".")
             {
                 ReturnOutput("Please specify a valid file", task_id);
+                return;
             }
-            using (var remoteFileStream = sessions[task_id].OpenRead(parts[1]))
+
+            if (!sessions.TryGetValue(task_id, out var client))
             {
-                try
-                {
-                    var textReader = new System.IO.StreamReader(remoteFileStream);
-                    ReturnOutput(textReader.ReadToEnd(), task_id);
-                }
-                catch (Exception e)
-                {
-                    ReturnOutput(e.ToString(), task_id);
-                }
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
+            try
+            {
+                using var remoteFileStream = client.OpenRead(parts[1]);
+                using var textReader = new StreamReader(remoteFileStream);
+                ReturnOutput(textReader.ReadToEnd(), task_id);
+            }
+            catch (Exception e)
+            {
+                ReturnOutput(e.ToString(), task_id);
             }
         }
         void StartDownload(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length == 1 || parts[1] == ".")
+            if (parts.Length < 2 || parts[1] == ".")
             {
                 ReturnOutput("Please specify a valid file", task_id);
+                return;
             }
+
+            if (!sessions.TryGetValue(task_id, out var client))
+            {
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
+            SftpFileStream? stream = null;
             try
             {
-                SftpFileStream stream = sessions[task_id].OpenRead(parts[1]);
+                stream = client.OpenRead(parts[1]);
                 SftpFileJob job = new SftpFileJob(task_id, stream, parts[1], agentConfig.chunk_size);
                 if (!job.SetTotalChunks(stream.Length))
                 {
+                    stream.Dispose();
                     ReturnOutput("Failed to get file size.", task_id);
                     return;
                 }
-                job.path = parts[1];
-                downloadJobs.Add(task_id, job);
+
+                if (!downloadJobs.TryAdd(task_id, job))
+                {
+                    stream.Dispose();
+                    ReturnOutput("A download job is already in progress for this session.", task_id);
+                    return;
+                }
+
                 messageManager.AddTaskResponse(new DownloadTaskResponse
                 {
                     user_output = "",
@@ -549,26 +665,44 @@ namespace sftp
             }
             catch (Exception e)
             {
+                stream?.Dispose();
                 ReturnOutput(e.ToString(), task_id);
             }
         }
         void StartUpload(string task_id, string args)
         {
-            //Need to decide on how I want this command to look.
             //0       1         2
             //put <file_id> /path/to/file.txt
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 3)
             {
-                ReturnOutput("Please specify a valid file", task_id);
+                ReturnOutput("Please specify a valid file_id and remote path.", task_id);
+                return;
             }
+
+            if (!sessions.TryGetValue(task_id, out var client))
+            {
+                ReturnOutput("Session not found.", task_id);
+                return;
+            }
+
+            SftpFileStream? stream = null;
             try
             {
-                SftpFileStream stream = sessions[task_id].OpenWrite(parts[1]);
-                SftpFileJob job = new SftpFileJob(task_id, stream, parts[2], agentConfig.chunk_size);
-                job.path = parts[2];
-                job.chunk_num = 1;
-                uploadJobs.Add(task_id, job);
+                stream = client.OpenWrite(parts[2]);
+                SftpFileJob job = new SftpFileJob(task_id, stream, parts[2], agentConfig.chunk_size)
+                {
+                    file_id = parts[1],
+                    chunk_num = 1
+                };
+
+                if (!uploadJobs.TryAdd(task_id, job))
+                {
+                    stream.Dispose();
+                    ReturnOutput("An upload job is already in progress for this session.", task_id);
+                    return;
+                }
+
                 messageManager.AddTaskResponse(new UploadTaskResponse
                 {
                     task_id = job.task_id,
@@ -584,6 +718,7 @@ namespace sftp
             }
             catch (Exception e)
             {
+                stream?.Dispose();
                 ReturnOutput(e.ToString(), task_id);
             }
         }
@@ -601,11 +736,11 @@ namespace sftp
             string typeFlag = file.IsSymbolicLink ? "s" : (file.IsDirectory ? "d" : "-");
 
             // Mimic Linux-style permissions, e.g., "-rw-r--r--"
-            return typeFlag + 
+            return typeFlag +
                     string.Format("{0}{1}{2}",
                 file.OwnerCanRead ? "r" : "-",
                 file.OwnerCanWrite ? "w" : "-",
-                file.OwnerCanExecute? "x" : "-"
+                file.OwnerCanExecute ? "x" : "-"
             ) +
                     string.Format("{0}{1}{2}",
                 file.GroupCanRead ? "r" : "-",
@@ -620,13 +755,17 @@ namespace sftp
         }
         string GetStatusBar(int chunk_num, int total_chunks)
         {
-            int barWidth = 50; // Width of the status bar in characters
-            double progress = (double)chunk_num / total_chunks;
-            int filledBars = (int)(progress * barWidth);
-            int emptyBars = barWidth - filledBars;
+            if (total_chunks <= 0)
+            {
+                return $"[{new string('-', StatusBarWidth)}] 0%";
+            }
+
+            double progress = Math.Clamp((double)chunk_num / total_chunks, 0.0, 1.0);
+            int filledBars = (int)(progress * StatusBarWidth);
+            int emptyBars = StatusBarWidth - filledBars;
 
             string bar = new string('#', filledBars) + new string('-', emptyBars);
-            return $"[{bar}] {progress:P0}"; // \r overwrites the current line
+            return $"[{bar}] {progress:P0}";
         }
 
     }

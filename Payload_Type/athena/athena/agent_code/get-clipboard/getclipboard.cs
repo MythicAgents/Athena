@@ -9,34 +9,39 @@ namespace Agent
 {
     static class WindowsClipboard
     {
-        static void TryOpenClipboard()
+        static bool TryOpenClipboard(out string error)
         {
+            error = string.Empty;
             var num = 10;
-            while (true)
+            while (num-- > 0)
             {
                 if (OpenClipboard(default))
                 {
-                    break;
-                }
-
-                if (--num == 0)
-                {
-                    ThrowWin32();
+                    return true;
                 }
 
                 Thread.Sleep(100);
             }
+
+            error = $"Failed to open clipboard (Win32 error {Marshal.GetLastWin32Error()}).";
+            return false;
         }
 
-        public static string? GetText()
+        public static bool TryGetText(out string? text, out string error)
         {
+            text = null;
+            error = string.Empty;
             if (!IsClipboardFormatAvailable(cfUnicodeText))
             {
-                return null;
+                return true;
             }
-            TryOpenClipboard();
+            if (!TryOpenClipboard(out error))
+            {
+                return false;
+            }
 
-            return InnerGet();
+            text = InnerGet();
+            return true;
         }
 
         static string? InnerGet()
@@ -77,11 +82,6 @@ namespace Agent
         }
 
         const uint cfUnicodeText = 13;
-
-        static void ThrowWin32()
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error());
-        }
 
         [DllImport("User32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -177,7 +177,14 @@ namespace Agent
                 }
                 else if (OperatingSystem.IsWindows())
                 {
-                    messageManager.Write(WindowsClipboard.GetText(), job.task.id, true);
+                    if (WindowsClipboard.TryGetText(out var text, out var error))
+                    {
+                        messageManager.Write(text ?? string.Empty, job.task.id, true);
+                    }
+                    else
+                    {
+                        messageManager.Write(error, job.task.id, true, "error");
+                    }
                 }
                 else
                 {

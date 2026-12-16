@@ -1,9 +1,6 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO.MemoryMappedFiles;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Invoker.Dynamic
 {
@@ -44,67 +41,89 @@ namespace Invoker.Dynamic
 
 
         };
-        private static Dictionary<string, IntPtr> entries = new Dictionary<string, IntPtr>();
+        private static readonly ConcurrentDictionary<string, IntPtr> entries = new();
+
         public static bool TryResolveFuncs(List<string> funcs, string module, out string err)
         {
-            bool success = true;
             err = string.Empty;
-            if (!entries.ContainsKey(module))
-            {
-                if (!map.ContainsKey(module)){
-                    return false;
-                }
-                var mod = Generic.GetLoadedModulePtr(map[module], key);
 
-                if(mod == IntPtr.Zero)
-                {
-                    success = false;
-                    return success;
-                }
-                entries.Add(module, mod);
+            if (string.IsNullOrEmpty(module))
+            {
+                err = "Module name cannot be null or empty.";
+                return false;
             }
 
+            if (funcs is null)
+            {
+                err = "Function list cannot be null.";
+                return false;
+            }
 
-            foreach(var func in funcs)
+            if (!entries.TryGetValue(module, out IntPtr modulePtr))
+            {
+                if (!map.TryGetValue(module, out string? moduleHash))
+                {
+                    err = $"Module '{module}' is not registered in the resolver map.";
+                    return false;
+                }
+
+                try
+                {
+                    modulePtr = Generic.GetLoadedModulePtr(moduleHash, key);
+                }
+                catch (Exception e)
+                {
+                    err = $"Failed to resolve module {module}. Error:\r\n{e}";
+                    return false;
+                }
+
+                if (modulePtr == IntPtr.Zero)
+                {
+                    err = $"Module '{module}' could not be found in loaded modules.";
+                    return false;
+                }
+
+                entries.TryAdd(module, modulePtr);
+            }
+
+            foreach (var func in funcs)
             {
                 if (entries.ContainsKey(func))
                 {
                     continue;
                 }
 
-                if (!map.ContainsKey(func))
+                if (!map.TryGetValue(func, out string? funcHash))
                 {
-                    success = false;
-                    return success;
+                    err = $"Function '{func}' is not registered in the resolver map.";
+                    return false;
                 }
-                try { 
-                    IntPtr funcPtr = Generic.GetExportAddr(entries[module], map[func], key);
 
-                    if(funcPtr == IntPtr.Zero)
+                try
+                {
+                    IntPtr funcPtr = Generic.GetExportAddr(modulePtr, funcHash, key);
+
+                    if (funcPtr == IntPtr.Zero)
                     {
-                        success = false;
-                        return success;
+                        err = $"Function '{func}' in module '{module}' resolved to a null pointer.";
+                        return false;
                     }
-                    entries.Add(func, funcPtr);
+
+                    entries.TryAdd(func, funcPtr);
                 }
                 catch (Exception e)
                 {
                     err = string.Format("Failed to resolve function {0} in module {1}. Error:\r\n{2}", func, module, e.ToString());
-                    success = false;
-                    return success;
+                    return false;
                 }
             }
 
-            return success;
+            return true;
         }
 
         public static IntPtr GetFunc(string name)
         {
-            if (entries.ContainsKey(name))
-            {
-                return entries[name];
-            }
-            return IntPtr.Zero;
+            return entries.TryGetValue(name, out var ptr) ? ptr : IntPtr.Zero;
         }
     }
 }

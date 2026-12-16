@@ -1,6 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
 class NidhoggUnHideProcessArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -27,7 +26,7 @@ class NidhoggUnHideProcessArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NidhoggUnHideProcessCommand(CoffCommandBase):
+class NidhoggUnHideProcessCommand(NidhoggCommandBase):
     cmd = "nidhogg-unhideprocess"
     needs_admin = False
     help_cmd = """nidhogg-unhideprocess 1234"""
@@ -44,24 +43,13 @@ class NidhoggUnHideProcessCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "unhideprocess",
+        return await self.dispatch_nidhogg(
+            taskData,
+            "unhideprocess",
+            {
                 "id": taskData.args.get_arg("id"),
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
+            },
+        )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -1,60 +1,88 @@
-FROM ubuntu:24.04
+# syntax=docker/dockerfile:1
 
-#ARG DONUT_URL=https://github.com/MEhrn00/donut/releases/download/v2.0.0/donut_shellcode-2.0.0.tar.gz
-ARG DOTNET_URL=https://dot.net/v1/dotnet-install.sh
-RUN mkdir /Mythic/
-WORKDIR /Mythic/
+FROM ubuntu:24.04 AS python-builder
+ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update -y && apt-get upgrade -y
-RUN apt-get install --no-install-recommends -y \
-        apt-utils \
-        binutils-aarch64-linux-gnu \
-        build-essential \
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
         gcc \
-        gcc-mingw-w64 \
-        git \
-        libbz2-dev \
-        libc-dev-arm64-cross \
-        libffi-dev \
-        libicu-dev \
-        liblzma-dev \
-        libsqlite3-dev \
-        libssl-dev \
-        make \
-        protobuf-compiler \
+        libc6-dev \
         python3.12-dev \
-        python3-pip \
-        software-properties-common \
-        tk-dev \
-        wget \
-        zlib1g-dev
-WORKDIR /Mythic/
+        python3.12-venv \
+        python3-pip
 
-# Install requirements for the project
-RUN python3 -m pip install pycryptodome mythic-container pefile py2app --break-system-packages
-#COPY dotnet-sdk-8.0.112-ubuntu.24.04-x64.tar.gz /dotnet-sdk-8.0.112-ubuntu.24.04-x64.tar.gz
-#RUN wget https://github.com/checkymander/dotnet/releases/download/v8.0.11/dotnet-sdk-8.0.112-ubuntu.24.04-x64.tar.gz -O /dotnet-sdk-8.0.112-ubuntu.24.04-x64.tar.gz
-#RUN mkdir /root/.dotnet/
-#RUN tar zxf /dotnet-sdk-8.0.112-ubuntu.24.04-x64.tar.gz -C /root/.dotnet/
-# RUN python3 -m pip install --no-cache /wheels/*
-RUN wget ${DOTNET_URL} -O dotnet-install.sh
-ENV PATH="${PATH}:/root/.dotnet/"
-ENV PATH="${PATH}:/root/.dotnet/tools"
-ENV DOTNET_ROOT="/root/.dotnet/"
+RUN python3.12 -m venv /opt/venv
+COPY requirements.txt /tmp/requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    /opt/venv/bin/pip install --upgrade pip \
+    && /opt/venv/bin/pip install -r /tmp/requirements.txt
 
-RUN chmod +x ./dotnet-install.sh
-RUN ./dotnet-install.sh --version 8.0.403
-#For ARM64
-# RUN ./dotnet-install.sh --version 6.0.425
-RUN dotnet tool install Obfuscar.GlobalTool -g
 
-# Add Donut with ARM64 support
-# RUN mkdir /tmp/donut
-# RUN wget -qO- ${DONUT_URL} | tar xvz -C /tmp/donut/
-# RUN cd /tmp/donut/donut_shellcode-2.0.0/ && make && cp donut /
-# RUN rm -rf /tmp/donut
-RUN python3 -m pip install git+https://github.com/MEhrn00/donut.git@v2.0.0 --break-system-packages
-COPY [".", "."]
+FROM ubuntu:24.04 AS bof-builder
+ENV DEBIAN_FRONTEND=noninteractive
 
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        gcc-mingw-w64-i686 \
+        gcc-mingw-w64-x86-64 \
+        make
+
+WORKDIR /bofs
+COPY athena/mythic/agent_functions/misc_bofs ./misc_bofs
+COPY athena/mythic/agent_functions/outflank_bofs ./outflank_bofs
+COPY athena/mythic/agent_functions/trusted_sec_bofs ./trusted_sec_bofs
+COPY athena/mythic/agent_functions/trusted_sec_remote_bofs ./trusted_sec_remote_bofs
+
+RUN set -eux; \
+    for makefile in $(find /bofs -name Makefile | sort); do \
+        make -C "$(dirname "$makefile")"; \
+    done
+
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS runtime
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
+    DOTNET_NOLOGO=1 \
+    DOTNET_ROLL_FORWARD=Major \
+    PATH="/opt/venv/bin:/root/.dotnet/tools:${PATH}"
+
+WORKDIR /Mythic
+
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        python3 \
+        python3.12
+
+COPY --from=python-builder /opt/venv /opt/venv
+
+RUN dotnet tool install Obfuscar.GlobalTool -g --allow-roll-forward
+
+# Pre-restore NuGet packages in a cached layer before copying full source
+COPY --parents athena/agent_code/*/*.csproj ./
+RUN dotnet new sln -n restore -o /tmp/restore \
+    && dotnet sln /tmp/restore add athena/agent_code/*/*.csproj \
+    && dotnet restore /tmp/restore \
+    && dotnet restore athena/agent_code/AthenaCore/AthenaCore.csproj -p:WindowsService=True \
+    && rm -rf /tmp/restore \
+    && find athena/agent_code -type d -name obj -prune -exec rm -rf {} +
+
+COPY . .
+
+COPY --from=bof-builder /bofs/misc_bofs ./athena/mythic/agent_functions/misc_bofs
+COPY --from=bof-builder /bofs/outflank_bofs ./athena/mythic/agent_functions/outflank_bofs
+COPY --from=bof-builder /bofs/trusted_sec_bofs ./athena/mythic/agent_functions/trusted_sec_bofs
+COPY --from=bof-builder /bofs/trusted_sec_remote_bofs ./athena/mythic/agent_functions/trusted_sec_remote_bofs
 
 CMD ["python3", "/Mythic/main.py"]

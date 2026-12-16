@@ -1,10 +1,7 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
 
-class GetMachineAccountArguments(TaskArguments):
+class AddMachineAccountArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
         self.args = [
@@ -47,7 +44,7 @@ class GetMachineAccountArguments(TaskArguments):
 
     
 
-class GetMachineAccountCommand(CoffCommandBase):
+class AddMachineAccountCommand(CoffCommandBase):
     cmd = "add-machine-account"
     needs_admin = False
     help_cmd = """add-machine-account -computername MyComputer [-password P@ssw0rd]
@@ -59,7 +56,7 @@ Credit: The Outflank team for the original BOF - https://github.com/outflanknl/C
     script_only = True
     supported_ui_features = ["T1136.002"]
     author = "Cornelis de Plaa (@Cn33liz)"
-    argument_class = GetMachineAccountArguments
+    argument_class = AddMachineAccountArguments
     attackmapping = []
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
@@ -67,50 +64,19 @@ Credit: The Outflank team for the original BOF - https://github.com/outflanknl/C
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        # Ensure architecture compatibility
-        if taskData.Callback.Architecture != "x64":
-            raise Exception("BOFs are currently only supported on x64 architectures.")
-
-        # Prepare arguments
         computername = taskData.args.get_arg("computername")
         password = taskData.args.get_arg("password") or ""
 
-        encoded_args = base64.b64encode(
-            SerializeArgs([
+        return await self.dispatch_bof(
+            taskData,
+            "outflank_bofs/add_machine_account",
+            "AddMachineAccount.o",
+            encoded_args=[
                 generateWString(computername),
                 generateWString(password),
-            ])
-        ).decode()
-
-        # Compile and upload the BOF
-        file_id = await compile_and_upload_bof_to_mythic(
-            taskData.Task.ID,
-            "outflank_bofs/add_machine_account",
-            f"AddMachineAccount.o"
+            ],
+            supported_archs=("x64",),
         )
-
-        # Create the subtask
-        subtask = await SendMythicRPCTaskCreateSubtask(
-            MythicRPCTaskCreateSubtaskMessage(
-                taskData.Task.ID,
-                CommandName="coff",
-                SubtaskCallbackFunction="coff_completion_callback",
-                Params=json.dumps({
-                    "coffFile": file_id,
-                    "functionName": "go",
-                    "arguments": encoded_args,
-                    "timeout": "60",
-                }),
-                Token=taskData.Task.TokenID,
-            )
-        )
-
-        return response
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

@@ -1,8 +1,7 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
-class NNidhoggHideThreadArguments(TaskArguments):
+class NidhoggHideThreadArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
         self.args = [
@@ -27,7 +26,7 @@ class NNidhoggHideThreadArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NNidhoggHideThreadCommand(CoffCommandBase):
+class NidhoggHideThreadCommand(NidhoggCommandBase):
     cmd = "nidhogg-hidethread"
     needs_admin = False
     help_cmd = """nidhogg-hidethread 1234"""
@@ -36,7 +35,7 @@ class NNidhoggHideThreadCommand(CoffCommandBase):
     script_only = True
     supported_ui_features = []
     author = "@idov31"
-    argument_class = NNidhoggHideThreadArguments
+    argument_class = NidhoggHideThreadArguments
     attackmapping = []
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
@@ -44,24 +43,13 @@ class NNidhoggHideThreadCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
+        return await self.dispatch_nidhogg(
+            taskData,
+            "hidethread",
+            {
+                "id": taskData.args.get_arg("id"),
+            },
         )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "hidethread",
-                "id": taskData.args.get_arg("id"),                
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

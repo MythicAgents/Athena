@@ -19,9 +19,18 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            LsArgs args = JsonSerializer.Deserialize<LsArgs>(job.task.parameters);
+            LsArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<LsArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.Write($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                return;
+            }
 
-            if(args is null || !args.Validate())
+            if (args is null || !args.Validate())
             {
                 messageManager.Write("Failed to parse arguments", job.task.id, true, "error");
                 return;

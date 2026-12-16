@@ -1,8 +1,7 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
-class NNidhoggUnProtectRegistryKeyArguments(TaskArguments):
+class NidhoggUnProtectRegistryKeyArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
         self.args = [
@@ -27,7 +26,7 @@ class NNidhoggUnProtectRegistryKeyArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NNidhoggUnProtectRegistryKeyCommand(CoffCommandBase):
+class NidhoggUnProtectRegistryKeyCommand(NidhoggCommandBase):
     cmd = "nidhogg-unprotectregistrykey"
     needs_admin = False
     help_cmd = """nidhogg-unprotectregistrykey HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\test"""
@@ -36,7 +35,7 @@ class NNidhoggUnProtectRegistryKeyCommand(CoffCommandBase):
     script_only = True
     supported_ui_features = []
     author = "@idov31"
-    argument_class = NNidhoggUnProtectRegistryKeyArguments
+    argument_class = NidhoggUnProtectRegistryKeyArguments
     attackmapping = []
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
@@ -44,24 +43,13 @@ class NNidhoggUnProtectRegistryKeyCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
+        return await self.dispatch_nidhogg(
+            taskData,
+            "unprotectregistrykey",
+            {
+                "path": taskData.args.get_arg("path"),
+            },
         )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "unprotectregistrykey",
-                "path":taskData.args.get_arg("path")
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

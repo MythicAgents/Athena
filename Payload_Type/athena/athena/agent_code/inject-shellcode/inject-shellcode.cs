@@ -25,44 +25,75 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            InjectArgs args = JsonSerializer.Deserialize<InjectArgs>(job.task.parameters);
-            string message = string.Empty;
-            if (args is null || !args.Validate(out message))
+            InjectArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<InjectArgs>(job.task.parameters);
+            }
+            catch (Exception e)
             {
                 messageManager.AddTaskResponse(new TaskResponse()
                 {
                     task_id = job.task.id,
-                    user_output = message,
+                    user_output = $"Failed to parse arguments: {e.Message}",
                     completed = true,
                     status = "error"
                 });
                 return;
             }
 
-            //Create new process
-            byte[] buf = Misc.Base64DecodeToByteArray(args.asm);
+            string message = string.Empty;
+            if (args is null || !args.Validate(out message))
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = string.IsNullOrEmpty(message) ? "Invalid arguments." : message,
+                    completed = true,
+                    status = "error"
+                });
+                return;
+            }
+
+            byte[] buf;
+            try
+            {
+                buf = Misc.Base64DecodeToByteArray(args.asm);
+            }
+            catch (Exception e)
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = $"Failed to decode payload bytes: {e.Message}",
+                    completed = true,
+                    status = "error"
+                });
+                return;
+            }
 
             SpawnOptions so = args.GetSpawnOptions(job.task.id);
             try
             {
-                var technique = techniques.Where(x => x.id == this.config.inject).First();
+                var technique = techniques.FirstOrDefault(x => x.id == this.config.inject);
                 if (technique is null)
                 {
-                    await WriteDebug("Failed to find technique", job.task.id);
+                    messageManager.WriteLine($"Failed to find technique '{this.config.inject}'.", job.task.id, true, "error");
                     return;
                 }
 
-                if(!await technique.Inject(spawner, so, buf))
+                if (!await technique.Inject(spawner, so, buf))
                 {
                     messageManager.WriteLine("Inject Failed.", job.task.id, true, "error");
                     return;
                 }
+
+                messageManager.WriteLine("Inject succeeded.", job.task.id, true);
             }
             catch (Exception e)
             {
-                await WriteDebug(e.ToString(), job.task.id);
+                messageManager.WriteLine(e.ToString(), job.task.id, true, "error");
             }
-            return;
         }
 
         private void GetTechniques()

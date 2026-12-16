@@ -20,37 +20,74 @@ namespace Agent.Profiles
         private ICryptoManager crypt { get; set; }
         private IMessageManager messageManager { get; set; }
         private ILogger logger { get; set; }
-        private string pipeName = "pipe_name";
+        private string pipeName = SmbProfileConfig.Default.PipeName;
         private ConcurrentDictionary<string, StringBuilder> partialMessages = new ConcurrentDictionary<string, StringBuilder>();
-        private PipeServer<SmbMessage> serverPipe { get; set; }
+        private IPipeServer<SmbMessage> serverPipe { get; set; }
         private ManualResetEventSlim checkinAvailable = new ManualResetEventSlim(false);
         private ManualResetEvent onClientConnectedSignal = new ManualResetEvent(false);
         public event EventHandler<TaskingReceivedArgs> SetTaskingReceived;
         public event EventHandler<MessageReceivedArgs> SetMessageReceived;
         private CheckinResponse cir;
 
+        private const int IDLE_POLL_MS = 1000;
+        private const int RETRY_DELAY_MS = 50;
+        private const int CHECKIN_TIMEOUT_MS = 60000;
+        private int checkinTimeoutMs = CHECKIN_TIMEOUT_MS;
+        private readonly object partialLock = new object();
         private bool checkedin = false;
-        private bool connected = false;
+        private volatile bool connected = false;
         private int currentAttempt = 0;
         private int maxAttempts = 10;
+        private string? pendingPayload;
         private CancellationTokenSource cancellationTokenSource { get; set; } = new CancellationTokenSource();
         public SmbProfile(IAgentConfig config, ICryptoManager crypto, ILogger logger, IMessageManager messageManager)
+            : this(config, crypto, logger, messageManager, SmbProfileConfig.Default)
+        {
+        }
+
+        internal SmbProfile(IAgentConfig config, ICryptoManager crypto, ILogger logger, IMessageManager messageManager, SmbProfileConfig profileConfig)
+        {
+            ArgumentNullException.ThrowIfNull(profileConfig);
+
+            this.agentConfig = config;
+            this.crypt = crypto;
+            this.logger = logger;
+            this.messageManager = messageManager;
+            this.pipeName = profileConfig.PipeName;
+
+            InitializePipeServer();
+        }
+
+        internal SmbProfile(IAgentConfig config, ICryptoManager crypto, ILogger logger, IMessageManager messageManager, IPipeServer<SmbMessage> serverPipe, int checkinTimeoutMs = CHECKIN_TIMEOUT_MS)
         {
             this.agentConfig = config;
             this.crypt = crypto;
             this.logger = logger;
             this.messageManager = messageManager;
+            this.serverPipe = serverPipe;
+            this.checkinTimeoutMs = checkinTimeoutMs;
 
-            this.serverPipe = new PipeServer<SmbMessage>(this.pipeName);
+            SubscribePipeEvents();
+        }
+
+        private void InitializePipeServer()
+        {
+            var pipeServer = new PipeServer<SmbMessage>(this.pipeName);
             if (OperatingSystem.IsWindows())
             {
 #pragma warning disable CA1416
                 var pipeSec = new PipeSecurity();
                 pipeSec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
-                this.serverPipe.SetPipeSecurity(pipeSec);
+                pipeServer.SetPipeSecurity(pipeSec);
 #pragma warning restore CA1416
             }
 
+            this.serverPipe = pipeServer;
+            SubscribePipeEvents();
+        }
+
+        private void SubscribePipeEvents()
+        {
             this.serverPipe.ClientConnected += async (o, args) => await OnClientConnection();
             this.serverPipe.ClientDisconnected += async (o, args) => await OnClientDisconnect();
             this.serverPipe.MessageReceived += async (sender, args) => await OnMessageReceive(args);
@@ -63,7 +100,17 @@ namespace Agent.Profiles
             await this.Send(JsonSerializer.Serialize(checkin, CheckinJsonContext.Default.Checkin));
 
             //Wait for a checkin response message
-            checkinAvailable.Wait();
+            try
+            {
+                if (!checkinAvailable.Wait(this.checkinTimeoutMs, cancellationTokenSource.Token) || this.cir is null)
+                {
+                    return new CheckinResponse() { status = "failed" };
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return new CheckinResponse() { status = "failed" };
+            }
 
             //We got a checkin response, so let's finish the checkin process
             this.checkedin = true;
@@ -72,22 +119,58 @@ namespace Agent.Profiles
 
         public async Task StartBeacon()
         {
-            //Main beacon loop handled here
-            this.cancellationTokenSource = new CancellationTokenSource();
+            //Main beacon loop handled here (reuse existing CTS so serverPipe stays bound to it)
             while (!cancellationTokenSource.Token.IsCancellationRequested)
             {
-                //Check if we have something to send.
-                if (!this.messageManager.HasResponses())
+                if (this.agentConfig.killDate <= DateTime.Now)
                 {
+                    this.StopBeacon();
+                    break;
+                }
+
+                //Check if we have something to send.
+                if (this.pendingPayload is not null)
+                {
+                    try
+                    {
+                        await Task.Delay(RETRY_DELAY_MS, cancellationTokenSource.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+                else if (!this.messageManager.HasResponses())
+                {
+                    try
+                    {
+                        await this.messageManager.WaitForResponsesAsync(TimeSpan.FromMilliseconds(IDLE_POLL_MS), cancellationTokenSource.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                     continue;
                 }
 
                 try
                 {
-                    await this.Send(messageManager.GetAgentResponseString());
+                    string payload = this.pendingPayload ?? messageManager.GetAgentResponseString();
+                    this.pendingPayload = payload;
+                    bool sent = await this.Send(payload);
+                    if (sent)
+                    {
+                        this.pendingPayload = null;
+                        this.currentAttempt = 0;
+                    }
+                    else
+                    {
+                        this.currentAttempt++;
+                    }
                 }
                 catch (Exception e)
                 {
+                    this.logger.Debug($"[smb] Beacon error: {e.Message}");
                     this.currentAttempt++;
                 }
 
@@ -97,16 +180,25 @@ namespace Agent.Profiles
                 }
             }
         }
-        internal async Task<string> Send(string json)
+        internal async Task<bool> Send(string json)
         {
             if (!connected)
             {
-                onClientConnectedSignal.WaitOne();
+                int signaled = WaitHandle.WaitAny(new[] { onClientConnectedSignal, cancellationTokenSource.Token.WaitHandle });
+                if (signaled != 0)
+                {
+                    return false;
+                }
             }
 
             try
             {
                 json = this.crypt.Encrypt(json);
+                if (string.IsNullOrEmpty(json))
+                {
+                    return false;
+                }
+
                 SmbMessage sm = new SmbMessage()
                 {
                     guid = Guid.NewGuid().ToString(),
@@ -115,26 +207,23 @@ namespace Agent.Profiles
                     agent_guid = agentConfig.uuid,
                 };
 
-                IEnumerable<string> parts = json.SplitByLength(4000);
+                List<string> parts = json.SplitByLength(4000).ToList();
 
-                foreach (string part in parts)
+                for (int i = 0; i < parts.Count; i++)
                 {
-                    sm.delegate_message = part;
-
-                    if (part == parts.Last())
-                    {
-                        sm.final = true;
-                    }
-                    await this.serverPipe.WriteAsync(sm);
+                    sm.delegate_message = parts[i];
+                    sm.final = (i == parts.Count - 1);
+                    await this.serverPipe.WriteAsync(sm, cancellationTokenSource.Token);
                 }
 
+                return true;
             }
             catch (Exception e)
             {
+                this.logger.Debug($"[smb] Send error: {e.Message}");
                 this.connected = false;
+                return false;
             }
-
-            return String.Empty;
         }
 
         public bool StopBeacon()
@@ -163,25 +252,34 @@ namespace Agent.Profiles
             //Event handler for new messages
             try
             {
-                if (args.Message.message_type == "success")
+                if (args?.Message is null || args.Message.message_type == "success" || string.IsNullOrEmpty(args.Message.guid))
                 {
                     return;
                 }
 
-                this.partialMessages.TryAdd(args.Message.guid, new StringBuilder()); //Either Add the key or it already exists
-
-                this.partialMessages[args.Message.guid].Append(args.Message.delegate_message);
-
-                if (args.Message.final)
+                string? completeMessage = null;
+                lock (partialLock)
                 {
-                    this.OnMessageReceiveComplete(this.partialMessages[args.Message.guid].ToString());
-                    this.partialMessages.TryRemove(args.Message.guid, out _);
+                    var sb = this.partialMessages.GetOrAdd(args.Message.guid, _ => new StringBuilder());
+                    sb.Append(args.Message.delegate_message);
+
+                    if (args.Message.final)
+                    {
+                        completeMessage = sb.ToString();
+                        this.partialMessages.TryRemove(args.Message.guid, out _);
+                    }
+                }
+
+                if (completeMessage is not null)
+                {
+                    this.OnMessageReceiveComplete(completeMessage);
                 }
 
                 await this.SendSuccess();
             }
             catch (Exception e)
             {
+                this.logger.Debug($"[smb] OnMessageReceive error: {e.Message}");
             }
         }
 
@@ -192,32 +290,48 @@ namespace Agent.Profiles
             await this.SendUpdate();
         }
 
-        private async Task OnClientDisconnect()
+        private Task OnClientDisconnect()
         {
             this.connected = false;
             onClientConnectedSignal.Reset();
-            this.partialMessages.Clear();
+            lock (partialLock)
+            {
+                this.partialMessages.Clear();
+            }
+            return Task.CompletedTask;
         }
 
-        private async void OnMessageReceiveComplete(string message)
+        private void OnMessageReceiveComplete(string message)
         {
-            //If we haven't checked in yet, the only message this can really be is a checkin.
-            if (!checkedin)
+            try
             {
-                cir = JsonSerializer.Deserialize(this.crypt.Decrypt(message), CheckinResponseJsonContext.Default.CheckinResponse);
-                checkinAvailable.Set();
-                return;
-            }
+                string decrypted = this.crypt.Decrypt(message);
+                if (string.IsNullOrEmpty(decrypted))
+                {
+                    return;
+                }
 
-            //If we make it to here, it's a tasking response
-            GetTaskingResponse gtr = JsonSerializer.Deserialize(this.crypt.Decrypt(message), GetTaskingResponseJsonContext.Default.GetTaskingResponse);
-            if (gtr == null)
-            {
-                return;
+                //If we haven't checked in yet, the only message this can really be is a checkin.
+                if (!checkedin)
+                {
+                    cir = JsonSerializer.Deserialize(decrypted, CheckinResponseJsonContext.Default.CheckinResponse);
+                    checkinAvailable.Set();
+                    return;
+                }
+
+                //If we make it to here, it's a tasking response
+                GetTaskingResponse? gtr = JsonSerializer.Deserialize(decrypted, GetTaskingResponseJsonContext.Default.GetTaskingResponse);
+                if (gtr == null)
+                {
+                    return;
+                }
+                TaskingReceivedArgs tra = new TaskingReceivedArgs(gtr);
+                this.SetTaskingReceived?.Invoke(this, tra);
             }
-            TaskingReceivedArgs tra = new TaskingReceivedArgs(gtr);
-            this.SetTaskingReceived(this, tra);
-            //test
+            catch (Exception e)
+            {
+                this.logger.Debug($"[smb] OnMessageReceiveComplete error: {e.Message}");
+            }
         }
         private async Task SendUpdate()
         {

@@ -1,6 +1,14 @@
-from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
+from mythic_container.MythicRPC import (
+    MythicRPCResponseCreateMessage,
+    SendMythicRPCResponseCreate,
+)
 
-async def send_agent_message(message, task: PTTaskMessageTaskData):
-    await MythicRPC().execute("create_output",task_id=task.ID, output=message)
-    resp = PTTaskProcessResponseMessageResponse(TaskID=task.ID, Success=True)
+
+async def send_agent_message(message: str, task):
+    resp = await SendMythicRPCResponseCreate(
+        MythicRPCResponseCreateMessage(
+            TaskID=task.ID,
+            Response=message.encode("utf-8"),
+        )
+    )
+    return resp

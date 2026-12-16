@@ -1,12 +1,10 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.mythicrpc_utilities import *
-from .athena_utils.bof_utilities import *
+from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_bytes, get_mythic_file_name
+from .athena_utils.plugin_utilities import SubtaskCommandBase
 import donut
 import tempfile
-import base64
 import os
-import json
 # create a class that extends TaskArguments class that will supply all the arguments needed for this command
 class InjectAssemblyArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -138,7 +136,7 @@ class InjectAssemblyArguments(TaskArguments):
 
 
 # this is information about the command itself
-class InjectAssemblyCommand(CommandBase):
+class InjectAssemblyCommand(SubtaskCommandBase):
     cmd = "inject-assembly"
     needs_admin = False
     script_only = True
@@ -153,18 +151,12 @@ class InjectAssemblyCommand(CommandBase):
         supported_os=[SupportedOS.Windows],
         builtin=False
     )
-    completion_functions = {"command_callback": default_coff_completion_callback}
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        # Retrieve and decode the file
-        file_contents = await get_mythic_file(taskData.args.get_arg("file"))
-        original_fileName = await get_mythic_file_name(taskData.args.get_arg("file"))
-        decoded_file_contents = base64.b64decode(file_contents)
+        # Retrieve the assembly bytes and filename
+        file_id = taskData.args.get_arg("file")
+        decoded_file_contents = await get_mythic_file_bytes(file_id)
+        original_file_name = await get_mythic_file_name(file_id)
 
         # Create a temporary directory and save the assembly file
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -198,21 +190,16 @@ class InjectAssemblyCommand(CommandBase):
             "output": taskData.args.get_arg("output"),
             "parent": taskData.args.get_arg("parent"),
         }
-        subtask = await SendMythicRPCTaskCreateSubtask(
-            MythicRPCTaskCreateSubtaskMessage(
-                taskData.Task.ID,
-                CommandName="inject-shellcode",
-                SubtaskCallbackFunction="command_callback",
-                Params=json.dumps(subtask_params),
-                Token=taskData.Task.TokenID,
-            )
+        display_params = (
+            f"{original_file_name} {taskData.args.get_arg('arguments')} "
+            f"into {taskData.args.get_arg('commandline').split(' ')[0]}"
         )
-
-        # Handle subtask failure
-        if not subtask.Success:
-            raise Exception(f"Failed to create subtask: {subtask.Error}")
-        response.DisplayParams = f"{original_fileName} {taskData.args.get_arg('arguments')} into {taskData.args.get_arg('commandline').split(' ')[0]}"
-        return response
+        return await self.create_subtask(
+            taskData,
+            command_name="inject-shellcode",
+            params=subtask_params,
+            display_params=display_params,
+        )
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

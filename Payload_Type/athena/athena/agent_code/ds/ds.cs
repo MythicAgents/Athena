@@ -22,11 +22,23 @@ namespace Agent
             this.tokenManager = tokenManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
-            DsArgs args = JsonSerializer.Deserialize<DsArgs>(job.task.parameters);
-            if(args is null){
+            DsArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<DsArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteLine($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
 
+            if (args is null || string.IsNullOrEmpty(args.action))
+            {
+                messageManager.WriteLine("Invalid parameters specified.", job.task.id, true, "error");
+                return Task.CompletedTask;
             }
 
             var actions = new Dictionary<string, Action>
@@ -37,13 +49,15 @@ namespace Agent
                 { "set", () => Set(args, job.task.id) }
             };
 
-            string action = args.action;
-            if (actions.TryGetValue(action.ToLower() ?? string.Empty, out var func)){
+            if (actions.TryGetValue(args.action.ToLowerInvariant(), out var func))
+            {
                 func();
             }
-            else{
+            else
+            {
                 messageManager.WriteLine("No valid command specified", job.task.id, true, "error");
             }
+            return Task.CompletedTask;
         }
         static string GetBaseDN(string domain)
         {
@@ -65,6 +79,7 @@ namespace Agent
                 return;
             }
 
+            ldapConnection?.Dispose();
             directoryIdentifier = this.GetLdapDirectoryIdentifier(args);
 
             ldapConnection = this.GetLdapConnection(args, directoryIdentifier);
@@ -76,33 +91,31 @@ namespace Agent
             }
             catch (Exception e)
             {
+                ldapConnection?.Dispose();
+                ldapConnection = null;
                 messageManager.WriteLine(e.ToString(), task_id, true, "error");
             }
         }
         bool TryGetDomain(DsArgs args, out string domain)
         {
-            domain = string.Empty;
-
             if (!string.IsNullOrEmpty(args.domain))
             {
                 domain = args.domain;
+                return true;
             }
+
+            domain = string.Empty;
 
             if (OperatingSystem.IsWindows())
             {
-                domain = Environment.GetEnvironmentVariable("USERDNSDOMAIN") ?? "";
+                domain = Environment.GetEnvironmentVariable("USERDNSDOMAIN") ?? string.Empty;
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                domain = Environment.GetEnvironmentVariable("DOMAIN") ?? string.Empty;
             }
 
-            if (OperatingSystem.IsLinux())
-            {
-                domain = Environment.GetEnvironmentVariable("DOMAIN") ?? "";
-            }
-
-            if (string.IsNullOrEmpty(domain))
-            {
-                return false;
-            }
-            return true;
+            return !string.IsNullOrEmpty(domain);
         }
         LdapConnection GetLdapConnection(DsArgs args, LdapDirectoryIdentifier directoryIdentifier)
         {
@@ -117,7 +130,7 @@ namespace Agent
         }
         LdapDirectoryIdentifier GetLdapDirectoryIdentifier(DsArgs args)
         {
-            if (string.IsNullOrEmpty(args.server))
+            if (!string.IsNullOrEmpty(args.server))
             {
                 return new LdapDirectoryIdentifier(args.server);
             }
@@ -129,10 +142,13 @@ namespace Agent
 
         void Disconnect(string task_id)
         {
-            if(ldapConnection is null){
+            if (ldapConnection is null)
+            {
+                messageManager.WriteLine("No active LDAP connection.", task_id, true);
                 return;
             }
             ldapConnection.Dispose();
+            ldapConnection = null;
             messageManager.WriteLine("Connection Disposed", task_id, true);
         }
 

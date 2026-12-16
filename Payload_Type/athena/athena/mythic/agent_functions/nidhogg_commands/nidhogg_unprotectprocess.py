@@ -1,6 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
 class NidhoggUnProtectProcessArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -27,7 +26,7 @@ class NidhoggUnProtectProcessArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NidhoggUnProtectProcessCommand(CoffCommandBase):
+class NidhoggUnProtectProcessCommand(NidhoggCommandBase):
     cmd = "nidhogg-unprotectprocess"
     needs_admin = False
     help_cmd = """nidhogg-unprotectprocess 1234"""
@@ -44,24 +43,13 @@ class NidhoggUnProtectProcessCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "unprotectprocess",
+        return await self.dispatch_nidhogg(
+            taskData,
+            "unprotectprocess",
+            {
                 "id": taskData.args.get_arg("id"),
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
+            },
+        )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

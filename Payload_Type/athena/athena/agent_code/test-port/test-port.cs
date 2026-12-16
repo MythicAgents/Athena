@@ -11,6 +11,10 @@ namespace Agent
 {
     public class Plugin : IPlugin
     {
+        private const int ConnectTimeoutMs = 3000;
+        private const int MinPort = 1;
+        private const int MaxPort = 65535;
+
         public string Name => "test-port";
         private IMessageManager messageManager { get; set; }
 
@@ -20,18 +24,14 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
             try
             {
+                Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
                 string[] hosts;
 
-                if (args.ContainsKey("targetlist"))
+                if (args.TryGetValue("targetlist", out var targetList))
                 {
-                    if (args["targetlist"].ToString() != "")
-                    {
-                        hosts = GetTargetsFromFile(Convert.FromBase64String(args["targetlist"].ToString())).ToArray<string>();
-                    }
-                    else
+                    if (string.IsNullOrWhiteSpace(targetList))
                     {
                         messageManager.AddTaskResponse(new TaskResponse
                         {
@@ -42,48 +42,82 @@ namespace Agent
                         });
                         return;
                     }
+
+                    hosts = GetTargetsFromFile(Convert.FromBase64String(targetList))
+                        .Where(h => !string.IsNullOrWhiteSpace(h))
+                        .ToArray();
+                }
+                else if (args.TryGetValue("hosts", out var hostsArg) && !string.IsNullOrWhiteSpace(hostsArg))
+                {
+                    hosts = hostsArg.Split(',', StringSplitOptions.RemoveEmptyEntries);
                 }
                 else
-                {
-                    hosts = args["hosts"].ToString().Split(',');
-                }
-
-                if (hosts.Count() < 1)
                 {
                     messageManager.WriteLine("No targets provided!", job.task.id, true, "error");
                     return;
                 }
 
-                string[] ports = args["ports"].ToString().Split(',');
-
-                Parallel.ForEach(hosts, host => //1 thread per host
+                if (hosts.Length < 1)
                 {
+                    messageManager.WriteLine("No targets provided!", job.task.id, true, "error");
+                    return;
+                }
+
+                if (!args.TryGetValue("ports", out var portsArg) || string.IsNullOrWhiteSpace(portsArg))
+                {
+                    messageManager.WriteLine("No ports provided!", job.task.id, true, "error");
+                    return;
+                }
+
+                string[] ports = portsArg.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                CancellationToken jobToken = job.cancellationtokensource?.Token ?? CancellationToken.None;
+
+                await Parallel.ForEachAsync(hosts, jobToken, async (rawHost, ct) =>
+                {
+                    string host = rawHost.Trim();
+                    if (string.IsNullOrEmpty(host))
+                    {
+                        return;
+                    }
+
                     StringBuilder sb = new StringBuilder();
                     sb.AppendLine("Host: " + host);
                     sb.AppendLine("---------------------------");
-                    foreach (var port in ports)
+                    foreach (var rawPort in ports)
                     {
+                        string portStr = rawPort.Trim();
+                        if (!int.TryParse(portStr, out int portNum) || portNum < MinPort || portNum > MaxPort)
+                        {
+                            sb.AppendLine($"{portStr} - Invalid port");
+                            continue;
+                        }
+
                         try
                         {
-                            using (TcpClient tcpClient = new TcpClient())
-                            {
-                                try
-                                {
-                                    tcpClient.ConnectAsync(host, int.Parse(port)).Wait(3000);
+                            using var tcpClient = new TcpClient();
+                            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            cts.CancelAfter(ConnectTimeoutMs);
 
-                                    if (tcpClient.Connected)
-                                    {
-                                        sb.AppendLine(port + " - Open");
-                                    }
-                                    else
-                                    {
-                                        sb.AppendLine(port + " - Closed");
-                                    }
-                                }
-                                catch (Exception e)
+                            try
+                            {
+                                await tcpClient.ConnectAsync(host, portNum, cts.Token);
+
+                                if (tcpClient.Connected)
                                 {
-                                    sb.AppendLine(port + " - " + e.GetType().ToString());
+                                    sb.AppendLine($"{portNum} - Open");
                                 }
+                                else
+                                {
+                                    sb.AppendLine($"{portNum} - Closed");
+                                }
+                            }
+                            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                            {
+                                sb.AppendLine($"{portNum} - Closed");
+                            }
+                            catch (Exception e)
+                            {
+                                sb.AppendLine($"{portNum} - {e.GetType()}");
                             }
                         }
                         catch (Exception e)
@@ -91,6 +125,7 @@ namespace Agent
                             sb.AppendLine(e.ToString());
                         }
                     }
+
                     messageManager.WriteLine(sb.ToString(), job.task.id, false);
                 });
 
@@ -99,7 +134,6 @@ namespace Agent
             catch (Exception e)
             {
                 messageManager.WriteLine(e.ToString(), job.task.id, true, "error");
-                return;
             }
         }
         private IEnumerable<string> GetTargetsFromFile(byte[] b)

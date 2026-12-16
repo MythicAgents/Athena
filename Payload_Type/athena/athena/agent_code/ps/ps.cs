@@ -14,7 +14,7 @@ namespace Agent
         {
             this.messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             try
             {
@@ -22,7 +22,18 @@ namespace Agent
 
                 if (OperatingSystem.IsWindows())
                 {
-                    processes.AddRange(ProcessHelper.GetProcessesWithParent());
+                    if (!ProcessHelper.TryGetProcessesWithParent(out processes, out string error))
+                    {
+                        messageManager.AddTaskResponse(new ProcessTaskResponse
+                        {
+                            task_id = job.task.id,
+                            completed = true,
+                            status = "error",
+                            user_output = error,
+                            processes = processes
+                        });
+                        return Task.CompletedTask;
+                    }
                 }
                 else
                 {
@@ -44,16 +55,13 @@ namespace Agent
                 {
                     task_id = job.task.id,
                     completed = true,
+                    status = "error",
                     user_output = e.ToString(),
                     processes = new List<ServerProcessInfo>()
                 });
             }
-        }
-        private IEnumerable<string> GetTargetsFromFile(byte[] b)
-        {
-            string allData = Misc.GetEncoding(b).GetString(b);
 
-            return allData.Split(Environment.NewLine);
+            return Task.CompletedTask;
         }
 
         private List<ServerProcessInfo> convertProcessToServerProcess(Process[] procs)
@@ -62,25 +70,28 @@ namespace Agent
 
             foreach (var proc in procs)
             {
-                try
+                using (proc)
                 {
-                    processes.Add(new ServerProcessInfo()
+                    try
                     {
-                        process_id = proc.Id,
-                        name = proc.ProcessName,
-                        description = proc.MainWindowTitle,
-                        bin_path = proc.MainModule.FileName,
-                        start_time = new DateTimeOffset(proc.StartTime).ToUnixTimeMilliseconds(),
-                    });
-                }
-                catch
-                {
-                    processes.Add(new ServerProcessInfo()
+                        processes.Add(new ServerProcessInfo()
+                        {
+                            process_id = proc.Id,
+                            name = proc.ProcessName,
+                            description = proc.MainWindowTitle,
+                            bin_path = proc.MainModule?.FileName,
+                            start_time = new DateTimeOffset(proc.StartTime).ToUnixTimeMilliseconds(),
+                        });
+                    }
+                    catch
                     {
-                        process_id = proc.Id,
-                        name = proc.ProcessName,
-                        description = proc.MainWindowTitle,
-                    });
+                        processes.Add(new ServerProcessInfo()
+                        {
+                            process_id = proc.Id,
+                            name = proc.ProcessName,
+                            description = string.Empty,
+                        });
+                    }
                 }
             }
 

@@ -1,6 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
 class NidhoggProtectThreadArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -27,7 +26,7 @@ class NidhoggProtectThreadArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NidhoggProtectThreadCommand(CoffCommandBase):
+class NidhoggProtectThreadCommand(NidhoggCommandBase):
     cmd = "nidhogg-protectthread"
     needs_admin = False
     help_cmd = """nidhogg-protectthread 1234"""
@@ -44,24 +43,13 @@ class NidhoggProtectThreadCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
+        return await self.dispatch_nidhogg(
+            taskData,
+            "protectthread",
+            {
+                "id": taskData.args.get_arg("id"),
+            },
         )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "protectthread",
-                "id": taskData.args.get_arg("id"),                
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-
-        # We did it!
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

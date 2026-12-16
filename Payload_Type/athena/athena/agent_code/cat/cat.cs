@@ -1,6 +1,4 @@
 ﻿using Agent.Interfaces;
-
-using Agent.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Collections;
@@ -25,29 +23,31 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
             try
             {
-                if (!args.ContainsKey("path"))
+                Dictionary<string, string>? args = Misc.ConvertJsonStringToDict(job.task.parameters);
+                if (args is null || !args.TryGetValue("path", out var rawPath) || string.IsNullOrWhiteSpace(rawPath))
                 {
                     messageManager.Write("Missing path parameter", job.task.id, true, "error");
                     return;
                 }
 
-                if (!File.Exists(args["path"]))
+                string cleanPath = rawPath.Replace("\"", string.Empty);
+
+                if (!File.Exists(cleanPath))
                 {
                     messageManager.Write("File does not exist", job.task.id, true, "error");
                     return;
                 }
-                string fileContents = File.ReadAllText(args["path"].ToString().Replace("\"", ""));
 
-                if(string.IsNullOrEmpty(fileContents))
+                string fileContents = File.ReadAllText(cleanPath);
+
+                if (string.IsNullOrEmpty(fileContents))
                 {
                     fileContents = string.Empty;
                 }
 
                 messageManager.Write(fileContents, job.task.id, true);
-                return;
             }
             catch (Exception e)
             {

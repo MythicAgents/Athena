@@ -21,9 +21,24 @@ namespace Agent
             //Plugin.messageManager = messageManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
-            FarmerArgs args = JsonSerializer.Deserialize<FarmerArgs>(job.task.parameters);
+            FarmerArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<FarmerArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.Write($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
+
+            if (args is null)
+            {
+                messageManager.Write("Invalid parameters.", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
 
             if (!running)
             {
@@ -37,19 +52,25 @@ namespace Agent
                 }
                 catch (Exception e)
                 {
-                    messageManager.Write($"Failed to start: {e}", job.task.id, false, "error");
+                    messageManager.Write($"Failed to start: {e}", job.task.id, true, "error");
                     this.running = false;
                 }
             }
             else
             {
-                if(farm is null){
-                    return;
+                if (farm is null)
+                {
+                    messageManager.Write("Farmer is not initialized.", job.task.id, true, "error");
+                    this.running = false;
+                    return Task.CompletedTask;
                 }
-                
+
                 farm.Stop();
                 this.running = false;
+                messageManager.Write("Farmer stopped.", job.task.id, true);
             }
+
+            return Task.CompletedTask;
         }
     }
 }

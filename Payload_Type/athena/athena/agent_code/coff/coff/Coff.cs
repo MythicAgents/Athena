@@ -34,6 +34,9 @@ namespace Agent
         public IntPtr argument_buffer { get; private set; }
         public int argument_buffer_size { get; set; }
         private string InternalDLLName { get; set; } = "RunOF";
+        public string? LastError { get; private set; }
+        public bool IsLoaded { get; private set; }
+        private bool cleared = false;
 
         private delegate IntPtr VaDelegate(IntPtr lpStartAddr, uint size, uint flAllocationType, uint flProtect);
         private delegate bool VPDelegate(IntPtr lpAddress, UIntPtr dwSize, uint flNewProtect, out uint lpflOldProtect);
@@ -85,8 +88,8 @@ namespace Agent
                 ////Logger.Debug($"Got file header. Architecture {this.file_header.Machine}");
                 if (!ArchitectureCheck())
                 {
-                    //Logger.Error($"Object file architecture {this.BofArch} does not match process architecture {this.MyArch}");
-                    throw new NotImplementedException();
+                    this.LastError = $"Object file architecture {this.BofArch} does not match process architecture {this.MyArch}";
+                    return;
                 }
 
                 // Compilers use different prefixes to symbols depending on architecture. 
@@ -104,8 +107,8 @@ namespace Agent
 
                 if (this.file_header.SizeOfOptionalHeader != 0)
                 {
-                    //Logger.Error($"[x] Bad object file: has an optional header??");
-                    throw new Exception("Object file had an optional header, not standards-conforming");
+                    this.LastError = "Object file had an optional header, not standards-conforming";
+                    return;
                 }
 
                 // Setup our section header list.
@@ -142,6 +145,11 @@ namespace Agent
 
                 object[] vaParams = new object[] { IntPtr.Zero, (uint)(total_pages * Environment.SystemPageSize), NativeDeclarations.MEM_RESERVE, NativeDeclarations.PAGE_EXECUTE_READWRITE };
                 base_addr = Generic.InvokeFunc<nint>(Resolver.GetFunc("va"), typeof(VaDelegate), ref vaParams);
+                if (base_addr == IntPtr.Zero)
+                {
+                    this.LastError = "Failed to reserve memory for object file.";
+                    return;
+                }
 
                 int num_pages = 0;
 
@@ -163,6 +171,12 @@ namespace Agent
 
                         object[] vaParams2 = new object[] { IntPtr.Add(this.base_addr, num_pages * Environment.SystemPageSize), (uint)(section_pages * Environment.SystemPageSize), NativeDeclarations.MEM_COMMIT, NativeDeclarations.PAGE_EXECUTE_READWRITE };
                         var addr = Generic.InvokeFunc<nint>(Resolver.GetFunc("va"), typeof(VaDelegate), ref vaParams2);
+                        if (addr == IntPtr.Zero)
+                        {
+                            this.LastError = "Failed to commit memory for section.";
+                            Clear();
+                            return;
+                        }
 
                         num_pages += section_pages;
 
@@ -186,8 +200,15 @@ namespace Agent
 
 
                 // Process relocations
-                //Logger.Debug("Processing relocations...");
-                section_headers.ForEach(ResolveRelocs);
+                foreach (var section_header in section_headers)
+                {
+                    if (!ResolveRelocs(section_header, out string relocErr))
+                    {
+                        this.LastError = relocErr;
+                        Clear();
+                        return;
+                    }
+                }
 
                 // Compilers use different prefixes to symbols depending on architecture. 
                 // There might be other naming conventions for functions imported in different ways, but I'm not sure.
@@ -203,16 +224,18 @@ namespace Agent
                     this.EntrySymbol = "go";
                     this.HelperPrefix = String.Empty;
                 }
+
+                this.IsLoaded = true;
             }
             catch (Exception e)
             {
-                //Logger.Error($"Unable to load object file - {e}");
-                //throw (e);
+                this.LastError = $"Unable to load object file: {e.Message}";
+                Clear();
             }
 
         }
 
-        public void SetPermissions()
+        public bool SetPermissions(out string error)
         {
             // how do we know if we allocated this section?
             foreach (var perm in this.permissions)
@@ -232,23 +255,27 @@ namespace Agent
 
                 if (page_permissions == 0)
                 {
-                    throw new Exception($"Unable to parse section memory permissions for section {perm.SectionName}: 0x{perm.Characteristics:x}");
+                    error = $"Unable to parse section memory permissions for section {perm.SectionName}: 0x{perm.Characteristics:x}";
+                    this.LastError = error;
+                    return false;
                 }
                 uint throwaway = 0;
                 object[] vpParams = new object[] { perm.Addr, (UIntPtr)(perm.Size), page_permissions, throwaway };
-                var result = Generic.InvokeFunc<bool>(Resolver.GetFunc("vp"), typeof(VPDelegate), ref vpParams);
-
+                Generic.InvokeFunc<bool>(Resolver.GetFunc("vp"), typeof(VPDelegate), ref vpParams);
             }
 
+            error = string.Empty;
+            return true;
         }
 
-        public IntPtr ResolveHelpers(byte[] serialised_args, bool debug)
+        public bool TryResolveHelpers(byte[] serialised_args, bool debug, out IntPtr entry_addr, out string error)
         {
             bool global_buffer_found = false;
             bool global_buffer_len_found = false;
             bool argument_buffer_found = false;
             bool argument_buffer_length_found = false;
-            IntPtr entry_addr = IntPtr.Zero;
+            entry_addr = IntPtr.Zero;
+            error = string.Empty;
 
             foreach (var symbol in this.symbols)
             {
@@ -256,7 +283,12 @@ namespace Agent
                 if ((symbol_name.StartsWith(this.HelperPrefix + "Beacon") || symbol_name.StartsWith(this.HelperPrefix + "toWideChar")) && symbol.Type == IMAGE_SYMBOL_TYPE.IMAGE_SYM_TYPE_FUNC)
                 {
                     var symbol_addr = new IntPtr(this.base_addr.ToInt64() + symbol.Value + this.section_headers[(int)symbol.SectionNumber - 1].PointerToRawData);
-                    this.iat.Add(this.InternalDLLName, symbol_name.Replace("_", string.Empty), symbol_addr);
+                    if (this.iat.Add(this.InternalDLLName, symbol_name.Replace("_", string.Empty), symbol_addr) == IntPtr.Zero)
+                    {
+                        error = this.iat.LastError ?? $"Unable to add helper {symbol_name} to IAT";
+                        this.LastError = error;
+                        return false;
+                    }
                 }
                 else if (symbol_name == this.HelperPrefix + "global_buffer")
                 {
@@ -335,84 +367,119 @@ namespace Agent
                 }
 
             }
-            if (!global_buffer_found || !global_buffer_len_found || !argument_buffer_found || !argument_buffer_length_found) throw new Exception($"Unable to find a required symbol in your helper object: global_buffer: {global_buffer_found} \nglobal_buffer_len: {global_buffer_len_found} \nargument_buffer: {argument_buffer_found} \nargument_buffer_length: {argument_buffer_length_found}");
-            if (entry_addr == IntPtr.Zero) throw new Exception($"Unable to find entry point {this.HelperPrefix + this.EntryWrapperSymbol}");
-            return entry_addr;
+            if (!global_buffer_found || !global_buffer_len_found || !argument_buffer_found || !argument_buffer_length_found)
+            {
+                error = $"Unable to find a required symbol in your helper object: global_buffer: {global_buffer_found} \nglobal_buffer_len: {global_buffer_len_found} \nargument_buffer: {argument_buffer_found} \nargument_buffer_length: {argument_buffer_length_found}";
+                this.LastError = error;
+                return false;
+            }
+            if (entry_addr == IntPtr.Zero)
+            {
+                error = $"Unable to find entry point {this.HelperPrefix + this.EntryWrapperSymbol}";
+                this.LastError = error;
+                return false;
+            }
+            return true;
         }
 
-        public void StitchEntry(string Entry)
+        public bool StitchEntry(string Entry, out string error)
         {
-            IntPtr entry = new IntPtr();
-            //Logger.Debug($"Finding our entry point ({Entry}() function)");
+            IntPtr entry = IntPtr.Zero;
+            error = string.Empty;
 
             foreach (var symbol in symbols)
             {
-
                 // find the __go symbol address that represents our entry point
                 if (GetSymbolName(symbol).Equals(this.HelperPrefix + Entry))
                 {
-                    //Logger.Debug($"\tFound our entry symbol {this.HelperPrefix + Entry}");
-                    // calculate the address
-                    // the formula is our base_address + symbol value + section_offset
                     int i = this.symbols.IndexOf(symbol);
-                    entry = (IntPtr)(this.base_addr.ToInt64() + symbol.Value + this.section_headers[(int)symbols[i].SectionNumber - 1].PointerToRawData); // TODO not sure about this cast 
-                    //Logger.Debug($"\tFound address {entry.ToInt64():x}");
+                    entry = (IntPtr)(this.base_addr.ToInt64() + symbol.Value + this.section_headers[(int)symbols[i].SectionNumber - 1].PointerToRawData);
 
                     // now need to update our IAT with this address
-                    this.iat.Update(this.InternalDLLName, Entry, entry);
+                    if (!this.iat.Update(this.InternalDLLName, Entry, entry, out error))
+                    {
+                        this.LastError = error;
+                        return false;
+                    }
 
                     break;
                 }
-
             }
 
             if (entry == IntPtr.Zero)
             {
-                //Logger.Error($"Unable to find entry point! Does your bof have a {Entry}() function?");
-                throw new Exception("Unable to find entry point");
+                error = $"Unable to find entry point {Entry}";
+                this.LastError = error;
+                return false;
             }
 
-
+            return true;
         }
 
         internal void Clear()
         {
+            if (this.cleared)
+            {
+                return;
+            }
+            this.cleared = true;
+
+            this.reader?.Dispose();
+            this.stream?.Dispose();
 
             // Note the global_buffer must be cleared *before* the COFF as we need to read its location from the COFF's memory
-            if (this.global_buffer != IntPtr.Zero)
+            if (this.global_buffer != IntPtr.Zero && this.global_buffer_size_ptr != IntPtr.Zero)
             {
                 // the global_buffer can move around if the BOF reallocs to make it bigger so we need to read its final location from memory
                 var output_addr = Marshal.ReadIntPtr(this.global_buffer);
                 var output_size = Marshal.ReadInt32(this.global_buffer_size_ptr);
 
-                //How do I call with no return type?
-                NativeDeclarations.ZeroMemory(output_addr, output_size);
-                object[] gph = new object[0];
-                var heap_handle = Generic.InvokeFunc<nint>(Resolver.GetFunc("gph"), typeof(gphDelegate), ref gph);
+                if (output_addr != IntPtr.Zero)
+                {
+                    if (output_size > 0)
+                    {
+                        NativeDeclarations.ZeroMemory(output_addr, output_size);
+                    }
+                    object[] gph = new object[0];
+                    var heap_handle = Generic.InvokeFunc<nint>(Resolver.GetFunc("gph"), typeof(gphDelegate), ref gph);
 
-                object[] hfParams = new object[] { heap_handle, (uint)0, output_addr };
-                var result = Generic.InvokeFunc<bool>(Resolver.GetFunc("hf"), typeof(HFDelegate), ref hfParams);
+                    object[] hfParams = new object[] { heap_handle, (uint)0, output_addr };
+                    Generic.InvokeFunc<bool>(Resolver.GetFunc("hf"), typeof(HFDelegate), ref hfParams);
+                }
+                this.global_buffer = IntPtr.Zero;
+                this.global_buffer_size_ptr = IntPtr.Zero;
             }
 
             if (this.argument_buffer != IntPtr.Zero)
             {
-                NativeDeclarations.ZeroMemory(this.argument_buffer, this.argument_buffer_size);
+                if (this.argument_buffer_size > 0)
+                {
+                    NativeDeclarations.ZeroMemory(this.argument_buffer, this.argument_buffer_size);
+                }
 
                 object[] vfParams = new object[] { this.argument_buffer, (uint)0, NativeDeclarations.MEM_RELEASE };
-                var result = Generic.InvokeFunc<bool>(Resolver.GetFunc("vf"), typeof(VFDelegate), ref vfParams);
+                Generic.InvokeFunc<bool>(Resolver.GetFunc("vf"), typeof(VFDelegate), ref vfParams);
+                this.argument_buffer = IntPtr.Zero;
             }
 
-            // Make sure mem is writeable
-            foreach (var perm in this.permissions)
+            if (this.base_addr != IntPtr.Zero)
             {
-                uint oldProtect = 0;
-                object[] vpParams = new object[] { perm.Addr, (UIntPtr)(perm.Size), NativeDeclarations.PAGE_READWRITE, oldProtect };
-                var vpResult = Generic.InvokeFunc<bool>(Resolver.GetFunc("vp"), typeof(VPDelegate), ref vpParams);
+                // Make sure mem is writeable
+                foreach (var perm in this.permissions)
+                {
+                    uint oldProtect = 0;
+                    object[] vpParams = new object[] { perm.Addr, (UIntPtr)(perm.Size), NativeDeclarations.PAGE_READWRITE, oldProtect };
+                    Generic.InvokeFunc<bool>(Resolver.GetFunc("vp"), typeof(VPDelegate), ref vpParams);
+                }
+                // zero out memory
+                if (this.size > 0)
+                {
+                    NativeDeclarations.ZeroMemory(this.base_addr, (int)this.size);
+                }
+                object[] vfParams2 = new object[] { this.base_addr, (uint)0, NativeDeclarations.MEM_RELEASE };
+                Generic.InvokeFunc<bool>(Resolver.GetFunc("vf"), typeof(VFDelegate), ref vfParams2);
+                this.base_addr = IntPtr.Zero;
             }
-            // zero out memory
-            NativeDeclarations.ZeroMemory(this.base_addr, (int)this.size);
-            object[] vfParams2 = new object[] { this.base_addr, (uint)0, NativeDeclarations.MEM_RELEASE };
-            var result2 = Generic.InvokeFunc<bool>(Resolver.GetFunc("vf"), typeof(VFDelegate), ref vfParams2);
         }
 
 
@@ -445,8 +512,9 @@ namespace Agent
         }
 
 
-        private void ResolveRelocs(IMAGE_SECTION_HEADER section_header)
+        private bool ResolveRelocs(IMAGE_SECTION_HEADER section_header, out string error)
         {
+            error = string.Empty;
             if (section_header.NumberOfRelocations > 0)
             {
                 this.stream.Seek(section_header.PointerToRelocations, SeekOrigin.Begin);
@@ -457,9 +525,10 @@ namespace Agent
 
                     IMAGE_RELOCATION reloc = Deserialize<IMAGE_RELOCATION>(struct_bytes);
 
-                    if ((int)reloc.SymbolTableIndex > this.symbols.Count || (int)reloc.SymbolTableIndex < 0)
+                    if ((int)reloc.SymbolTableIndex >= this.symbols.Count || (int)reloc.SymbolTableIndex < 0)
                     {
-                        throw new Exception($"Unable to parse relocation # {i + 1} symbol table index - {reloc.SymbolTableIndex}");
+                        error = $"Unable to parse relocation # {i + 1} symbol table index - {reloc.SymbolTableIndex}";
+                        return false;
                     }
                     IMAGE_SYMBOL reloc_symbol = this.symbols[(int)reloc.SymbolTableIndex];
                     var symbol_name = GetSymbolName(reloc_symbol);
@@ -470,23 +539,12 @@ namespace Agent
 
                         if (symbol_name.StartsWith(this.ImportPrefix + "Beacon") || symbol_name.StartsWith(this.ImportPrefix + "toWideChar"))
                         {
-
-                            //Logger.Debug("We need to provide this function");
-                            // we need to write the address of the IAT entry for the function to this location
-
                             var func_name = symbol_name.Replace(this.ImportPrefix, String.Empty);
                             func_addr = this.iat.Resolve(this.InternalDLLName, func_name);
-
                         }
                         else if (symbol_name == this.ImportPrefix + this.EntrySymbol)
                         {
-                            // this entry is found in out beacon_funcs object, and needs filling in with a ptr to the address of the go function in our actual BOF.
-                            // We don't know this yet (until that is loaded), so we add an entry to the IAT we'll fill in later.
-
-                            // in this case, it seems to want the address itself??
                             func_addr = this.iat.Add(this.InternalDLLName, this.EntrySymbol, IntPtr.Zero);
-
-
                         }
                         else
                         {
@@ -496,55 +554,43 @@ namespace Agent
                             string func_name;
                             if (symbol_cleaned.Contains("$"))
                             {
-
-                                string[] symbol_parts = symbol_name.Replace(this.ImportPrefix, "").Split('$');
-
-
-                                try
+                                string[] symbol_parts = symbol_cleaned.Split('$');
+                                if (symbol_parts.Length < 2)
                                 {
-                                    dll_name = symbol_parts[0];
-                                    func_name = symbol_parts[1].Split('@')[0]; // some compilers emit the number of bytes in the param list after the fn name
+                                    error = $"Unable to parse function name {symbol_name} as DLL$FUNCTION while processing relocations";
+                                    return false;
                                 }
-                                catch (Exception e)
-                                {
-                                    throw new Exception($"Unable to parse function name {symbol_name} as DLL$FUNCTION while processing relocations - {e}");
-                                }
+
+                                dll_name = symbol_parts[0];
+                                func_name = symbol_parts[1].Split('@')[0]; // some compilers emit the number of bytes in the param list after the fn name
                             }
                             else
                             {
-                                // TODO - some of the CS SA BOFs have no prefix?? Is this what CobalStrike does?kh
                                 dll_name = "KERNEL32";
                                 func_name = symbol_cleaned.Split('@')[0];
-
                             }
 
                             func_addr = this.iat.Resolve(dll_name, func_name);
+                        }
 
+                        if (func_addr == IntPtr.Zero)
+                        {
+                            error = this.iat.LastError ?? $"Unable to resolve symbol {symbol_name}";
+                            return false;
                         }
 
                         // write our address to the relocation
                         IntPtr reloc_location = this.base_addr + (int)section_header.PointerToRawData + (int)reloc.VirtualAddress;
-                        Int64 current_value = Marshal.ReadInt32(reloc_location);
-                        //Logger.Debug($"Current value: {current_value:X}");
-
-                        // How we write our relocation depends on the relocation type and architecture
-                        // Note - "in the wild" most of these are not used, which makes it a bit difficult to test. 
-                        // For example, in all the BOF files I've seen only four are actually used. 
-                        // An exception will be thrown if not supported
-                        // TODO - we should refactor this, but my head is hurting right now. 
-                        // TODO - need to check when in 64 bit mode that any 32 bit relocation's don't overflow (will .net do this for free?)
 
                         switch (reloc.Type)
                         {
                             case IMAGE_RELOCATION_TYPE.IMAGE_REL_AMD64_REL32:
-                                Marshal.WriteInt32(reloc_location, (int)((func_addr.ToInt64()-4) - (reloc_location.ToInt64()))); // subtract the size of the relocation (relative to the end of the reloc)
+                                Marshal.WriteInt32(reloc_location, (int)((func_addr.ToInt64() - 4) - (reloc_location.ToInt64()))); // subtract the size of the relocation (relative to the end of the reloc)
                                 break;
                             default:
-                                throw new Exception($"Unable to process function relocation type {reloc.Type} - please file a bug report.");
+                                error = $"Unable to process function relocation type {reloc.Type} - please file a bug report.";
+                                return false;
                         }
-                        //Logger.Debug($"\tWrite relocation to {reloc_location.ToInt64():X}");
-
-
                     }
                     else
                     {
@@ -623,7 +669,8 @@ namespace Agent
                                 // A 32-bit signed span-dependent value that is applied at link time.
 
                             default:
-                                throw new Exception($"Unhandled relocation type {reloc.Type} - please file a bug report");
+                                error = $"Unhandled relocation type {reloc.Type} - please file a bug report";
+                                return false;
 
                         }
                     }
@@ -631,6 +678,8 @@ namespace Agent
                 }
 
             }
+
+            return true;
         }
 
         private string GetSymbolName(IMAGE_SYMBOL symbol)
@@ -666,7 +715,14 @@ namespace Agent
             where T : struct
         {
             GCHandle handle = GCHandle.Alloc(array, GCHandleType.Pinned);
-            return (T)Marshal.PtrToStructure(handle.AddrOfPinnedObject(), typeof(T));
+            try
+            {
+                return (T)Marshal.PtrToStructure(handle.AddrOfPinnedObject(), typeof(T));
+            }
+            finally
+            {
+                handle.Free();
+            }
         }
 
 

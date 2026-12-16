@@ -1,0 +1,14 @@
+**/.git
+**/.gitignore
+**/.vs
+**/.vscode
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/bin
+**/obj
+.docker
+Dockerfile
+athena/agent_code/Tests
+athena/mythic/agent_functions/tests

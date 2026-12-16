@@ -7,137 +7,241 @@ using Invoker.Dynamic;
 
 namespace Agent
 {
-    class BofRunner
+    class BofRunner : IDisposable
     {
-        private readonly Coff beacon_helper;
-        private Coff bof;
+        private const string BeaconFuncsResourceName = "coff.coff.beacon_funcs.x64.o";
+        private const uint DefaultTimeoutSeconds = 60;
+        private const uint MaxTimeoutSeconds = int.MaxValue / 1000;
+
+        private Coff? beacon_helper;
+        private Coff? bof;
         public IntPtr entry_point;
-        private readonly IAT iat;
+        private IAT? iat;
+        private bool disposed;
         public Dictionary<string, string> parsed_args;
+
         private delegate uint WfsoDelegate(IntPtr hThread, int timeout);
         private delegate IntPtr CtDelegate(IntPtr lpThreadAttributes, uint dwStackSize, IntPtr lpStartAddres, IntPtr param, uint dwCreationFlags, IntPtr lpThreadId);
         private delegate bool gecDelegate(IntPtr hThread, out int lpExitcode);
-        public BofRunner(Dictionary<string,string> parsed_args)
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        public BofRunner(Dictionary<string, string> parsed_args)
         {
-            this.parsed_args = parsed_args;
+            this.parsed_args = parsed_args ?? new Dictionary<string, string>();
+        }
+
+        public bool TryInit(out string error)
+        {
+            error = string.Empty;
 
             // first we need a basic IAT to hold function pointers
             // this needs to be done here so we can share it between our two object files
             this.iat = new IAT();
+            if (!this.iat.IsInitialized)
+            {
+                error = this.iat.LastError ?? "Failed to initialize IAT.";
+                return false;
+            }
 
-            // First init our beacon helper object file 
+            // First init our beacon helper object file
             // This has the code for things like BeaconPrintf, BeaconOutput etc.
-            // It also has a wrapper for the bof entry point (go_wrapper) that allows us to pass arguments. 
+            // It also has a wrapper for the bof entry point (go_wrapper) that allows us to pass arguments.
             byte[] beacon_funcs;
-            string[] resource_names = Assembly.GetExecutingAssembly().GetManifestResourceNames();
-
-            if (resource_names.Contains("coff.coff.beacon_funcs.x64.o"))
+            Assembly assembly = Assembly.GetExecutingAssembly();
+            using Stream? resStream = assembly.GetManifestResourceStream(BeaconFuncsResourceName);
+            if (resStream is null)
             {
-                var ms = new MemoryStream();
-                Stream resStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("coff.coff.beacon_funcs.x64.o");
+                error = "Unable to load beacon_funcs resource";
+                return false;
+            }
+
+            using (var ms = new MemoryStream())
+            {
                 resStream.CopyTo(ms);
-                beacon_funcs = ms.ToArray(); //Can these be merged?
-            }
-            else
-            {
-                throw new Exception("Unable to load beacon_funcs resource");
+                beacon_funcs = ms.ToArray();
             }
 
+            this.beacon_helper = new Coff(beacon_funcs, this.iat);
+            if (!this.beacon_helper.IsLoaded)
+            {
+                error = this.beacon_helper.LastError ?? "Unable to load beacon helper object file.";
+                return false;
+            }
+
+            byte[] serializedArgs;
             try
             {
-                this.beacon_helper = new Coff(beacon_funcs, this.iat);
-
+                serializedArgs = this.parsed_args.TryGetValue("arguments", out string? rawArgs) && !string.IsNullOrEmpty(rawArgs)
+                    ? Misc.Base64DecodeToByteArray(rawArgs)
+                    : Array.Empty<byte>();
             }
             catch (Exception e)
             {
-                throw e;
+                error = $"Failed to decode BOF arguments: {e.Message}";
+                return false;
             }
 
             // Serialise the arguments we want to send to our object file
             // Find our helper functions and entry wrapper (go_wrapper)
-            this.entry_point = this.beacon_helper.ResolveHelpers(Misc.Base64DecodeToByteArray(parsed_args["arguments"]), false);
-            
-            // this needs to be called after we've finished monkeying around with the BOF's memory
-            this.beacon_helper.SetPermissions();
+            if (!this.beacon_helper.TryResolveHelpers(serializedArgs, false, out this.entry_point, out error))
+            {
+                return false;
+            }
 
+            // this needs to be called after we've finished monkeying around with the BOF's memory
+            if (!this.beacon_helper.SetPermissions(out error))
+            {
+                return false;
+            }
+
+            return true;
         }
 
-        public void LoadBof()
+        public bool TryLoadBof(out string error)
         {
+            error = string.Empty;
+
+            if (this.iat is null || !this.iat.IsInitialized)
+            {
+                error = "BofRunner is not initialized.";
+                return false;
+            }
+
+            if (!this.parsed_args.TryGetValue("asm", out string? asmB64) || string.IsNullOrEmpty(asmB64))
+            {
+                error = "Missing required 'asm' argument.";
+                return false;
+            }
+
+            if (!this.parsed_args.TryGetValue("functionName", out string? functionName) || string.IsNullOrEmpty(functionName))
+            {
+                error = "Missing required 'functionName' argument.";
+                return false;
+            }
+
+            byte[] bofBytes;
+            try
+            {
+                bofBytes = Misc.Base64DecodeToByteArray(asmB64);
+            }
+            catch (Exception e)
+            {
+                error = $"Failed to decode BOF bytes: {e.Message}";
+                return false;
+            }
+
             // create new coff
-            this.bof = new Coff(Misc.Base64DecodeToByteArray(this.parsed_args["asm"]), this.iat);
+            this.bof = new Coff(bofBytes, this.iat);
+            if (!this.bof.IsLoaded)
+            {
+                error = this.bof.LastError ?? "Unable to load BOF object file.";
+                return false;
+            }
 
             // stitch up our go_wrapper and go functions
-            this.bof.StitchEntry(this.parsed_args["functionName"]);
+            if (!this.bof.StitchEntry(functionName, out error))
+            {
+                return false;
+            }
 
-            this.bof.SetPermissions();
+            if (!this.bof.SetPermissions(out error))
+            {
+                return false;
+            }
+
+            return true;
         }
 
         public BofRunnerOutput RunBof(uint timeout)
         {
             StringBuilder debug_output = new StringBuilder();
+            int exitCode = 0;
+            IntPtr hThread = IntPtr.Zero;
 
-            object[] ctParams = new object[] { IntPtr.Zero, (uint)0, this.entry_point, IntPtr.Zero, (uint)0, IntPtr.Zero };
-
-            IntPtr hThread = Generic.InvokeFunc<IntPtr>(Resolver.GetFunc("ct"), typeof(CtDelegate), ref ctParams);
-            uint thread_timeout = 0;
-            if (!uint.TryParse(this.parsed_args["timeout"], out thread_timeout)){
-                thread_timeout = 60;
-            }
-
-
-            object[] wfsoParams = new object[] { hThread, 86400 * 1000 };
-            uint resp = Generic.InvokeFunc<uint>(Resolver.GetFunc("wfso"), typeof(WfsoDelegate), ref wfsoParams);
-
-            if (resp == (uint)NativeDeclarations.WaitEventEnum.WAIT_TIMEOUT)
+            try
             {
-                debug_output.AppendLine($"BOF timed out after {thread_timeout} seconds");
+                object[] ctParams = new object[] { IntPtr.Zero, (uint)0, this.entry_point, IntPtr.Zero, (uint)0, IntPtr.Zero };
+                hThread = Generic.InvokeFunc<IntPtr>(Resolver.GetFunc("ct"), typeof(CtDelegate), ref ctParams);
+
+                if (hThread == IntPtr.Zero)
+                {
+                    return new BofRunnerOutput
+                    {
+                        Output = $"Failed to create BOF thread (Win32 error: {Marshal.GetLastWin32Error()})",
+                        ExitCode = -1
+                    };
+                }
+
+                uint thread_timeout = timeout > 0 ? timeout : DefaultTimeoutSeconds;
+                if (this.parsed_args.TryGetValue("timeout", out string? timeoutStr) && uint.TryParse(timeoutStr, out uint parsedTimeout) && parsedTimeout > 0)
+                {
+                    thread_timeout = parsedTimeout;
+                }
+
+                int timeoutMs = (int)(Math.Min(thread_timeout, MaxTimeoutSeconds) * 1000);
+                object[] wfsoParams = new object[] { hThread, timeoutMs };
+                uint resp = Generic.InvokeFunc<uint>(Resolver.GetFunc("wfso"), typeof(WfsoDelegate), ref wfsoParams);
+
+                if (resp == (uint)NativeDeclarations.WaitEventEnum.WAIT_TIMEOUT)
+                {
+                    debug_output.AppendLine($"BOF timed out after {thread_timeout} seconds");
+                }
+
+                Console.Out.Flush();
+
+                object[] gecParams = new object[] { hThread, exitCode };
+                Generic.InvokeFunc<bool>(Resolver.GetFunc("gect"), typeof(gecDelegate), ref gecParams);
+
+                exitCode = (int)gecParams[1];
+
+                if (exitCode < 0)
+                {
+                    debug_output.AppendLine($"Exited with code: {exitCode}");
+                }
+
+                // try reading from our shared buffer
+                // the buffer may have moved (e.g. if realloc'd) so we need to get its latest address
+                if (this.beacon_helper != null && this.beacon_helper.global_buffer != IntPtr.Zero && this.beacon_helper.global_buffer_size_ptr != IntPtr.Zero)
+                {
+                    IntPtr output_addr = Marshal.ReadIntPtr(this.beacon_helper.global_buffer);
+                    int output_size = Marshal.ReadInt32(this.beacon_helper.global_buffer_size_ptr);
+
+                    if (output_addr != IntPtr.Zero && output_size > 0)
+                    {
+                        List<byte> output = new List<byte>();
+                        int i = 0;
+                        while (i < output_size)
+                        {
+                            byte c = Marshal.ReadByte(output_addr + i);
+                            if (c == 0)
+                            {
+                                break;
+                            }
+                            output.Add(c);
+                            i++;
+                        }
+                        debug_output.AppendLine(Encoding.ASCII.GetString(output.ToArray()));
+                    }
+                }
+
+                return new BofRunnerOutput
+                {
+                    Output = debug_output.ToString(),
+                    ExitCode = exitCode
+                };
             }
-
-            Console.Out.Flush();
-
-            int ExitCode = 0;
-
-            object[] gecParams = new object[] { hThread, ExitCode };
-            bool result = Generic.InvokeFunc<bool>(Resolver.GetFunc("gect"), typeof(gecDelegate), ref gecParams);
-
-            ExitCode = (int)gecParams[1];
-
-            if (ExitCode < 0)
+            finally
             {
-                debug_output.AppendLine($"Exited with code: {ExitCode}");
+                if (hThread != IntPtr.Zero)
+                {
+                    CloseHandle(hThread);
+                }
+
+                // Clear the bof from memory
+                ClearMemory();
             }
-
-            // try reading from our shared buffer
-            // the buffer may have moved (e.g. if realloc'd) so we need to get its latest address
-            var output_addr = Marshal.ReadIntPtr(beacon_helper.global_buffer);
-            
-            // NB this is the size of the allocated buffer, not its contents, and we'll read all of its size - this may or may not be an issue depending on what is written
-            var output_size = Marshal.ReadInt32(beacon_helper.global_buffer_size_ptr);
-
-            List<byte> output = new List<byte>();
-
-            byte c;
-            int i = 0;
-            while ((c = Marshal.ReadByte(output_addr + i)) != '\0' && i < output_size)
-            {
-                output.Add(c);
-                i++;
-            }
-
-            // Now cleanup all memory...
-
-            BofRunnerOutput Response = new BofRunnerOutput();
-
-            debug_output.AppendLine(Encoding.ASCII.GetString(output.ToArray()));
-            Response.Output = debug_output.ToString();
-            Response.ExitCode = ExitCode;
-
-            //Clear the bof from memory
-            ClearMemory();
-
-            return Response;
-
         }
 
         private void ClearMemory()
@@ -148,10 +252,19 @@ namespace Agent
                 - all of our input/output buffers
                 - our IAT table
             */
-            this.beacon_helper.Clear();
-            this.bof.Clear();
-            this.iat.Clear();
+            this.beacon_helper?.Clear();
+            this.bof?.Clear();
+            this.iat?.Clear();
+        }
 
+        public void Dispose()
+        {
+            if (this.disposed)
+            {
+                return;
+            }
+            this.disposed = true;
+            ClearMemory();
         }
     }
 

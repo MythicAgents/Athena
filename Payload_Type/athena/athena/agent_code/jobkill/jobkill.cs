@@ -15,30 +15,48 @@ namespace Agent
             this.messageManager = messageManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
-
             Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-            ServerJob jobToKill;
+            if (!args.TryGetValue("id", out var id) || string.IsNullOrEmpty(id))
+            {
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = job.task.id,
+                    user_output = "Missing job id.",
+                    status = "error",
+                    completed = true
+                });
+                return Task.CompletedTask;
+            }
 
-            if (!this.messageManager.TryGetJob(args["id"], out jobToKill)){
+            if (!this.messageManager.TryGetJob(id, out ServerJob jobToKill) || jobToKill is null)
+            {
                 messageManager.AddTaskResponse(new TaskResponse()
                 {
                     task_id = job.task.id,
                     user_output = "Job not found.",
+                    status = "error",
                     completed = true
                 });
-                return;
+                return Task.CompletedTask;
             }
 
-            jobToKill.cancellationtokensource.Cancel();
-            
+            try
+            {
+                jobToKill.cancellationtokensource?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
             messageManager.AddTaskResponse(new TaskResponse()
             {
                 task_id = job.task.id,
                 user_output = "Cancellation request sent.",
                 completed = true
             });
+            return Task.CompletedTask;
         }
     }
 }

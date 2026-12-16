@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Configurations>Debug;Release;LocalDebug;LocalDebugHttp;LocalDebugWebsocket;LocalDebugDiscord;LocalDebugGithub;LocalDebugSmb</Configurations>
@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Agent.Models\Agent.Models.csproj" />
+    <InternalsVisibleTo Include="Agent.Tests" />
   </ItemGroup>
 
 </Project>

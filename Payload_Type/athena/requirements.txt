@@ -1,2 +1,3 @@
+mythic-container
 pefile
-py2app
+https://github.com/MEhrn00/donut/archive/refs/tags/v2.0.0.tar.gz

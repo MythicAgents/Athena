@@ -1,5 +1,4 @@
 ﻿using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace Invoker.Dynamic;
@@ -15,11 +14,9 @@ public static class Utilities
     /// <returns>string, the computed MD5 hash value.</returns>
     public static string GetFuncHash(string value, long key)
     {
-        var data = Encoding.UTF8.GetBytes(value.ToLower());
-        var bytes = BitConverter.GetBytes(key);
-
-        using var hmac = new HMACMD5(bytes);
-        var bHash = hmac.ComputeHash(data);
-        return BitConverter.ToString(bHash).Replace("-", "");
+        var data = Encoding.UTF8.GetBytes(value.ToLowerInvariant());
+        var keyBytes = BitConverter.GetBytes(key);
+        var hash = HMACMD5.HashData(keyBytes, data);
+        return Convert.ToHexString(hash);
     }
 }

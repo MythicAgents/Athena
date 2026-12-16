@@ -1,13 +1,6 @@
 ﻿using System;
-using System.Linq;
-using System.Text;
-using System.Security.Cryptography;
-using System.IO;
 using Agent.Interfaces;
-
 using Agent.Utilities;
-
-
 
 //Credit: Dwight Hohnstein from Apollo
 //https://github.com/djhohnstein
@@ -17,24 +10,12 @@ using Agent.Utilities;
 namespace Agent.Crypto
 {
     /// <summary>
-    /// Encryption handler for the Default profile type.
-    /// </summary>
-    /// <summary>
-    /// Encryption handler for the Default profile type.
+    /// No-encryption (Base64-only) handler for the Default profile type.
     /// </summary>
     public class AgentCrypto : ICryptoManager
     {
-        /// <summary>
-        /// Pre-shared key given to us by God to identify
-        /// ourselves to the mothership. When transferring
-        /// C2 Profiles, thsi key must remain the same across
-        /// Profile.Crypto classes.
-        /// </summary>
-        private byte[] PSK = { 0x00 };
-        private IAgentConfig config { get; set; }
-        private ILogger logger { get; set; }
-
-        private byte[] uuid;
+        private readonly IAgentConfig config;
+        private readonly ILogger logger;
 
         public AgentCrypto(IAgentConfig config, ILogger logger)
         {
@@ -43,24 +24,49 @@ namespace Agent.Crypto
         }
 
         /// <summary>
-        /// Encrypt any given plaintext with the PSK given
-        /// to the agent.
+        /// Encode the plaintext prefixed with the agent UUID.
         /// </summary>
-        /// <param name="plaintext">Plaintext to encrypt.</param>
-        /// <returns>Enrypted string.</returns>
+        /// <param name="plaintext">Plaintext to encode.</param>
+        /// <returns>Base64-encoded string, or an empty string if the agent UUID is not configured.</returns>
         public string Encrypt(string plaintext)
         {
-            return Misc.Base64Encode(config.uuid + plaintext);
+            string? uuid = config?.uuid;
+            if (string.IsNullOrEmpty(uuid))
+            {
+                return string.Empty;
+            }
+
+            return Misc.Base64Encode(uuid + (plaintext ?? string.Empty));
         }
 
         /// <summary>
-        /// Decrypt a string which has been encrypted with the PSK.
+        /// Decode a Base64-encoded payload and strip the agent UUID prefix.
         /// </summary>
-        /// <param name="encrypted">The encrypted string.</param>
-        /// <returns></returns>
+        /// <param name="encrypted">The encoded string.</param>
+        /// <returns>The decoded plaintext, or an empty string on failure.</returns>
         public string Decrypt(string encrypted)
         {
-            return Misc.Base64Decode(encrypted).Substring(config.uuid.Length);
+            string? uuid = config?.uuid;
+            if (string.IsNullOrEmpty(encrypted) || string.IsNullOrEmpty(uuid))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                string decoded = Misc.Base64Decode(encrypted);
+                if (decoded.Length < uuid.Length)
+                {
+                    return string.Empty;
+                }
+
+                return decoded.Substring(uuid.Length);
+            }
+            catch (Exception ex)
+            {
+                logger?.Debug($"Decryption failed: {ex.Message}");
+                return string.Empty;
+            }
         }
     }
 }

@@ -1,85 +1,209 @@
+from abc import ABC, abstractmethod
+import asyncio
+import base64
+import binascii
+import json
 import struct
-import subprocess
-import os
-from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
+from pathlib import Path
 
-from .mythicrpc_utilities import *
+from mythic_container.MythicCommandBase import (
+    CommandBase,
+    PTTaskCompletionFunctionMessage,
+    PTTaskCompletionFunctionMessageResponse,
+    PTTaskCreateTaskingMessageResponse,
+    PTTaskMessageAllData,
+)
+from mythic_container.MythicRPC import (
+    MythicRPCTaskCreateSubtaskMessage,
+    SendMythicRPCTaskCreateSubtask,
+)
+
+from .mythicrpc_utilities import create_mythic_file
+from .plugin_utilities import default_completion_callback
+
+AGENT_FUNCTIONS_ROOT = Path(__file__).resolve().parent.parent
+_SUPPORTED_BOF_ARCHS = frozenset({"x64", "x86"})
+_bof_build_locks: dict[Path, asyncio.Lock] = {}
+
 
 class OfArg:
-    def __init__(self, arg_data, arg_type):
+    def __init__(self, arg_data: bytes, arg_type: int):
         self.arg_data = arg_data
         self.arg_type = arg_type
 
-def generateWString(arg):
-    return OfArg(arg.encode('utf-16le') + b'\x00\x00', 0)
 
-def generateString(arg):
-    return OfArg(arg.encode('ascii') + b'\x00', 0)
+def generateWString(arg: str | None) -> OfArg:
+    text = "" if arg is None else str(arg)
+    return OfArg(text.encode("utf-16le") + b"\x00\x00", 0)
 
-def generate32bitInt(arg):
-    return OfArg(struct.pack('<I', int(arg)), 1)
 
-def generate16bitInt(arg):
-    return OfArg(struct.pack('<H', int(arg)), 2)
+def generateString(arg: str | None) -> OfArg:
+    text = "" if arg is None else str(arg)
+    return OfArg(text.encode("utf-8") + b"\x00", 0)
 
-def generateBinary(arg):
-    return OfArg(arg, 0)
 
-def SerializeArgs(OfArgs):
-    output_bytes = b''
-    for of_arg in OfArgs:
-        output_bytes += struct.pack('<I', of_arg.arg_type)
-        output_bytes += struct.pack('<I', len(of_arg.arg_data))
-        output_bytes += of_arg.arg_data
-    return output_bytes
+def generate32bitInt(arg: int | str) -> OfArg:
+    return OfArg(struct.pack("<I", int(arg)), 1)
 
-async def compile_bof(bof_path):
-    p = subprocess.Popen(["make"], cwd=bof_path)
-    p.wait()
-    streamdata = p.communicate()[0]
-    rc = p.returncode
-    if rc != 0:
-        raise Exception("Error compiling BOF: " + str(streamdata))
 
-async def compile_and_upload_bof_to_mythic( task_id: str, bof_folder: str, bof_name: str):
-        full_path = os.path.join("/Mythic/athena/mythic/agent_functions/", bof_folder,f"{bof_name}")
-        folder_path = os.path.join("/Mythic/athena/mythic/agent_functions/",bof_folder)
+def generate16bitInt(arg: int | str) -> OfArg:
+    return OfArg(struct.pack("<H", int(arg)), 2)
 
-        if not os.path.isdir(folder_path):
-            raise Exception("Folder not found: " + folder_path)
 
-        if not os.path.isfile(full_path):
-            await compile_bof(folder_path)
-            if not os.path.isfile(full_path):
-                raise Exception("Failed to compile bof!")
-        
-        with open(full_path, "rb") as f:
-            coff_file = f.read()
-        
-        file_resp = await create_mythic_file(task_id, coff_file, bof_name, True)
+def generateBinary(arg: bytes | bytearray) -> OfArg:
+    if not isinstance(arg, (bytes, bytearray)):
+        raise TypeError(
+            f"generateBinary expects bytes or bytearray, got {type(arg).__name__}. "
+            "Use generateBinaryFromBase64 for base64-encoded strings."
+        )
+    return OfArg(bytes(arg), 0)
 
-        if not file_resp.Success:
-            raise Exception("Failed to upload bof: " + file_resp.Error)
-        
-        return file_resp.AgentFileId
 
-# This function merge the output of the subtasks and mark the parent task as completed.
-async def default_coff_completion_callback(completionMsg: PTTaskCompletionFunctionMessage) -> PTTaskCompletionFunctionMessageResponse:
-    out = ""
-    response = PTTaskCompletionFunctionMessageResponse(Success=True, TaskStatus="success", Completed=True)
-    responses = await SendMythicRPCResponseSearch(MythicRPCResponseSearchMessage(TaskID=completionMsg.SubtaskData.Task.ID))
-    for output in responses.Responses:
-        out += str(output.Response)
-            
-    await SendMythicRPCResponseCreate(MythicRPCResponseCreateMessage(
-        TaskID=completionMsg.TaskData.Task.ID,
-        Response=f"{out}"
-    ))
-    return response
+def generateBinaryFromBase64(value: str | None) -> OfArg:
+    if value is None:
+        return OfArg(b"", 0)
+    try:
+        decoded = base64.b64decode(value.strip(), validate=True)
+    except (binascii.Error, ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid base64 binary argument: {exc}") from exc
+    return OfArg(decoded, 0)
 
-class CoffCommandBase(CommandBase):
+
+def SerializeArgs(OfArgs: list[OfArg]) -> bytes:
+    return b"".join(
+        struct.pack("<II", of_arg.arg_type, len(of_arg.arg_data)) + of_arg.arg_data
+        for of_arg in OfArgs
+    )
+
+
+def _get_bof_build_lock(bof_path: Path) -> asyncio.Lock:
+    resolved = bof_path.resolve()
+    lock = _bof_build_locks.get(resolved)
+    if lock is None:
+        lock = asyncio.Lock()
+        _bof_build_locks[resolved] = lock
+    return lock
+
+
+async def _run_make(target_dir: Path) -> None:
+    proc = await asyncio.create_subprocess_exec(
+        "make",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=str(target_dir),
+    )
+    stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        err_output = stderr.decode("utf-8", errors="replace").strip()
+        if not err_output:
+            err_output = stdout.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"Error compiling BOF in {target_dir} (exit code {proc.returncode}): {err_output}"
+        )
+
+
+async def compile_bof(bof_path: str | Path) -> None:
+    target_dir = Path(bof_path).resolve()
+    if not target_dir.is_dir():
+        raise FileNotFoundError(f"BOF directory not found: {target_dir}")
+
+    async with _get_bof_build_lock(target_dir):
+        await _run_make(target_dir)
+
+
+async def compile_and_upload_bof_to_mythic(
+    task_id: int,
+    bof_folder: str,
+    bof_name: str,
+) -> str:
+    folder_path = (AGENT_FUNCTIONS_ROOT / bof_folder).resolve()
+    full_path = folder_path / bof_name
+
+    if not folder_path.is_dir():
+        raise FileNotFoundError(f"Folder not found: {folder_path}")
+
+    if not full_path.is_file():
+        async with _get_bof_build_lock(folder_path):
+            if not full_path.is_file():
+                await _run_make(folder_path)
+            if not full_path.is_file():
+                raise FileNotFoundError(
+                    f"Failed to compile BOF; expected output at {full_path}"
+                )
+
+    coff_file = await asyncio.to_thread(full_path.read_bytes)
+    file_resp = await create_mythic_file(task_id, coff_file, bof_name, delete_after_fetch=True)
+    return file_resp.AgentFileId
+
+
+async def default_coff_completion_callback(
+    completionMsg: PTTaskCompletionFunctionMessage,
+) -> PTTaskCompletionFunctionMessageResponse:
+    return await default_completion_callback(completionMsg)
+
+
+class CoffCommandBase(CommandBase, ABC):
     completion_functions = {"coff_completion_callback": default_coff_completion_callback}
 
+    @abstractmethod
+    async def create_go_tasking(
+        self, taskData: PTTaskMessageAllData
+    ) -> PTTaskCreateTaskingMessageResponse:
+        raise NotImplementedError
 
-    
+    async def dispatch_bof(
+        self,
+        taskData: PTTaskMessageAllData,
+        bof_folder: str,
+        bof_name: str,
+        encoded_args: list[OfArg] | None = None,
+        function_name: str = "go",
+        timeout: int = 60,
+        display_params: str = "",
+        supported_archs: tuple[str, ...] | frozenset[str] = _SUPPORTED_BOF_ARCHS,
+    ) -> PTTaskCreateTaskingMessageResponse:
+        arch = (taskData.Callback.Architecture or "").lower()
+        allowed = {a.lower() for a in supported_archs}
+        if arch not in allowed:
+            allowed_str = ", ".join(sorted(allowed))
+            raise ValueError(
+                f"BOF is only supported on {allowed_str} architectures, "
+                f"got '{taskData.Callback.Architecture}'."
+            )
+
+        resolved_name = bof_name.format(arch=arch) if "{arch}" in bof_name else bof_name
+        file_id = await compile_and_upload_bof_to_mythic(
+            taskData.Task.ID,
+            bof_folder,
+            resolved_name,
+        )
+        serialized_args = (
+            base64.b64encode(SerializeArgs(encoded_args)).decode("utf-8")
+            if encoded_args
+            else ""
+        )
+
+        subtask = await SendMythicRPCTaskCreateSubtask(
+            MythicRPCTaskCreateSubtaskMessage(
+                taskData.Task.ID,
+                CommandName="coff",
+                SubtaskCallbackFunction="coff_completion_callback",
+                Params=json.dumps(
+                    {
+                        "coffFile": file_id,
+                        "functionName": function_name,
+                        "arguments": serialized_args,
+                        "timeout": str(timeout),
+                    }
+                ),
+                Token=taskData.Task.TokenID,
+            )
+        )
+        if not subtask.Success:
+            raise RuntimeError(f"Failed to create coff subtask: {subtask.Error}")
+
+        return PTTaskCreateTaskingMessageResponse(
+            TaskID=taskData.Task.ID,
+            Success=True,
+            DisplayParams=display_params,
+        )

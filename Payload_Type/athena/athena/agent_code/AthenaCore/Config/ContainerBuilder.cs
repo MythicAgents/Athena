@@ -26,7 +26,6 @@ namespace Agent.Config
         {
 
             var containerBuilder = new Autofac.ContainerBuilder();
-            //containerBuilder.RegisterType<ContainerProvider>().SingleInstance();
             //Register the Agent Configuration, which is needed by all services.
             containerBuilder.RegisterType<LogManager>().As<ILogger>().SingleInstance();
             containerBuilder.RegisterType<AgentConfig>().As<IAgentConfig>().SingleInstance();

@@ -87,8 +87,6 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "wget", "wget\wget.csproj", 
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "whoami", "whoami\whoami.csproj", "{B37B66C4-E205-4AD8-9706-08A70555759E}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "win-enum-resources", "win-enum-resources\win-enum-resources.csproj", "{2852ADA1-8BC5-4E92-8638-82151BBBEC74}"
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "uptime", "uptime\uptime.csproj", "{63E5FE62-D4AA-41E4-B7B2-AC89CA2D394A}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "tail", "tail\tail.csproj", "{60A0F877-85EA-4E0A-9CDF-78C883B57E9D}"
@@ -388,12 +386,6 @@ Global
 		{B37B66C4-E205-4AD8-9706-08A70555759E}.LocalDebug|Any CPU.Build.0 = LocalDebug|Any CPU
 		{B37B66C4-E205-4AD8-9706-08A70555759E}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B37B66C4-E205-4AD8-9706-08A70555759E}.Release|Any CPU.Build.0 = Release|Any CPU
-		{2852ADA1-8BC5-4E92-8638-82151BBBEC74}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{2852ADA1-8BC5-4E92-8638-82151BBBEC74}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{2852ADA1-8BC5-4E92-8638-82151BBBEC74}.LocalDebug|Any CPU.ActiveCfg = Debug|Any CPU
-		{2852ADA1-8BC5-4E92-8638-82151BBBEC74}.LocalDebug|Any CPU.Build.0 = Debug|Any CPU
-		{2852ADA1-8BC5-4E92-8638-82151BBBEC74}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{2852ADA1-8BC5-4E92-8638-82151BBBEC74}.Release|Any CPU.Build.0 = Release|Any CPU
 		{63E5FE62-D4AA-41E4-B7B2-AC89CA2D394A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{63E5FE62-D4AA-41E4-B7B2-AC89CA2D394A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{63E5FE62-D4AA-41E4-B7B2-AC89CA2D394A}.LocalDebug|Any CPU.ActiveCfg = LocalDebug|Any CPU

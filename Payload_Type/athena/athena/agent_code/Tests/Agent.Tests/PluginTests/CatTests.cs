@@ -1,102 +1,124 @@
-﻿using Agent.Interfaces;
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace Agent.Tests.PluginTests
 {
     [TestClass]
-    public class CatTests
+    public sealed class CatTests
     {
-        IEnumerable<IProfile> _profiles = new List<IProfile>() { new TestProfile() };
-        ITaskManager _taskManager = new TestTaskManager();
-        ILogger _logger = new TestLogger();
-        IAgentConfig _config = new TestAgentConfig();
-        ITokenManager _tokenManager = new TestTokenManager();
-        ICryptoManager _cryptoManager = new TestCryptoManager();
-        IMessageManager _messageManager = new TestMessageManager();
-        ISpawner _spawner = new TestSpawner();
-        IPlugin _catPlugin { get; set; }
-        public CatTests()
+        private static (IPlugin Plugin, TestMessageManager MessageManager) CreateHarness()
         {
-            _catPlugin = new PluginLoader(_messageManager).LoadPluginFromDisk("cat");
+            var mm = new TestMessageManager();
+            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("cat");
+            Assert.IsNotNull(loaded, "Failed to load cat plugin.");
+            return (loaded, mm);
         }
-        [TestMethod]
-        public async Task TestCatPlugin_FileExists()
+
+        private static ServerJob MakeCatJob(Dictionary<string, string> parameters, string taskId = "1")
         {
+            return new ServerJob(new ServerTask
+            {
+                id = taskId,
+                command = "cat",
+                parameters = JsonSerializer.Serialize(parameters),
+            });
+        }
+
+        [TestMethod]
+        public async Task Execute_FileExists_ReturnsExactContentsAndCompletes()
+        {
+            // Arrange
+            var (plugin, mm) = CreateHarness();
+            string tempFile = Path.GetTempFileName();
+            const string expectedContents = "I could not bring myself to fight my Father's brother, Poseidon, quaking with anger at you, still enraged";
+
+            try
+            {
+                File.WriteAllText(tempFile, expectedContents);
+                using var job = MakeCatJob(new Dictionary<string, string> { ["path"] = tempFile });
+
+                // Act
+                await plugin.Execute(job);
+                TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+                // Assert
+                Assert.IsNotNull(response);
+                Assert.AreEqual("1", response.task_id);
+                Assert.IsTrue(response.completed);
+                Assert.AreEqual(expectedContents, response.user_output);
+            }
+            finally
+            {
+                if (File.Exists(tempFile))
+                {
+                    File.Delete(tempFile);
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task Execute_FileNotFound_ReturnsError()
+        {
+            // Arrange
+            var (plugin, mm) = CreateHarness();
+            string missingFile = Path.Combine(Path.GetTempPath(), $"athena_cat_missing_{Guid.NewGuid():N}.txt");
+            using var job = MakeCatJob(new Dictionary<string, string> { ["path"] = missingFile });
+
+            // Act
+            await plugin.Execute(job);
+            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+            // Assert
+            Assert.IsNotNull(response);
+            Assert.IsTrue(response.completed);
+            Assert.AreEqual("error", response.status);
+            Assert.AreEqual("File does not exist", response.user_output);
+        }
+
+        [TestMethod]
+        public async Task Execute_EmptyFile_ReturnsEmptyOutputAndCompletes()
+        {
+            // Arrange
+            var (plugin, mm) = CreateHarness();
             string tempFile = Path.GetTempFileName();
 
-            string stringToCompare = "I could not bring myself to fight my Father’s brother, Poseidon, quaking with anger at you, still enraged";
+            try
+            {
+                using var job = MakeCatJob(new Dictionary<string, string> { ["path"] = tempFile });
 
-            File.WriteAllText(tempFile, stringToCompare);
-            Dictionary<string, string> parameters = new Dictionary<string, string>
+                // Act
+                await plugin.Execute(job);
+                TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+                // Assert
+                Assert.IsNotNull(response);
+                Assert.IsTrue(response.completed);
+                Assert.AreEqual(string.Empty, response.user_output);
+            }
+            finally
             {
-                { "path", tempFile }
-            };
-            ServerJob job = new ServerJob()
-            {
-                task = new ServerTask()
+                if (File.Exists(tempFile))
                 {
-                    id = "1",
-                    parameters = JsonSerializer.Serialize(parameters),
-                    command = "cat"
+                    File.Delete(tempFile);
                 }
-            };
-
-            await _catPlugin.Execute(job);
-            string response = ((TestMessageManager)_messageManager).GetRecentOutput();
-            TaskResponse rr = JsonSerializer.Deserialize<TaskResponse>(response);
-            Assert.IsTrue(rr.user_output.Equals(stringToCompare));
-
-            File.Delete(tempFile);
+            }
         }
+
         [TestMethod]
-        public async Task TestCatPlugin_FileNotFound()
+        public async Task Execute_MissingPathParameter_ReturnsError()
         {
-            string tempFile = Path.Combine(Path.GetTempPath(), "Idontexistasdfewrwerw.txt");
+            // Arrange
+            var (plugin, mm) = CreateHarness();
+            using var job = MakeCatJob(new Dictionary<string, string>());
 
-            Dictionary<string, string> parameters = new Dictionary<string, string>
-            {
-                { "path", tempFile }
-            };
-            ServerJob job = new ServerJob()
-            {
-                task = new ServerTask()
-                {
-                    id = "1",
-                    parameters = JsonSerializer.Serialize(parameters),
-                    command = "cat"
-                }
-            };
+            // Act
+            await plugin.Execute(job);
+            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
-            await _catPlugin.Execute(job);
-            string response = ((TestMessageManager)_messageManager).GetRecentOutput();
-            TaskResponse rr = JsonSerializer.Deserialize<TaskResponse>(response);
-            Assert.IsTrue(rr.user_output.Contains("File does not exist"));
-        }
-        [TestMethod]
-        public async Task TestCatPlugin_EmptyFile()
-        {
-            string tempFile = Path.GetTempFileName();
-
-            Dictionary<string, string> parameters = new Dictionary<string, string>
-            {
-                { "path", tempFile }
-            };
-            ServerJob job = new ServerJob()
-            {
-                task = new ServerTask()
-                {
-                    id = "1",
-                    parameters = JsonSerializer.Serialize(parameters),
-                    command = "cat"
-                }
-            };
-
-            await _catPlugin.Execute(job);
-            ((TestMessageManager)_messageManager).hasResponse.WaitOne();
-            string response = ((TestMessageManager)_messageManager).GetRecentOutput();
-            TaskResponse rr = JsonSerializer.Deserialize<TaskResponse>(response);
-            Assert.IsTrue(String.IsNullOrEmpty(rr.user_output));
-            File.Delete(tempFile);
+            // Assert
+            Assert.IsNotNull(response);
+            Assert.IsTrue(response.completed);
+            Assert.AreEqual("error", response.status);
+            Assert.AreEqual("Missing path parameter", response.user_output);
         }
     }
 }

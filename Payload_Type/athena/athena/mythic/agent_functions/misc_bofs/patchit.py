@@ -1,9 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt
 
 class PatchItArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -57,16 +53,6 @@ Note: check command only compares first 4 lines of addresses of functions"""
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        # Ensure architecture compatibility
-        if taskData.Callback.Architecture != "x64":
-            raise Exception("BOFs are currently only supported on x64 architectures.")
-
-        # Define action mapping
         action_mapping = {
             "check": 1,
             "all": 2,
@@ -77,39 +63,17 @@ Note: check command only compares first 4 lines of addresses of functions"""
             "revertetw": 7,
         }
 
-        # Get and validate action
         action = taskData.args.get_arg("action").lower()
         if action not in action_mapping:
             raise Exception("Invalid action specified")
 
-        # Prepare arguments
-        encoded_args = base64.b64encode(
-            SerializeArgs([generate32bitInt(action_mapping[action])])
-        ).decode()
-
-        # Compile and upload the BOF
-        file_id = await compile_and_upload_bof_to_mythic(
-            taskData.Task.ID,
+        return await self.dispatch_bof(
+            taskData,
             "misc_bofs/patchit",
-            f"patchit.{taskData.Callback.Architecture}.o"
+            "patchit.{arch}.o",
+            encoded_args=[generate32bitInt(action_mapping[action])],
+            supported_archs=("x64",),
         )
-
-        # Create the subtask
-        subtask = await SendMythicRPCTaskCreateSubtask(
-            MythicRPCTaskCreateSubtaskMessage(
-                taskData.Task.ID,
-                CommandName="coff",
-                SubtaskCallbackFunction="coff_completion_callback",
-                Params=json.dumps({
-                    "coffFile": file_id,
-                    "functionName": "go",
-                    "arguments": encoded_args,
-                    "timeout": "60",
-                }),
-                Token=taskData.Task.TokenID,
-            )
-        )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -1,32 +1,33 @@
 ﻿using Microsoft.Win32.SafeHandles;
-using System.Runtime.InteropServices;
-using System.Text.Json;
-using System.Security.Principal;
 using Agent.Models;
-using Agent.Managers;
-
 using Agent.Interfaces;
 
 namespace Agent.Managers
 {
     public class TokenManager : ITokenManager
     {
-        private ILogger logger { get; set; }
-        public TokenManager(ILogger logger) {
+        private readonly ILogger logger;
+
+        public TokenManager(ILogger logger)
+        {
             this.logger = logger;
         }
+
         public bool Impersonate(int i)
         {
-            return true;
+            return false;
         }
+
         public string List(ServerJob job)
         {
-            return String.Empty;
+            return string.Empty;
         }
+
         public bool Revert()
         {
-            return true;
+            return false;
         }
+
         public int getIntegrity()
         {
             return Native.geteuid() == 0 ? 3 : 2;
@@ -45,22 +46,56 @@ namespace Agent.Managers
 
         public SafeAccessTokenHandle GetImpersonationContext(int id)
         {
-            throw new NotImplementedException();
+            return SafeAccessTokenHandle.InvalidHandle;
         }
 
         public void RunTaskImpersonated(IPlugin plug, ServerJob job)
         {
-            plug.Execute(job);
+            if (plug is null)
+            {
+                return;
+            }
+
+            _ = RunSafeAsync(() => plug.Execute(job));
         }
 
         public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
         {
-            plug.HandleNextMessage(response);
+            if (plug is null)
+            {
+                return;
+            }
+
+            _ = RunSafeAsync(() => plug.HandleNextMessage(response));
         }
 
         public void HandleInteractivePluginImpersonated(IInteractivePlugin plug, ServerJob job, InteractMessage message)
         {
-            plug.Interact(message);
+            if (plug is null)
+            {
+                return;
+            }
+
+            try
+            {
+                plug.Interact(message);
+            }
+            catch (Exception e)
+            {
+                logger.Debug(e.ToString());
+            }
+        }
+
+        private async Task RunSafeAsync(Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                logger.Debug(e.ToString());
+            }
         }
     }
 }

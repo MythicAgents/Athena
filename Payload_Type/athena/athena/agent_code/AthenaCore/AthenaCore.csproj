@@ -1,8 +1,8 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
-		<TargetFramework>net8.0</TargetFramework>
+		<TargetFramework>net10.0</TargetFramework>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<Configurations>
@@ -12,7 +12,7 @@
 			LocalDebugHttp;
 			LocalDebugWebsocket;
 			LocalDebugDiscord;
-			LocalDebugGithub;
+			LocalDebugGitHub;
 			LocalDebugSmb
 		</Configurations>
 	</PropertyGroup>
@@ -38,9 +38,9 @@
 
 	<!-- Build a Windows Service -->
 	<ItemGroup Condition="'$(WindowsService)' == 'True'">
-		<PackageReference Include="Microsoft.Extensions.Hosting" Version="7.0.0" />
-		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="7.0.0" />
-		<PackageReference Include="Microsoft.Extensions.Logging.Console" Version="7.0.0" />
+		<PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.0" />
 	</ItemGroup>
 	<PropertyGroup Condition="'$(WindowsService)'=='True'">
 		<DefineConstants>WINDOWS_SERVICE</DefineConstants>
@@ -58,7 +58,7 @@
 		<ProjectReference Include="..\Agent.Crypto.Aes\Agent.Crypto.Aes.csproj" />
 		<ProjectReference Include="..\**\*.csproj" Exclude="..\**\Agent*.csproj;..\**\AthenaCore.csproj" />
 		<ProjectReference Include="..\Agent.Managers.Windows\Agent.Managers.Windows.csproj" Condition="'$(IsWindows)' == 'true'"/>
-		<ProjectReference Include="..\Agent.Managers.Linux\Agent.Managers.Linux.csproj" Condition="'$(IsLinux)' == 'false'"/>
+		<ProjectReference Include="..\Agent.Managers.Linux\Agent.Managers.Linux.csproj" Condition="'$(IsLinux)' == 'true'"/>
 	</ItemGroup>
 	
 
@@ -81,9 +81,9 @@
 		<AssemblyName>$(RandomName)</AssemblyName>
 	</PropertyGroup>
 	
-	<!-- Obfuscation Replacement Placeholder Do Not Remove -->
 	
 	<ItemGroup>
 		<TrimmerRootDescriptor Include="Roots.xml" />
+		<InternalsVisibleTo Include="Agent.Tests" />
 	</ItemGroup>
 </Project>

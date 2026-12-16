@@ -1,4 +1,5 @@
 ﻿using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text;
 using Agent.Interfaces;
@@ -9,118 +10,33 @@ namespace Agent
 {
     public class Plugin : IPlugin
     {
+        private static readonly HttpClient _defaultHttpClient = new(new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            UseCookies = false
+        });
+
+        private readonly HttpClient _httpClient;
+
         public string Name => "wget";
         private IMessageManager messageManager { get; set; }
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
             this.messageManager = messageManager;
+            this._httpClient = _defaultHttpClient;
+        }
+
+        internal Plugin(IMessageManager messageManager, HttpMessageHandler handler)
+        {
+            this.messageManager = messageManager;
+            this._httpClient = new HttpClient(handler);
         }
         public async Task Execute(ServerJob job)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
             try
             {
-                if (args.ContainsKey("url"))
-                {
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(args["url"].ToString());
-
-                    if (args.ContainsKey("cookies"))
-                    {
-                        if (!String.IsNullOrEmpty(args["cookies"]) && args["cookies"].ToString().StartsWith('{'))
-                        {
-                            Dictionary<string, string> cookies = JsonSerializer.Deserialize<Dictionary<string, string>>(args["cookies"]);
-                            CookieContainer cc = new CookieContainer();
-                            foreach (var kvp in cookies)
-                            {
-                                Cookie c = new Cookie(kvp.Key, kvp.Value);
-                                cc.Add(c);
-                            }
-                            req.CookieContainer = cc;
-                        }
-                    }
-
-                    if (args.ContainsKey("headers"))
-                    {
-                        if (!String.IsNullOrEmpty(args["headers"]) && args["headers"].ToString().StartsWith('{'))
-                        {
-                            Dictionary<string, string> headers = JsonSerializer.Deserialize<Dictionary<string, string>>(args["headers"]);
-                            
-                            foreach (var kvp in headers)
-                            {
-                                if (kvp.Key.ToLower() == "host")
-                                {
-                                    req.Host = kvp.Value;
-                                }
-                                else
-                                {
-                                    req.Headers.Add(kvp.Key, kvp.Value);
-                                }
-                            }
-                        }
-                    }
-
-                    try
-                    {
-                        if (args.ContainsKey("method"))
-                        {
-                            switch (args["method"].ToString().ToLower())
-                            {
-                                case "get":
-                                    messageManager.AddTaskResponse(new TaskResponse()
-                                    {
-                                        completed = true,
-                                        user_output = Get(req),
-                                        task_id = job.task.id
-                                    });
-                                    break;
-                                case "post":
-                                    if (!String.IsNullOrEmpty(args["body"]))
-                                    {
-                                        messageManager.AddTaskResponse(new TaskResponse()
-                                        {
-                                            completed = true,
-                                            user_output = Post(req, args["body"].ToString()),
-                                            task_id = job.task.id
-                                        });
-                                    }
-                                    else
-                                    {
-                                        messageManager.AddTaskResponse(new TaskResponse()
-                                        {
-                                            completed = true,
-                                            user_output = Post(req, ""),
-                                            task_id = job.task.id
-                                        });
-                                    }
-                                    break;
-                                default:
-                                    messageManager.AddTaskResponse(new TaskResponse()
-                                    {
-                                        completed = true,
-                                        user_output = Get(req),
-                                        task_id = job.task.id
-                                    });
-                                    break;
-                            }
-                        }
-                        else
-                        {
-                            messageManager.AddTaskResponse(new TaskResponse()
-                            {
-                                completed = true,
-                                user_output = Get(req),
-                                task_id = job.task.id
-                            });
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        messageManager.Write(e.ToString(), job.task.id, true, "error");
-                        return;
-                    }
-
-                }
-                else
+                Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
+                if (!args.TryGetValue("url", out var url) || string.IsNullOrWhiteSpace(url))
                 {
                     messageManager.AddTaskResponse(new TaskResponse()
                     {
@@ -129,58 +45,85 @@ namespace Agent
                         user_output = "A URL needs to be specified.",
                         status = "error"
                     });
+                    return;
                 }
+
+                bool isPost = args.TryGetValue("method", out var methodStr) &&
+                              string.Equals(methodStr, "post", StringComparison.OrdinalIgnoreCase);
+
+                using var request = new HttpRequestMessage(isPost ? HttpMethod.Post : HttpMethod.Get, url);
+
+                if (isPost)
+                {
+                    args.TryGetValue("body", out var body);
+                    request.Content = new StringContent(body ?? string.Empty, Encoding.UTF8);
+                }
+
+                ApplyCookies(request, args);
+                ApplyHeaders(request, args);
+
+                using var response = await _httpClient.SendAsync(request);
+                string responseBody = await response.Content.ReadAsStringAsync();
+
+                messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    completed = true,
+                    user_output = responseBody,
+                    task_id = job.task.id
+                });
             }
             catch (Exception e)
             {
                 messageManager.Write(e.ToString(), job.task.id, true, "error");
+            }
+        }
+
+        private static void ApplyCookies(HttpRequestMessage request, Dictionary<string, string> args)
+        {
+            if (!args.TryGetValue("cookies", out var cookiesJson) ||
+                string.IsNullOrEmpty(cookiesJson) ||
+                !cookiesJson.StartsWith('{'))
+            {
                 return;
             }
+
+            Dictionary<string, string>? cookies = JsonSerializer.Deserialize<Dictionary<string, string>>(cookiesJson);
+            if (cookies is null || cookies.Count == 0)
+            {
+                return;
+            }
+
+            string cookieHeader = string.Join("; ", cookies.Select(kvp => $"{kvp.Key}={kvp.Value}"));
+            request.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
         }
-        private string Get(HttpWebRequest req)
+
+        private static void ApplyHeaders(HttpRequestMessage request, Dictionary<string, string> args)
         {
-            try
+            if (!args.TryGetValue("headers", out var headersJson) ||
+                string.IsNullOrEmpty(headersJson) ||
+                !headersJson.StartsWith('{'))
             {
-                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-
-                using (HttpWebResponse response = (HttpWebResponse)req.GetResponse())
-                using (Stream stream = response.GetResponseStream())
-                using (StreamReader reader = new StreamReader(stream))
-                {
-                    return reader.ReadToEnd();
-                }
+                return;
             }
-            catch (Exception e)
+
+            Dictionary<string, string>? headers = JsonSerializer.Deserialize<Dictionary<string, string>>(headersJson);
+            if (headers is null)
             {
-                return e.Message;
+                return;
             }
-        }
-        private string Post(HttpWebRequest req, string data)
-        {
-            try
+
+            foreach (var kvp in headers)
             {
-                byte[] dataBytes = Encoding.UTF8.GetBytes(data);
-
-                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                req.ContentLength = dataBytes.Length;
-                //req.ContentType = contentType;
-                //req.Method = method;
-
-                using (Stream requestBody = req.GetRequestStream())
+                if (string.Equals(kvp.Key, "host", StringComparison.OrdinalIgnoreCase))
                 {
-                    requestBody.Write(dataBytes, 0, dataBytes.Length);
+                    request.Headers.Host = kvp.Value;
+                    continue;
                 }
 
-                using (HttpWebResponse response = (HttpWebResponse)req.GetResponse())
-                using (Stream stream = response.GetResponseStream())
-                using (StreamReader reader = new StreamReader(stream))
+                if (!request.Headers.TryAddWithoutValidation(kvp.Key, kvp.Value) && request.Content is not null)
                 {
-                    return reader.ReadToEnd();
+                    request.Content.Headers.TryAddWithoutValidation(kvp.Key, kvp.Value);
                 }
-            }
-            catch (Exception e)
-            {
-                return e.Message;
             }
         }
     }

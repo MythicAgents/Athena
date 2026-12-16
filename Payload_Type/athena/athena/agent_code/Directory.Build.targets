@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <SkipObfuscation Condition="'$(SkipObfuscation)' == ''">false</SkipObfuscation>
+    <_ObfuscateTargetName Condition="'$(MSBuildProjectName)' == 'AthenaCore'">$(AssemblyName)</_ObfuscateTargetName>
+    <_ObfuscateTargetName Condition="'$(MSBuildProjectName)' != 'AthenaCore'">$(ProjectName)</_ObfuscateTargetName>
+    <_ObfuscateRidArg Condition="'$(MSBuildProjectName)' == 'AthenaCore' And '$(RuntimeIdentifier)' != ''"> $(RuntimeIdentifier)</_ObfuscateRidArg>
+  </PropertyGroup>
+
+  <Target Name="Obfuscate" AfterTargets="AfterCompile" Condition="'$(Obfuscate)' == 'True' And '$(Configuration)' == 'Release' And '$(SkipObfuscation)' != 'true'">
+    <Message Text="============Obfuscating $(_ObfuscateTargetName)===============" Importance="high" />
+    <Exec Command="python3 ../build_utils.py $(_ObfuscateTargetName) $(Configuration)$(_ObfuscateRidArg)" />
+    <Copy SourceFiles="$(ProjectDir)$(IntermediateOutputPath)Obfuscated\$(TargetFileName)" DestinationFolder="$(ProjectDir)$(IntermediateOutputPath)" Condition="'$(PluginsOnly)' == 'False' or '$(PluginsOnly)' == ''" />
+    <Copy SourceFiles="$(ProjectDir)$(IntermediateOutputPath)Obfuscated\$(TargetFileName)" DestinationFolder="$(SolutionDir)bin\" Condition="'$(PluginsOnly)' == 'True'" />
+    <Message Text="============Completed Obfuscating $(_ObfuscateTargetName)===============" Importance="high" />
+  </Target>
+</Project>

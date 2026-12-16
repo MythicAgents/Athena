@@ -1,7 +1,6 @@
-from .athena_utils.plugin_utilities import default_ldap_completion_callback
+from .athena_utils.plugin_utilities import SubtaskCommandBase, default_ldap_completion_callback
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-import json
 
 # create a class that extends TaskArguments class that will supply all the arguments needed for this command
 class DsQueryArguments(TaskArguments):
@@ -85,7 +84,7 @@ class DsQueryArguments(TaskArguments):
 
 
 # this is information about the command itself
-class DsQueryCommand(CommandBase):
+class DsQueryCommand(SubtaskCommandBase):
     cmd = "ds-query"
     needs_admin = False
     script_only = True
@@ -109,22 +108,18 @@ class DsQueryCommand(CommandBase):
 
     # this function is called after all of your arguments have been parsed and validated that each "required" parameter has a non-None value
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        createSubtaskMessage = MythicRPCTaskCreateSubtaskMessage(taskData.Task.ID, 
-                                                                CommandName="ds", 
-                                                                Token=taskData.Task.TokenID,
-                                                                SubtaskCallbackFunction="command_callback",
-                                                                Params=json.dumps(
-                                                                {"action": "query", 
-                                                                    "objectcategory": taskData.args.get_arg("objectcategory"),
-                                                                    "ldapfilter": taskData.args.get_arg("ldapfilter"),
-                                                                    "searchbase": taskData.args.get_arg("searchbase"),
-                                                                    "properties": taskData.args.get_arg("properties")}))
-        subtask = await SendMythicRPCTaskCreateSubtask(createSubtaskMessage)
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
+        return await self.create_subtask(
+            taskData,
+            command_name="ds",
+            callback_name="command_callback",
+            params={
+                "action": "query",
+                "objectcategory": taskData.args.get_arg("objectcategory"),
+                "ldapfilter": taskData.args.get_arg("ldapfilter"),
+                "searchbase": taskData.args.get_arg("searchbase"),
+                "properties": taskData.args.get_arg("properties"),
+            },
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

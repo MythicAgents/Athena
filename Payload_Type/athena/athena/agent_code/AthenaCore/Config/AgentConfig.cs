@@ -1,7 +1,7 @@
-﻿using Agent.Interfaces;
+﻿using System.Globalization;
+using Agent.Interfaces;
 namespace Agent.Config
 {
-    //Todo make this loadable via embedded resource json
     public class AgentConfig : IAgentConfig
     {
         public int chunk_size { get; set; } = 85000;
@@ -15,10 +15,7 @@ namespace Agent.Config
             set
             {
                 _uuid = value;
-                if (SetAgentConfigUpdated is not null)
-                {
-                    SetAgentConfigUpdated(this, new EventArgs());
-                }
+                SetAgentConfigUpdated?.Invoke(this, EventArgs.Empty);
             }
         }
         private string? _uuid;
@@ -34,17 +31,20 @@ namespace Agent.Config
             set
             {
                 _psk = value;
-                if (SetAgentConfigUpdated is not null)
-                {
-                    SetAgentConfigUpdated(this, new EventArgs());
-                }
+                SetAgentConfigUpdated?.Invoke(this, EventArgs.Empty);
             }
         }
         public DateTime killDate { get; set; }
         public bool prettyOutput { get; set; }
         public bool debug { get; set; }
         public AgentConfig()
+            : this(AgentBuildConfig.Default)
         {
+        }
+
+        internal AgentConfig(AgentBuildConfig buildConfig)
+        {
+            ArgumentNullException.ThrowIfNull(buildConfig);
             prettyOutput = true;
 #if CHECKYMANDERDEV
             sleep = 1;
@@ -53,22 +53,28 @@ namespace Agent.Config
             psk = "gmNjeu2myPnz8+ZDSIwzcSuFNSy+EyPifinos+OM5Bw=";
             killDate = DateTime.Now.AddYears(1);
 #else
-            uuid = "%UUID%";
-            psk = "%PSK%";
-            int _tempInt = 0;
-            if(int.TryParse("callback_interval", out _tempInt)){
-                sleep = _tempInt;
-            }
-            if(int.TryParse("callback_jitter", out _tempInt))
-            {
-                jitter = _tempInt;
-            }
-            DateTime _killDate = DateTime.Now.AddYears(1);
-            if(DateTime.TryParse("killdate", out _killDate))
-            {
-                killDate = _killDate;
-            }
+            uuid = buildConfig.Uuid;
+            psk = buildConfig.Psk;
+            sleep = buildConfig.Sleep;
+            jitter = buildConfig.Jitter;
+            killDate = ParseKillDate(buildConfig.KillDate);
 #endif
+        }
+
+        private static DateTime ParseKillDate(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return DateTime.Now.AddYears(1);
+            }
+
+            if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime parsed)
+                || DateTime.TryParse(value, out parsed))
+            {
+                return parsed;
+            }
+
+            return DateTime.Now.AddYears(1);
         }
         public event EventHandler? SetAgentConfigUpdated;
     }

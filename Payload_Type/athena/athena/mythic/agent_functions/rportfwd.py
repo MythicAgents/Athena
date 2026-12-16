@@ -77,11 +77,14 @@ class RPortFwdCommand(CommandBase):
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         if taskData.args.get_arg("action") == "stop":
-            resp = await SendMythicRPCProxyStartCommand(MythicRPCProxyStopMessage(
+            resp = await SendMythicRPCProxyStopCommand(MythicRPCProxyStopMessage(
                 TaskID = taskData.Task.ID,
                 PortType = "rpfwd",
                 Port = taskData.args.get_arg("lport")
             ))
+
+            if not resp.Success:
+                raise Exception("Failed to stop rportfwd: {}".format(resp.Error))
 
             response = PTTaskCreateTaskingMessageResponse(
                     TaskID = taskData.Task.ID,

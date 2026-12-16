@@ -1,6 +1,7 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -22,7 +23,7 @@ namespace Agent
         {
             try
             {
-                ConfigUpdateArgs args = JsonSerializer.Deserialize<ConfigUpdateArgs>(job.task.parameters);
+                ConfigUpdateArgs? args = JsonSerializer.Deserialize<ConfigUpdateArgs>(job.task.parameters);
 
                 if (args is null)
                 {
@@ -43,10 +44,14 @@ namespace Agent
                     sb.AppendLine($"Updated jitter interval to {config.jitter}");
                 }
 
-                if(args.chunk_size >= 0)
+                if (args.chunk_size > 0)
                 {
                     config.chunk_size = args.chunk_size;
                     sb.AppendLine($"Updated chunk size to {config.chunk_size}");
+                }
+                else if (args.chunk_size == 0)
+                {
+                    sb.AppendLine("Invalid chunk size: chunk_size must be greater than 0");
                 }
 
                 if(args.inject >= 0)
@@ -72,22 +77,20 @@ namespace Agent
                     }
                 }
 
-                if (!String.IsNullOrEmpty(args.killdate))
+                if (!string.IsNullOrEmpty(args.killdate))
                 {
-                    DateTime killDate;
-                    if(DateTime.TryParse(args.killdate, out killDate))
+                    if (DateTime.TryParse(args.killdate, out DateTime killDate) ||
+                        DateTime.TryParse(args.killdate, CultureInfo.InvariantCulture, DateTimeStyles.None, out killDate))
                     {
-                        if(killDate != DateTime.MinValue)
+                        if (killDate != DateTime.MinValue)
                         {
                             config.killDate = killDate;
                             sb.AppendLine($"Updated killdate to {config.killDate}");
-
                         }
                     }
                     else
                     {
                         sb.AppendLine($"Invalid date format {args.killdate}");
-
                     }
                 }
 

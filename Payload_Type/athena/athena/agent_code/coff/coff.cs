@@ -33,12 +33,24 @@ namespace Agent
                     "vp",
                 };
 
-                if (!Resolver.TryResolveFuncs(k32funcs, "k32", out var err)){
+                if (!Resolver.TryResolveFuncs(k32funcs, "k32", out var err))
+                {
                     messageManager.WriteLine(err, job.task.id, true, "error");
+                    return;
                 }
 
-                BofRunner br = new BofRunner(args);
-                br.LoadBof();
+                using BofRunner br = new BofRunner(args);
+                if (!br.TryInit(out var initErr))
+                {
+                    messageManager.WriteLine(initErr, job.task.id, true, "error");
+                    return;
+                }
+
+                if (!br.TryLoadBof(out var loadErr))
+                {
+                    messageManager.WriteLine(loadErr, job.task.id, true, "error");
+                    return;
+                }
 
                 BofRunnerOutput bro = br.RunBof(60);
                 messageManager.Write(bro.Output + Environment.NewLine + $"Exit Code: {bro.ExitCode}", job.task.id, true);

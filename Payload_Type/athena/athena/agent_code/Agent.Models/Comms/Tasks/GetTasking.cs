@@ -8,15 +8,15 @@ namespace Agent.Models
         public string action { get; set; }
         public int tasking_size { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<ServerDatagram> socks { get; set; }
+        public List<ServerDatagram>? socks { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<ServerDatagram> rpfwd { get; set; }
+        public List<ServerDatagram>? rpfwd { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<DelegateMessage> delegates { get; set; }
+        public List<DelegateMessage>? delegates { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<InteractMessage> interactive { get; set; }
+        public List<InteractMessage>? interactive { get; set; }
         [JsonConverter(typeof(UnsafeRawJsonConverter))]
-        public List<string> responses { get; set; }
+        public List<string> responses { get; set; } = new List<string>();
     }
 
 
@@ -48,9 +48,17 @@ namespace Agent.Models
         public override void Write(Utf8JsonWriter writer, List<string> value, JsonSerializerOptions options)
         {
             writer.WriteStartArray();
-            foreach(var d in value)
+            if (value is not null)
             {
-                writer.WriteRawValue(d, skipInputValidation: SkipInputValidation);
+                foreach (var d in value)
+                {
+                    if (string.IsNullOrWhiteSpace(d))
+                    {
+                        continue;
+                    }
+
+                    writer.WriteRawValue(d, skipInputValidation: SkipInputValidation);
+                }
             }
             writer.WriteEndArray();
         }

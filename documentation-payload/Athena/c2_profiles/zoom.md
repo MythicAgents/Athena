@@ -40,13 +40,15 @@ opaque base64.
 
 1. Create a **Server-to-Server OAuth** app in the
    [Zoom App Marketplace](https://marketplace.zoom.us/).
-2. Grant scopes: `team_chat:read:user_message` (list/read messages) and
-   `team_chat:write:user_message` (send + delete messages), plus a Team Chat
-   channel scope to list channels (any `team_chat:read:*` channel scope) for the
-   channel-id lookup.
+2. Grant the account-level Server-to-Server OAuth (`:admin`) granular scopes:
+   * Read/list messages: `team_chat:read:list_user_messages:admin` (or `team_chat:read:user_message:admin`)
+   * Send messages: `team_chat:write:user_message:admin`
+   * Delete messages: `team_chat:delete:user_message:admin` (required for burn-after-read cleanup)
+   * Channel lookup (optional): a `team_chat:read:*:admin` channel scope (e.g., `team_chat:read:list_user_channels:admin`) to list channels for the channel-id lookup.
 3. Record the **Account ID**, **Client ID**, and **Client Secret**.
-4. Create a **private** Team Chat channel and add the S2S app's user as a
-   member. Record the **channel id**.
+4. Create a **private** Team Chat channel and add the Zoom user account that
+   `user_id` refers to as a member. Record the **channel id** and that user's
+   **Zoom user ID or email address**.
 5. Install and start the `zoom` C2 profile, and fill in the same credentials in
    its `c2_code/config.json`.
 
@@ -57,7 +59,7 @@ opaque base64.
 | `zoom_account_id` | S2S OAuth Account ID |
 | `client_id` | S2S OAuth Client ID |
 | `client_secret` | S2S OAuth Client Secret |
-| `user_id` | Zoom user id to act as (`me`) |
+| `user_id` | Explicit Zoom user ID or email address to act as (required; `me` is not supported under Server-to-Server OAuth) |
 | `channel_id` | Private Team Chat channel id used as the bus |
 | `api_base` | Zoom REST base URL (override for a redirector) |
 | `oauth_base` | Zoom OAuth base URL (override for a redirector) |

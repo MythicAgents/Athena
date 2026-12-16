@@ -16,33 +16,47 @@ namespace Agent
             this.messageManager = messageManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
-            if(this.cae is not null)
+            if (this.cae is not null && this.cae.IsRunning())
             {
-                if (this.cae.IsRunning())
-                {
-                    messageManager.Write("Task is already running", job.task.id, true, "error");
-                    return;
-                }
+                messageManager.Write("Task is already running", job.task.id, true, "error");
+                return Task.CompletedTask;
             }
 
-            ExecuteAssemblyArgs args = JsonSerializer.Deserialize<ExecuteAssemblyArgs>(job.task.parameters);
+            ExecuteAssemblyArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<ExecuteAssemblyArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.Write($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
 
-            if (!args.Validate())
+            if (args is null || !args.Validate())
             {
                 messageManager.Write("Missing Assembly Bytes", job.task.id, true, "error");
-                return;
+                return Task.CompletedTask;
             }
 
             if (messageManager.StdIsBusy())
             {
                 messageManager.Write("Something already has StdOut captured", job.task.id, true, "error");
-                return;
+                return Task.CompletedTask;
             }
 
-            cae = new ConsoleApplicationExecutor(Misc.Base64DecodeToByteArray(args.asm), Misc.SplitCommandLine(args.arguments), job.task.id, messageManager);
+            byte[] asmBytes = Misc.Base64DecodeToByteArray(args.asm);
+            if (asmBytes.Length == 0)
+            {
+                messageManager.Write("Invalid base64 assembly bytes.", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
+
+            cae = new ConsoleApplicationExecutor(asmBytes, Misc.SplitCommandLine(args.arguments), job.task.id, messageManager);
             cae.Execute();
+            return Task.CompletedTask;
         }
     }
 }

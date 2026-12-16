@@ -1,0 +1,665 @@
+import asyncio
+import importlib.util
+import os
+import pathlib
+import sys
+import types
+import xml.etree.ElementTree as ET
+import zipfile
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from mythic_container.PayloadBuilder import (
+    BuildStatus,
+    C2ProfileParameters,
+    CommandList,
+)
+
+# Load builder.py inside a synthetic package anchored at agent_functions/ so relative
+# imports (`.athena_utils`) work without placing agent_functions/ on sys.path (where
+# agent_functions/token.py would shadow stdlib `token`).
+_PKG_NAME = "_athena_agent_functions"
+_AGENT_FUNCTIONS_DIR = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _load_builder_module():
+    if _PKG_NAME not in sys.modules:
+        pkg = types.ModuleType(_PKG_NAME)
+        pkg.__path__ = [str(_AGENT_FUNCTIONS_DIR)]
+        pkg.__package__ = _PKG_NAME
+        sys.modules[_PKG_NAME] = pkg
+    mod_name = f"{_PKG_NAME}.builder"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    spec = importlib.util.spec_from_file_location(mod_name, _AGENT_FUNCTIONS_DIR / "builder.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+builder = _load_builder_module()
+
+
+def _make_builder(
+    selected_os: str = "Windows",
+    params: dict | None = None,
+    c2_profiles: list[tuple[str, dict]] | None = None,
+    commands: list[str] | None = None,
+    agent_code_path: pathlib.Path | None = None,
+):
+    c2info = [
+        C2ProfileParameters(c2profile={"name": name}, parameters=c2_params)
+        for name, c2_params in (
+            c2_profiles
+            if c2_profiles is not None
+            else [("http", {"callback_host": "https://example.com", "callback_port": "443"})]
+        )
+    ]
+    agent = builder.athena(
+        uuid="11111111-2222-3333-4444-555555555555",
+        c2info=c2info,
+        filename="athena.zip",
+        selected_os=selected_os,
+        commands=CommandList(commands if commands is not None else ["whoami"]),
+    )
+    if agent_code_path is not None:
+        agent.agent_code_path = agent_code_path
+
+    defaults = {
+        "self-contained": True,
+        "trimmed": False,
+        "compressed": True,
+        "single-file": True,
+        "arch": "x64",
+        "configuration": "Release",
+        "obfuscate": False,
+        "invariantglobalization": False,
+        "usesystemresourcekeys": False,
+        "stacktracesupport": True,
+        "assemblyname": "TestAgent",
+        "output-type": "binary",
+    }
+    if params:
+        defaults.update(params)
+
+    agent.get_parameter = lambda name: defaults[name]
+    return agent
+
+
+def _create_fake_agent_code(base_dir: pathlib.Path) -> pathlib.Path:
+    code_dir = base_dir / "agent_code"
+
+    # AthenaCore
+    core_dir = code_dir / "AthenaCore"
+    (core_dir / "Config").mkdir(parents=True)
+    (core_dir / "AthenaCore.csproj").write_text(
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+        "  <!-- Preserve this comment -->\n"
+        "  <ItemGroup>\n"
+        "    <ProjectReference Include=\"..\\Agent.Models\\Agent.Models.csproj\" />\n"
+        "  </ItemGroup>\n"
+        "</Project>\n",
+        encoding="utf-8",
+    )
+    (core_dir / "Config" / "AgentConfig.cs").write_text(
+        "// static agent config implementation\n",
+        encoding="utf-8",
+    )
+    (core_dir / "Config" / "AgentBuildConfig.cs").write_text(
+        "// default build config\n",
+        encoding="utf-8",
+    )
+    (core_dir / "Roots.xml").write_text(
+        "<linker>\n\t<assembly fullname=\"System.Runtime\"/>\n</linker>\n",
+        encoding="utf-8",
+    )
+
+    # Profiles
+    http_dir = code_dir / "Agent.Profiles.Http"
+    http_dir.mkdir(parents=True)
+    (http_dir / "Agent.Profiles.Http.csproj").write_text("<Project />\n", encoding="utf-8")
+    (http_dir / "HttpProfile.cs").write_text("// static profile implementation\n", encoding="utf-8")
+    (http_dir / "HttpProfileConfig.cs").write_text("// default config\n", encoding="utf-8")
+
+    # Crypto
+    for crypto in ("Agent.Crypto.Aes", "Agent.Crypto.None"):
+        cdir = code_dir / crypto
+        cdir.mkdir(parents=True)
+        (cdir / f"{crypto}.csproj").write_text("<Project />\n", encoding="utf-8")
+
+    # Commands (including OS-specific variant)
+    for cmd in ("whoami", "ds", "inject-shellcode", "inject-shellcode-linux"):
+        cmd_dir = code_dir / cmd
+        cmd_dir.mkdir(parents=True)
+        (cmd_dir / f"{cmd}.csproj").write_text("<Project />\n", encoding="utf-8")
+
+    # Ignored artifacts that must NOT be copied to temp build dir
+    for ignored in (
+        code_dir / "AthenaCore" / "bin" / "stale.dll",
+        code_dir / "AthenaCore" / "obj" / "project.assets.json",
+        code_dir / "Tests" / "Agent.Tests" / "Test.cs",
+        code_dir / "__pycache__" / "junk.pyc",
+    ):
+        ignored.parent.mkdir(parents=True, exist_ok=True)
+        ignored.write_text("stale", encoding="utf-8")
+
+    return code_dir
+
+
+class TestStringAndConfigRenderHelpers:
+    def test_escape_csharp_string(self):
+        raw = 'DOMAIN\\user"name\r\nline2\0end'
+        assert builder._escape_csharp_string(raw) == 'DOMAIN\\\\user\\"name\\r\\nline2\\0end'
+
+    def test_render_http_profile_config_case_insensitive_headers_and_escaping(self):
+        params = {
+            "callback_host": "https://c2.example",
+            "callback_port": "8443",
+            "get_uri": "api/get",
+            "query_path_name": "q",
+            "post_uri": "api/post",
+            "proxy_host": "http://proxy.local",
+            "proxy_port": "8080",
+            "proxy_user": r'ACME\svc"1',
+            "proxy_pass": r'p@ss\word',
+            "headers": {
+                "host": "cdn.example",
+                "user-agent": 'Mozilla/5.0 "Custom"',
+                "X-Custom": r"a\b",
+            },
+        }
+        rendered = builder._render_http_profile_config(params)
+        assert "internal sealed class HttpProfileConfig" in rendered
+        assert 'CallbackHost = "https://c2.example",' in rendered
+        assert "CallbackPort = 8443," in rendered
+        assert 'GetUri = "api/get",' in rendered
+        assert 'QueryPath = "q",' in rendered
+        assert 'PostUri = "api/post",' in rendered
+        assert 'HostHeader = "cdn.example",' in rendered
+        assert 'UserAgent = "Mozilla/5.0 \\"Custom\\"",' in rendered
+        assert 'ProxyHost = "http://proxy.local",' in rendered
+        assert 'ProxyPort = "8080",' in rendered
+        assert r'ProxyUser = "ACME\\svc\"1",' in rendered
+        assert r'ProxyPass = "p@ss\\word",' in rendered
+        assert 'CustomHeaders = [new KeyValuePair<string, string>("X-Custom", "a\\\\b")],' in rendered
+
+    def test_render_http_profile_config_empty_defaults(self):
+        rendered = builder._render_http_profile_config({})
+        assert "CallbackPort = 80," in rendered
+        assert 'UserAgent = "",' in rendered
+        assert 'HostHeader = "",' in rendered
+        assert "CustomHeaders = []," in rendered
+
+    @pytest.mark.parametrize("bad_port", ["not-a-port", "0", "-1", "70000"])
+    def test_render_http_profile_config_rejects_invalid_port(self, bad_port):
+        with pytest.raises(ValueError, match="callback_port"):
+            builder._render_http_profile_config({"callback_port": bad_port})
+
+    def test_render_websocket_profile_config_escapes_domain_front(self):
+        rendered = builder._render_websocket_profile_config(
+            {
+                "callback_host": "wss://ws.example",
+                "callback_port": 443,
+                "ENDPOINT_REPLACE": "ws/v1",
+                "USER_AGENT": "WSAgent/1.0",
+                "domain_front": 'front."example"',
+            }
+        )
+        assert "namespace Agent.Profiles.Websocket" in rendered
+        assert "internal sealed class WebsocketProfileConfig" in rendered
+        assert 'CallbackHost = "wss://ws.example",' in rendered
+        assert "CallbackPort = 443," in rendered
+        assert 'Endpoint = "ws/v1",' in rendered
+        assert 'UserAgent = "WSAgent/1.0",' in rendered
+        assert 'HostHeader = "front.\\"example\\"",' in rendered
+
+    def test_render_smb_profile_config(self):
+        rendered = builder._render_smb_profile_config({"pipename": r"athena\pipe"})
+        assert "internal sealed class SmbProfileConfig" in rendered
+        assert r'PipeName = "athena\\pipe",' in rendered
+
+    def test_render_discord_profile_config(self):
+        rendered = builder._render_discord_profile_config(
+            {"discord_token": "tok-123", "bot_channel": "123456789012345678"}
+        )
+        assert "internal sealed class DiscordProfileConfig" in rendered
+        assert 'Token = "tok-123",' in rendered
+        assert "ChannelId = 123456789012345678UL," in rendered
+
+    @pytest.mark.parametrize("bad_channel", ["abc", "-5"])
+    def test_render_discord_profile_config_rejects_invalid_channel(self, bad_channel):
+        with pytest.raises(ValueError, match="bot_channel"):
+            builder._render_discord_profile_config({"bot_channel": bad_channel})
+
+    def test_render_github_profile_config(self):
+        rendered = builder._render_github_profile_config(
+            {
+                "personal_access_token": "ghp_secret",
+                "github_username": "octo",
+                "github_repo": "c2repo",
+                "server_issue_number": "10",
+                "client_issue_number": 11,
+            }
+        )
+        assert "internal sealed class GitHubProfileConfig" in rendered
+        assert 'Token = "ghp_secret",' in rendered
+        assert 'Owner = "octo",' in rendered
+        assert 'Repo = "c2repo",' in rendered
+        assert "ServerIssue = 10," in rendered
+        assert "ClientIssue = 11," in rendered
+
+    def test_render_zoom_profile_config_defaults_and_fallbacks(self):
+        rendered = builder._render_zoom_profile_config(
+            {
+                "account_id": "acc1",
+                "client_id": "cid",
+                "client_secret": r'sec\ret"',
+                "user_id": "svc-c2@example.com",
+                "channel_id": "ch",
+            }
+        )
+        assert "internal sealed class ZoomProfileConfig" in rendered
+        assert 'AccountId = "acc1",' in rendered
+        assert 'ClientId = "cid",' in rendered
+        assert r'ClientSecret = "sec\\ret\"",' in rendered
+        assert 'UserId = "svc-c2@example.com",' in rendered
+        assert 'ChannelId = "ch",' in rendered
+        assert 'ApiBase = "https://api.zoom.us/v2",' in rendered
+        assert 'OAuthBase = "https://zoom.us/oauth",' in rendered
+
+    @pytest.mark.parametrize("bad_user_id", [None, "", "   ", "me", "ME", " Me "])
+    def test_render_zoom_profile_config_rejects_missing_or_me_user_id(self, bad_user_id):
+        params = {"account_id": "acc1", "client_id": "cid", "client_secret": "sec", "channel_id": "ch"}
+        if bad_user_id is not None:
+            params["user_id"] = bad_user_id
+        with pytest.raises(ValueError, match="user_id"):
+            builder._render_zoom_profile_config(params)
+
+    def test_render_agent_config_generates_typed_build_config(self):
+        params = {
+            "AESPSK": {"enc_key": "abc123=="},
+            "callback_interval": "15",
+            "callback_jitter": "20",
+            "killdate": "2030-01-01",
+            "sleep": "SHOULD_BE_IGNORED",
+            "uuid": "SHOULD_BE_IGNORED",
+        }
+        rendered, has_aes = builder._render_agent_config("test-uuid", params)
+        assert has_aes is True
+        assert "namespace Agent.Config" in rendered
+        assert "internal sealed class AgentBuildConfig" in rendered
+        assert 'Uuid = "test-uuid",' in rendered
+        assert 'Psk = "abc123==",' in rendered
+        assert "Sleep = 15," in rendered
+        assert "Jitter = 20," in rendered
+        assert 'KillDate = "2030-01-01",' in rendered
+        assert "SHOULD_BE_IGNORED" not in rendered
+
+    def test_render_agent_config_defaults_without_aes(self):
+        rendered, has_aes = builder._render_agent_config("u-1", {})
+        assert has_aes is False
+        assert 'Psk = "",' in rendered
+        assert "Sleep = 60," in rendered
+        assert "Jitter = 10," in rendered
+        assert 'KillDate = "",' in rendered
+
+    @pytest.mark.parametrize("bad_jitter", ["-1", "101", "fast"])
+    def test_render_agent_config_rejects_invalid_jitter(self, bad_jitter):
+        with pytest.raises(ValueError, match="callback_jitter"):
+            builder._render_agent_config("u-1", {"callback_jitter": bad_jitter})
+
+
+class TestProjectAndFileHelpers:
+    def test_add_project_references_deduplicates_and_preserves_comments(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        csproj = code_dir / "AthenaCore" / "AthenaCore.csproj"
+
+        builder._add_project_references(
+            str(csproj),
+            [
+                "Agent.Models/Agent.Models.csproj",
+                "Agent.Profiles.Http/Agent.Profiles.Http.csproj",
+                "Agent.Profiles.Http/Agent.Profiles.Http.csproj",
+                "whoami/whoami.csproj",
+            ],
+        )
+
+        text = csproj.read_text(encoding="utf-8")
+        assert "<!-- Preserve this comment -->" in text
+        root = ET.fromstring(text)
+        includes = [el.get("Include") for el in root.iter("ProjectReference")]
+        assert includes == [
+            r"..\Agent.Models\Agent.Models.csproj",
+            r"..\Agent.Profiles.Http\Agent.Profiles.Http.csproj",
+            r"..\whoami\whoami.csproj",
+        ]
+
+    def test_add_trimmer_root_assemblies_deduplicates_and_preserves_comments(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        csproj = code_dir / "AthenaCore" / "AthenaCore.csproj"
+
+        builder._add_trimmer_root_assemblies(
+            str(csproj),
+            ["Agent.Profiles.Http", "whoami", "whoami", "WHOAMI", "ds"],
+        )
+        builder._add_trimmer_root_assemblies(str(csproj), ["Agent.Profiles.Http", "ls"])
+
+        text = csproj.read_text(encoding="utf-8")
+        assert "<!-- Preserve this comment -->" in text
+        root = ET.fromstring(text)
+        includes = [el.get("Include") for el in root.iter("TrimmerRootAssembly")]
+        assert includes == ["Agent.Profiles.Http", "whoami", "ds", "ls"]
+
+    def test_resolve_command_project_prefers_os_specific(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+
+        linux_csproj, linux_asm = builder._resolve_command_project(
+            str(code_dir), "inject-shellcode", "Linux"
+        )
+        assert linux_asm == "inject-shellcode-linux"
+        assert linux_csproj == os.path.join("inject-shellcode-linux", "inject-shellcode-linux.csproj")
+
+        win_csproj, win_asm = builder._resolve_command_project(
+            str(code_dir), "inject-shellcode", "Windows"
+        )
+        assert win_asm == "inject-shellcode"
+        assert win_csproj == os.path.join("inject-shellcode", "inject-shellcode.csproj")
+
+        with pytest.raises(FileNotFoundError, match="nonexistent"):
+            builder._resolve_command_project(str(code_dir), "nonexistent", "Windows")
+
+    def test_create_zip_archive_compression_modes(self, tmp_path: pathlib.Path):
+        src = tmp_path / "src"
+        (src / "empty_dir").mkdir(parents=True)
+        (src / "agent.bin").write_bytes(b"A" * 1024)
+
+        stored_zip = tmp_path / "stored.zip"
+        deflated_zip = tmp_path / "deflated.zip"
+        builder._create_zip_archive(str(src), str(stored_zip), compress=False)
+        builder._create_zip_archive(str(src), str(deflated_zip), compress=True)
+
+        with zipfile.ZipFile(stored_zip) as zf:
+            assert zf.getinfo("agent.bin").compress_type == zipfile.ZIP_STORED
+            assert "empty_dir/" in zf.namelist()
+        with zipfile.ZipFile(deflated_zip) as zf:
+            assert zf.getinfo("agent.bin").compress_type == zipfile.ZIP_DEFLATED
+
+    def test_format_step_error_prioritizes_error_lines(self):
+        stdout = "Restore complete\nProgram.cs(10,5): error CS1002: ; expected\nBuild FAILED."
+        assert builder._format_step_error(stdout, "") == "Program.cs(10,5): error CS1002: ; expected"
+        assert builder._format_step_error("", "") == "Build command failed with no output."
+
+
+class TestValidationAndRid:
+    @pytest.mark.parametrize(
+        ("selected_os", "arch", "expected_rid"),
+        [
+            ("Windows", "x64", "win-x64"),
+            ("Windows", "x86", "win-x86"),
+            ("Windows", "arm64", "win-arm64"),
+            ("Linux", "musl-x64", "linux-musl-x64"),
+            ("Linux", "arm", "linux-arm"),
+            ("macOS", "arm64", "osx-arm64"),
+        ],
+    )
+    def test_valid_rids(self, selected_os: str, arch: str, expected_rid: str):
+        agent = _make_builder(selected_os=selected_os, params={"arch": arch})
+        assert agent._resolve_rid() == expected_rid
+
+    @pytest.mark.parametrize(
+        ("selected_os", "arch"),
+        [
+            ("macOS", "x86"),
+            ("macOS", "musl-x64"),
+            ("Windows", "musl-x64"),
+            ("Linux", "x86"),
+            ("Solaris", "x64"),
+        ],
+    )
+    def test_invalid_rids_fail_fast(self, selected_os: str, arch: str):
+        agent = _make_builder(selected_os=selected_os, params={"arch": arch})
+        with pytest.raises(ValueError):
+            agent._validate_build_options()
+
+    @pytest.mark.parametrize(
+        ("selected_os", "params", "c2_profiles", "expected_error"),
+        [
+            ("Windows", {"output-type": "app bundle"}, None, "App Bundles are only supported on macOS"),
+            ("Linux", {"output-type": "windows service"}, None, "Windows Service output is only supported on Windows"),
+            ("Windows", {"output-type": "windows service", "obfuscate": True}, None, "Windows service obfuscation"),
+            ("Windows", {"obfuscate": True, "configuration": "Debug"}, None, "Release"),
+            ("Windows", {"trimmed": True, "self-contained": False}, None, "self-contained"),
+            ("Windows", {}, [], "At least one C2 profile"),
+            ("Windows", {"assemblyname": "../evil"}, None, "Invalid assemblyname"),
+            ("Windows", {"assemblyname": ".."}, None, "Invalid assemblyname"),
+        ],
+    )
+    def test_invalid_build_option_combinations(
+        self,
+        selected_os: str,
+        params: dict,
+        c2_profiles: list | None,
+        expected_error: str,
+    ):
+        agent = _make_builder(selected_os=selected_os, params=params, c2_profiles=c2_profiles)
+        with pytest.raises(ValueError, match=expected_error):
+            agent._validate_build_options()
+
+    def test_blank_assembly_name_generates_valid_random_name(self):
+        agent = _make_builder(params={"assemblyname": "   "})
+        name = agent._resolve_assembly_name()
+        assert len(name) == builder.RANDOM_ASSEMBLY_NAME_LENGTH
+        assert builder.ASSEMBLY_NAME_PATTERN.fullmatch(name)
+
+
+class TestBuildEndToEnd:
+    def test_standard_windows_build_skips_models_and_updates_commands(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="Windows",
+            params={"assemblyname": "AthenaWin", "obfuscate": False},
+            commands=["whoami", "ds"],
+            agent_code_path=code_dir,
+        )
+
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            # Verify bin/obj/Tests were excluded during staging
+            assert not (pathlib.Path(cwd) / "AthenaCore" / "bin").exists()
+            assert not (pathlib.Path(cwd) / "AthenaCore" / "obj").exists()
+            assert not (pathlib.Path(cwd) / "Tests").exists()
+            # Verify generated profile & agent configs were written while static sources stayed untouched
+            http_cfg = (pathlib.Path(cwd) / "Agent.Profiles.Http" / "HttpProfileConfig.cs").read_text(encoding="utf-8")
+            assert 'CallbackHost = "https://example.com",' in http_cfg
+            assert "CallbackPort = 443," in http_cfg
+            http_src = (pathlib.Path(cwd) / "Agent.Profiles.Http" / "HttpProfile.cs").read_text(encoding="utf-8")
+            assert http_src == "// static profile implementation\n"
+            agent_cfg = (pathlib.Path(cwd) / "AthenaCore" / "Config" / "AgentBuildConfig.cs").read_text(encoding="utf-8")
+            assert 'Uuid = "11111111-2222-3333-4444-555555555555",' in agent_cfg
+            agent_src = (pathlib.Path(cwd) / "AthenaCore" / "Config" / "AgentConfig.cs").read_text(encoding="utf-8")
+            assert agent_src == "// static agent config implementation\n"
+            csproj_root = ET.fromstring((pathlib.Path(cwd) / "AthenaCore" / "AthenaCore.csproj").read_text(encoding="utf-8"))
+            trimmer_roots = [el.get("Include") for el in csproj_root.iter("TrimmerRootAssembly")]
+            assert "Agent.Profiles.Http" in trimmer_roots
+            assert "whoami" in trimmer_roots
+            assert "ds" in trimmer_roots
+            out_idx = args.index("-o") + 1
+            out_dir = pathlib.Path(args[out_idx])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "AthenaWin.exe").write_bytes(b"MZ_FAKE_BINARY")
+            return 0, "Publish succeeded", ""
+
+        step_updates: list[tuple[str, bool]] = []
+
+        async def fake_step(msg):
+            step_updates.append((msg.StepName, msg.StepSuccess))
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", side_effect=fake_step),
+            patch.object(builder, "_patch_win_exe_subsystem") as mock_patch_pe,
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        assert len(dotnet_calls) == 1
+        assert dotnet_calls[0][0] == "publish"
+        assert "AthenaWin" in resp.build_message
+        assert "win-x64" in resp.build_message
+        assert "ds-query" in resp.updated_command_list
+        assert "ds-connect" in resp.updated_command_list
+        mock_patch_pe.assert_called_once()
+        assert [name for name, ok in step_updates if ok] == [
+            "Gather Files",
+            "Configure C2 Profiles",
+            "Configure Agent",
+            "Add Tasks",
+            "Compile Models Dll",
+            "Compile",
+            "Zip",
+        ]
+
+    def test_release_obfuscated_build_compiles_models(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="Linux",
+            params={"assemblyname": "ObfAgent", "obfuscate": True, "configuration": "Release"},
+            agent_code_path=code_dir,
+        )
+
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            if args[0] == "publish":
+                out_dir = pathlib.Path(args[args.index("-o") + 1])
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "ObfAgent").write_bytes(b"\x7fELF")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        assert [call[0] for call in dotnet_calls] == ["build", "publish"]
+        assert dotnet_calls[0][1] == "Agent.Models"
+        assert "obfuscated" in resp.build_message
+
+    def test_source_export_updates_all_steps_and_excludes_ignored(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="Linux",
+            params={"output-type": "source"},
+            agent_code_path=code_dir,
+        )
+        steps: list[str] = []
+
+        async def fake_step(msg):
+            steps.append(msg.StepName)
+
+        with patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", side_effect=fake_step):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        assert steps == [
+            "Gather Files",
+            "Configure C2 Profiles",
+            "Configure Agent",
+            "Add Tasks",
+            "Compile Models Dll",
+            "Compile",
+            "Zip",
+        ]
+        zip_path = tmp_path / "exported.zip"
+        zip_path.write_bytes(resp.payload)
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            assert any("AthenaCore/AthenaCore.csproj" in n for n in names)
+            assert not any("/bin/" in n or "/obj/" in n or n.startswith("Tests/") for n in names)
+
+    def test_macos_app_bundle_build(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="macOS",
+            params={"assemblyname": "MyApp", "output-type": "app bundle"},
+            agent_code_path=code_dir,
+        )
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "MyApp").write_bytes(b"MACHO")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        zip_path = tmp_path / "mac.zip"
+        zip_path.write_bytes(resp.payload)
+        with zipfile.ZipFile(zip_path) as zf:
+            names = set(zf.namelist())
+            assert "MyApp.app/Contents/MacOS/MyApp" in names
+            assert "MyApp.app/Contents/Info.plist" in names
+            assert "MyApp" not in names
+
+    def test_compile_failure_reports_error_snippet_in_step(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(selected_os="Linux", agent_code_path=code_dir)
+        step_messages: list[tuple[str, str, bool]] = []
+
+        async def fake_step(msg):
+            step_messages.append((msg.StepName, msg.StepStdout, msg.StepSuccess))
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            return 1, "AthenaCore.cs(5,1): error CS0103: The name 'foo' does not exist", ""
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", side_effect=fake_step),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Error
+        assert "CS0103" in resp.build_stderr
+        compile_step = [s for s in step_messages if s[0] == "Compile"][0]
+        assert compile_step[2] is False
+        assert "CS0103" in compile_step[1]
+
+    def test_validation_error_returns_clean_failure_without_running_dotnet(self):
+        agent = _make_builder(selected_os="macOS", params={"arch": "x86"})
+        with patch.object(agent, "_run_dotnet", new=AsyncMock()) as mock_dotnet:
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Error
+        assert "not supported on macOS" in resp.build_message
+        mock_dotnet.assert_not_called()
+
+    def test_run_dotnet_timeout_kills_process(self):
+        agent = _make_builder()
+        fake_proc = MagicMock()
+        fake_proc.kill = MagicMock()
+        fake_proc.wait = AsyncMock()
+
+        async def slow_communicate():
+            await asyncio.sleep(5)
+            return b"", b""
+
+        fake_proc.communicate = slow_communicate
+
+        with patch.object(asyncio, "create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            with pytest.raises(TimeoutError, match="timed out"):
+                asyncio.run(agent._run_dotnet(["--version"], cwd=".", timeout=0.01))
+
+        fake_proc.kill.assert_called_once()
+        fake_proc.wait.assert_awaited_once()

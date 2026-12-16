@@ -3,7 +3,7 @@
     public class FileDeletedTaskResponse : TaskResponse
     {
         List<DeletedFile> removed_files { get; set; }
-        public string ToJson()
+        public override string ToJson()
         {
             return "";
         }

@@ -1,113 +1,177 @@
-﻿using Agent.Interfaces;
-using Agent.Models;
-using Agent.Tests.TestClasses;
-using Agent.Tests.TestInterfaces;
-using Newtonsoft.Json;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.Text.Json;
 
 namespace Agent.Tests.AgentTests
 {
     [TestClass]
-    public class TaskingTests
+    public sealed class TaskingTests
     {
-        IEnumerable<IProfile> _profiles = new List<IProfile>() { new TestProfile() };
-        ITaskManager _taskManager = new TestTaskManager();
-        ILogger _logger = new TestLogger();
-        IAgentConfig _config = new TestAgentConfig();
-        ITokenManager _tokenManager = new TestTokenManager();
-        ICryptoManager _cryptoManager = new TestCryptoManager();
-        ISpawner _spawner = new TestSpawner();
-        IAgentMod _agentMod = new TestAgentMod();
         [TestMethod]
-        public async Task TestGetTaskingSingle()
+        public async Task OnTaskingReceived_SingleTask_DispatchesJobToTaskManager()
         {
-            ManualResetEventSlim taskingReceived = new ManualResetEventSlim(false);
-            IEnumerable<IProfile> _profile = new List<IProfile>() { new TestProfile()};
-            _profile.First().SetTaskingReceived += (sender, args) => taskingReceived.Set();
-            AthenaCore _agent = new AthenaCore(_profile, _taskManager, _logger, _config, _tokenManager, new List<IAgentMod>() { _agentMod });
-            TestProfile prof = (TestProfile)_profile.First();
-
-            Task.Run(() => _agent.Start());
-            ((TestTaskManager)_taskManager).WaitForNumberOfJobs(1);
-            //prof.taskingSent.WaitOne(1000);
-            _profile.First().StopBeacon();
-            Console.WriteLine(((TestTaskManager)_taskManager).jobs.Count);
-            Assert.IsTrue(((TestTaskManager)_taskManager).jobs.Count == 1);
-        }
-        [TestMethod]
-        public async Task TestGetTaskingMultiple()
-        {
-            ManualResetEventSlim taskingReceived = new ManualResetEventSlim(false);
-            Dictionary<string, string> args = new()
-            {
-                { "action", "connect" },
-                { "username", "testuser" },
-                { "password", "testpass" }
-            };
-            IEnumerable<IProfile> _profile = new List<IProfile>() { new TestProfile(
-            new GetTaskingResponse()
+            // Arrange
+            var taskManager = new TestTaskManager();
+            var profile = new TestProfile(new GetTaskingResponse
             {
                 action = "get_tasking",
-                tasks = new List<ServerTask>()
+                tasks = new List<ServerTask>
                 {
-                    new ServerTask()
-                    {
-                        id = Guid.NewGuid().ToString(),
-                        command = "whoami",
-                        parameters = "",
-                    },
-                    new ServerTask()
-                    {
-                        id = Guid.NewGuid().ToString(),
-                        command = "env",
-                        parameters = "",
-                    },
-                    new ServerTask()
-                    {
-                        id = Guid.NewGuid().ToString(),
-                        command = "ds",
-                        parameters = System.Text.Json.JsonSerializer.Serialize(args)
-                    }
+                    new ServerTask { id = "task-1", command = "whoami", parameters = string.Empty }
                 },
                 socks = new List<ServerDatagram>(),
                 rpfwd = new List<ServerDatagram>(),
                 delegates = new List<DelegateMessage>(),
-            }) };
-            AthenaCore _agent = new AthenaCore(_profile, _taskManager, _logger, _config, _tokenManager, new List<IAgentMod>() { _agentMod });
-            TestProfile prof = (TestProfile)_profile.First();
+            });
+            var agent = new AthenaCore(
+                new IProfile[] { profile },
+                taskManager,
+                new TestLogger(),
+                new TestAgentConfig { sleep = 0, jitter = 0 },
+                new TestTokenManager(),
+                Array.Empty<IAgentMod>());
 
-            await _agent.Start();
-            _profile.First().SetTaskingReceived += (sender, args) => taskingReceived.Set();
+            // Act
+            await agent.Start();
 
-            ((TestTaskManager)_taskManager).WaitForNumberOfJobs(3);
-            //prof.taskingSent.WaitOne(1000);
-            _profile.First().StopBeacon();
-            Console.WriteLine(((TestTaskManager)_taskManager).jobs.Count);
-            Assert.IsTrue(((TestTaskManager)_taskManager).jobs.Count == 3);
+            // Assert
+            Assert.AreEqual(1, taskManager.jobs.Count);
+            Assert.IsTrue(taskManager.jobs.TryPeek(out ServerJob? job));
+            Assert.AreEqual("task-1", job.task.id);
+            Assert.AreEqual("whoami", job.task.command);
         }
+
         [TestMethod]
-        public async Task TestGetTaskingNoTasks() {
-            ManualResetEvent taskingReceived = new ManualResetEvent(false);
-            IEnumerable<IProfile> _profile = new List<IProfile>() { new TestProfile(
-            new GetTaskingResponse()
+        public async Task OnTaskingReceived_MultipleTasks_DispatchesAllInOrder()
+        {
+            // Arrange
+            var dsParams = JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["action"] = "connect",
+                ["username"] = "testuser",
+            });
+            var taskManager = new TestTaskManager();
+            var profile = new TestProfile(new GetTaskingResponse
+            {
+                action = "get_tasking",
+                tasks = new List<ServerTask>
+                {
+                    new ServerTask { id = "t1", command = "whoami", parameters = string.Empty },
+                    new ServerTask { id = "t2", command = "env", parameters = string.Empty },
+                    new ServerTask { id = "t3", command = "ds", parameters = dsParams },
+                },
+                socks = new List<ServerDatagram>(),
+                rpfwd = new List<ServerDatagram>(),
+                delegates = new List<DelegateMessage>(),
+            });
+            var agent = new AthenaCore(
+                new IProfile[] { profile },
+                taskManager,
+                new TestLogger(),
+                new TestAgentConfig { sleep = 0, jitter = 0 },
+                new TestTokenManager(),
+                Array.Empty<IAgentMod>());
+
+            // Act
+            await agent.Start();
+
+            // Assert
+            ServerJob[] dispatched = taskManager.jobs.ToArray();
+            Assert.AreEqual(3, dispatched.Length);
+            CollectionAssert.AreEqual(new[] { "t1", "t2", "t3" }, dispatched.Select(j => j.task.id).ToArray());
+            CollectionAssert.AreEqual(new[] { "whoami", "env", "ds" }, dispatched.Select(j => j.task.command).ToArray());
+            Assert.AreEqual(dsParams, dispatched[2].task.parameters);
+        }
+
+        [TestMethod]
+        public async Task OnTaskingReceived_EmptyTasking_DispatchesNothing()
+        {
+            // Arrange
+            var taskManager = new TestTaskManager();
+            var profile = new TestProfile(new GetTaskingResponse
             {
                 action = "get_tasking",
                 tasks = new List<ServerTask>(),
                 socks = new List<ServerDatagram>(),
                 rpfwd = new List<ServerDatagram>(),
                 delegates = new List<DelegateMessage>(),
-            }) };
-            _profile.First().SetTaskingReceived += (sender, args) => taskingReceived.Set();
-            TestProfile prof = (TestProfile)_profile.First();
-            AthenaCore _agent = new AthenaCore(_profile, _taskManager, _logger, _config, _tokenManager, new List<IAgentMod>() { _agentMod });
-            Task.Run(_agent.Start);
-            prof.taskingSent.WaitOne(1000);
-            _profile.First().StopBeacon();
-            Assert.IsTrue(((TestTaskManager)_taskManager).jobs.Count == 0);
+            });
+            var agent = new AthenaCore(
+                new IProfile[] { profile },
+                taskManager,
+                new TestLogger(),
+                new TestAgentConfig { sleep = 0, jitter = 0 },
+                new TestTokenManager(),
+                Array.Empty<IAgentMod>());
+
+            // Act
+            await agent.Start();
+
+            // Assert
+            Assert.AreEqual(0, taskManager.jobs.Count);
+            Assert.AreEqual(0, taskManager.ProxyResponses.Count);
+        }
+
+        [TestMethod]
+        public void OnTaskingReceived_RoutesAllResponseChannels()
+        {
+            // Arrange
+            var taskManager = new TestTaskManager();
+            var profile = new TestProfile();
+            _ = new AthenaCore(
+                new IProfile[] { profile },
+                taskManager,
+                new TestLogger(),
+                new TestAgentConfig(),
+                new TestTokenManager(),
+                Array.Empty<IAgentMod>());
+
+            var response = new GetTaskingResponse
+            {
+                action = "get_tasking",
+                tasks = new List<ServerTask> { new ServerTask { id = "t-1", command = "pwd", parameters = string.Empty } },
+                socks = new List<ServerDatagram> { new ServerDatagram(1, "AQID", false) },
+                rpfwd = new List<ServerDatagram> { new ServerDatagram(2, "BAUG", false) },
+                delegates = new List<DelegateMessage> { new DelegateMessage { c2_profile = "smb", uuid = "child-1", message = "abc" } },
+                responses = new List<ServerTaskingResponse> { new ServerTaskingResponse { task_id = "dl-1", status = "success" } },
+                interactive = new List<InteractMessage> { new InteractMessage { task_id = "sh-1", data = "aGk=" } },
+            };
+
+            // Act
+            profile.RaiseTasking(new TaskingReceivedArgs(response));
+
+            // Assert
+            Assert.AreEqual(1, taskManager.jobs.Count);
+            Assert.AreEqual(2, taskManager.ProxyResponses.Count);
+            CollectionAssert.AreEquivalent(
+                new[] { "socks", "rportfwd" },
+                taskManager.ProxyResponses.Select(p => p.Type).ToArray());
+            Assert.AreEqual(1, taskManager.DelegateResponses.Count);
+            Assert.AreEqual(1, taskManager.ServerResponses.Count);
+            Assert.AreEqual(1, taskManager.InteractiveResponses.Count);
+        }
+
+        [TestMethod]
+        public void OnTaskingReceived_NullTaskingResponse_DoesNotThrowOrDispatch()
+        {
+            // Arrange
+            var taskManager = new TestTaskManager();
+            var profile = new TestProfile();
+            _ = new AthenaCore(
+                new IProfile[] { profile },
+                taskManager,
+                new TestLogger(),
+                new TestAgentConfig(),
+                new TestTokenManager(),
+                Array.Empty<IAgentMod>());
+
+            // Act
+            profile.RaiseTasking(new TaskingReceivedArgs(null!));
+
+            // Assert
+            Assert.AreEqual(0, taskManager.jobs.Count);
+            Assert.AreEqual(0, taskManager.ProxyResponses.Count);
+            Assert.AreEqual(0, taskManager.DelegateResponses.Count);
+            Assert.AreEqual(0, taskManager.ServerResponses.Count);
+            Assert.AreEqual(0, taskManager.InteractiveResponses.Count);
         }
     }
 }

@@ -183,6 +183,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "execute-module", "execute-m
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Agent.Profiles.GitHub", "Agent.Profiles.GitHub\Agent.Profiles.GitHub.csproj", "{F61C67BB-57FE-4F66-A30B-5E1F9A7374D7}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Agent.Profiles.Zoom", "Agent.Profiles.Zoom\Agent.Profiles.Zoom.csproj", "{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -1370,6 +1372,20 @@ Global
 		{F61C67BB-57FE-4F66-A30B-5E1F9A7374D7}.LocalDebugWebsocket|Any CPU.Build.0 = LocalDebugWebsocket|Any CPU
 		{F61C67BB-57FE-4F66-A30B-5E1F9A7374D7}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F61C67BB-57FE-4F66-A30B-5E1F9A7374D7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugDiscord|Any CPU.ActiveCfg = LocalDebugDiscord|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugDiscord|Any CPU.Build.0 = LocalDebugDiscord|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugGitHub|Any CPU.ActiveCfg = LocalDebugGitHub|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugGitHub|Any CPU.Build.0 = LocalDebugGitHub|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugHttp|Any CPU.ActiveCfg = LocalDebugHttp|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugHttp|Any CPU.Build.0 = LocalDebugHttp|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugSmb|Any CPU.ActiveCfg = LocalDebugSmb|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugSmb|Any CPU.Build.0 = LocalDebugSmb|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugWebsocket|Any CPU.ActiveCfg = LocalDebugWebsocket|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.LocalDebugWebsocket|Any CPU.Build.0 = LocalDebugWebsocket|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -1462,6 +1478,7 @@ Global
 		{04BE9144-3A28-464D-97F7-C5B0DD14B371} = {E014E0E5-A190-4AAF-A0E9-01DA299A4E21}
 		{8B8A9D8E-7AF3-49E4-90C3-60CA8979E415} = {E014E0E5-A190-4AAF-A0E9-01DA299A4E21}
 		{F61C67BB-57FE-4F66-A30B-5E1F9A7374D7} = {3D5BEB82-DF40-44F5-B695-BF47E98A0B98}
+		{B5E4A2D1-8F3C-4E19-9A6B-7C2D1E8F4A93} = {3D5BEB82-DF40-44F5-B695-BF47E98A0B98}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {A98FF3E6-31F5-4EE0-BA47-B440723219ED}

@@ -1,8 +1,6 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.mythicrpc_utilities import *
-from ..athena_utils.bof_utilities import *
-import json
+from ..athena_utils.mythicrpc_utilities import get_mythic_file
+from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt, generateWString
 
 class SchTasksCreateArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -96,20 +94,9 @@ class SchTasksCreateCommand(CoffCommandBase):
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        # Supported modes
         usermode = {"user": 0, "system": 1, "xml": 2}
         forcemode = {"create": 0, "update": 1}
 
-        # Ensure architecture compatibility
-        if taskData.Callback.Architecture != "x64":
-            raise Exception("BOF's are currently only supported on x64 architectures.")
-
-        # Validate and map modes
         str_mode = taskData.args.get_arg("usermode").lower()
         force_mode = taskData.args.get_arg("forcemode").lower()
 
@@ -118,46 +105,19 @@ class SchTasksCreateCommand(CoffCommandBase):
         if force_mode not in forcemode:
             raise Exception("Invalid forcemode. Must be 'create' or 'update'.")
 
-        mode = usermode[str_mode]
-        force = forcemode[force_mode]
-
-        # Prepare arguments
         file_contents = await get_mythic_file(taskData.args.get_arg("taskfile"))
-        encoded_args = base64.b64encode(
-            SerializeArgs([
-            generateWString(taskData.args.get_arg("hostname")),
-            generateWString(taskData.args.get_arg("taskpath")),
-            generateWString(file_contents),
-            generate32bitInt(mode),
-            generate32bitInt(force),
-            ])
-        ).decode()
-
-        # Compile and upload the BOF
-        file_id = await compile_and_upload_bof_to_mythic(
-            taskData.Task.ID,
+        return await self.dispatch_bof(
+            taskData,
             "trusted_sec_remote_bofs/schtaskscreate",
-            f"schtaskscreate.{taskData.Callback.Architecture}.o"
+            "schtaskscreate.{arch}.o",
+            encoded_args=[
+                generateWString(taskData.args.get_arg("hostname")),
+                generateWString(taskData.args.get_arg("taskpath")),
+                generateWString(file_contents),
+                generate32bitInt(usermode[str_mode]),
+                generate32bitInt(forcemode[force_mode]),
+            ],
         )
-
-        # Create the subtask
-        subtask = await SendMythicRPCTaskCreateSubtask(
-            MythicRPCTaskCreateSubtaskMessage(
-                taskData.Task.ID,
-                CommandName="coff",
-                SubtaskCallbackFunction="coff_completion_callback",
-                Params=json.dumps({
-                    "coffFile": file_id,
-                    "functionName": "go",
-                    "arguments": encoded_args,
-                    "timeout": "60",
-                }),
-                Token=taskData.Task.TokenID,
-            )
-        )
-
-        # Return the response
-        return response
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

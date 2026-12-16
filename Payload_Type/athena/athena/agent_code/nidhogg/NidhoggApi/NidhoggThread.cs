@@ -41,12 +41,12 @@ namespace NidhoggCSharpApi
 
         public NidhoggErrorCodes ThreadHide(uint tid)
         {
-            return ThreadProtection(tid, true);
+            return ThreadHiding(tid, true);
         }
 
         public NidhoggErrorCodes ThreadUnhide(uint tid)
         {
-            return ThreadProtection(tid, false);
+            return ThreadHiding(tid, false);
         }
 
         public NidhoggErrorCodes ThreadClearAllProtection()

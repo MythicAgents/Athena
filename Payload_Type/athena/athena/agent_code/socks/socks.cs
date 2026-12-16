@@ -1,122 +1,89 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
-using Agent.Utilities;
 using System.Collections.Concurrent;
-using Nager.TcpClient;
 
 namespace Agent
 {
     public class Plugin : IPlugin, IProxyPlugin
     {
+        private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
+
         public string Name => "socks";
-        private IMessageManager messageManager { get; set; }
-        private ILogger logger { get; set; }
-        private ConcurrentDictionary<int, TcpClient> connections { get; set; }
+        public TimeSpan ConnectTimeout { get; set; } = DefaultConnectTimeout;
 
-        public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+        private readonly IMessageManager _messageManager;
+        private readonly ILogger _logger;
+        private readonly ConcurrentDictionary<int, ProxySession> _connections = new();
+
+        public Plugin(
+            IMessageManager messageManager,
+            IAgentConfig config,
+            ILogger logger,
+            ITokenManager tokenManager,
+            ISpawner spawner,
+            IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.logger = logger;
-            this.connections = new ConcurrentDictionary<int, TcpClient>();
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(logger);
+
+            _messageManager = messageManager;
+            _logger = logger;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
+            return Task.CompletedTask;
         }
-        public async Task HandleDatagram(ServerDatagram sm)
+
+        public Task HandleDatagram(ServerDatagram sm)
         {
-            if (!connections.ContainsKey(sm.server_id) && sm.exit)
+            if (sm is null)
             {
-                return;
+                return Task.CompletedTask;
             }
 
-            if (!connections.ContainsKey(sm.server_id))
+            if (_connections.TryGetValue(sm.server_id, out ProxySession? existing))
             {
-
-                if (!await HandleNewConnection(sm))
-                {
-                    ReturnMessageFailure(sm.server_id);
-                }
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(sm.data))
-            {
-                await connections[sm.server_id].SendAsync(Misc.Base64DecodeToByteArray(sm.data));
+                return existing.EnqueueInboundAsync(sm.data, sm.exit);
             }
 
             if (sm.exit)
             {
-                connections[sm.server_id].Disconnect();
+                return Task.CompletedTask;
             }
+
+            StartNewSession(sm);
+            return Task.CompletedTask;
         }
-        private async Task<bool> HandleNewConnection(ServerDatagram sm)
+
+        private void StartNewSession(ServerDatagram sm)
         {
-            if (string.IsNullOrEmpty(sm.data))
+            if (!ConnectionOptions.TryParseFromBase64(sm.data, sm.server_id, out ConnectionOptions? options, out ConnectResponseStatus errorStatus)
+                || options is null)
             {
-                return false;
+                SendConnectFailure(sm.server_id, errorStatus);
+                return;
             }
 
-            ConnectionOptions co = new ConnectionOptions(sm); //Begin to parse the packet
-            
-            if (!co.Parse())
+            var session = new ProxySession(sm.server_id, DatagramSource.Socks5, _messageManager, OnSessionClosed, _logger);
+            if (!_connections.TryAdd(sm.server_id, session))
             {
-                ReturnMessageFailure(co.server_id);
-                return false;
+                session.Dispose();
+                return;
             }
 
-            var client = new TcpClient(sm.server_id);
-            client.DataReceived += OnDataReceived;
-            client.Connected += OnConnected;
-            client.Disconnected += OnDisconnected;
-
-            return await client.ConnectAsync(co.ip.ToString(), co.port) && connections.TryAdd(client.server_id, client);
+            session.StartConnect(options, ConnectTimeout);
         }
 
-        public void ReturnMessageFailure(int id)
+        private void SendConnectFailure(int serverId, ConnectResponseStatus status)
         {
-            this.messageManager.AddDatagram(
-                DatagramSource.Socks5,
-                new ServerDatagram(
-                    id,
-                    new ConnectResponse
-                    {
-                        bndaddr = new byte[] { 0x01, 0x00, 0x00, 0x7F },
-                        bndport = new byte[] { 0x00, 0x00 },
-                        addrtype = (byte)AddressType.IPv4,
-                        status = ConnectResponseStatus.GeneralFailure,
-                    }.ToByte(),
-                    true
-                ));
-        }
-        public void ReturnSuccess(int id)
-        {
-            ServerDatagram smOut = new ServerDatagram(
-             id,
-             new ConnectResponse
-             {
-                 bndaddr = new byte[] { 0x01, 0x00, 0x00, 0x7F },
-                 bndport = new byte[] { 0x00, 0x00 },
-                 addrtype = (byte)AddressType.IPv4,
-                 status = ConnectResponseStatus.Success,
-             }.ToByte(),
-             false
-            );
-            messageManager.AddDatagram(DatagramSource.Socks5, smOut);
-        }
-        private void OnConnected(int server_id)
-        {
-            ReturnSuccess(server_id);
+            byte[] reply = ConnectResponse.CreateReply(status);
+            _messageManager.AddDatagram(DatagramSource.Socks5, serverId, reply, exit: true);
         }
 
-        private void OnDataReceived(DataReceivedEventArgs args)
+        private void OnSessionClosed(int serverId)
         {
-            messageManager.AddDatagram(DatagramSource.Socks5, new ServerDatagram(args.server_id, args.bytes, false));
-        }
-
-        private void OnDisconnected(int server_id)
-        {
-            messageManager.AddDatagram(DatagramSource.Socks5, new ServerDatagram(server_id, new byte[0], true));
+            _connections.TryRemove(serverId, out _);
         }
     }
 }

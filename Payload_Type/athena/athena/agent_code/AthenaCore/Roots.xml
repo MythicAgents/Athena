@@ -1,6 +1,4 @@
 ﻿<linker>
-	<!-- {{REPLACEME}} -->
-
 	<assembly fullname="System.Runtime" />
 	<!--I don't know why I need this also, but I do-->
 	<assembly fullname="System.Runtime">

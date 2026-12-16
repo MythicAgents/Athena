@@ -1,25 +1,24 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Agent.Tests.TestInterfaces
 {
-    public class TestProfile : IProfile
+    public sealed class TestProfile : IProfile
     {
-        public event EventHandler<TaskingReceivedArgs> SetTaskingReceived;
+        public event EventHandler<TaskingReceivedArgs>? SetTaskingReceived;
+
         public CheckinResponse? checkinResponse { get; set; }
         public GetTaskingResponse? getTaskingResponse { get; set; }
-        public bool isRunning = false;
-        private bool returnedTask = false;
-        public CancellationTokenSource cts = new CancellationTokenSource();
-        public ManualResetEvent taskingSent = new ManualResetEvent(false);
-        public TestProfile() 
+        public Func<Checkin, Task<CheckinResponse>>? CheckinHandler { get; set; }
+        public List<Checkin> ReceivedCheckins { get; } = new();
+        public int CheckinAttempts => ReceivedCheckins.Count;
+        public bool StartBeaconCalled { get; private set; }
+        public bool StopBeaconCalled { get; private set; }
+
+        public TestProfile()
         {
         }
+
         public TestProfile(CheckinResponse? checkinResponse)
         {
             this.checkinResponse = checkinResponse;
@@ -29,74 +28,59 @@ namespace Agent.Tests.TestInterfaces
         {
             this.getTaskingResponse = getTaskingResponse;
         }
-        public TestProfile(bool nullable)
-        {
-            this.checkinResponse = null;
-            this.getTaskingResponse = null;
-        }
 
         public async Task<CheckinResponse> Checkin(Checkin checkin)
         {
-            if (this.checkinResponse is null)
+            ReceivedCheckins.Add(checkin);
+
+            if (CheckinHandler is not null)
             {
-                return new CheckinResponse()
-                {
-                    status = "success",
-                    action = "checkin",
-                    id = Guid.NewGuid().ToString(),
-                    encryption_key = "",
-                    decryption_key = "",
-                    process_name = "",
-                };
+                return await CheckinHandler(checkin);
             }
-            return this.checkinResponse;
+
+            return checkinResponse ?? new CheckinResponse
+            {
+                status = "success",
+                action = "checkin",
+                id = Guid.NewGuid().ToString(),
+                encryption_key = string.Empty,
+                decryption_key = string.Empty,
+                process_name = string.Empty,
+            };
         }
 
-        public async Task StartBeacon()
+        public Task StartBeacon()
         {
-            isRunning = true;
-            while (!cts.Token.IsCancellationRequested)
+            StartBeaconCalled = true;
+            GetTaskingResponse payload = getTaskingResponse ?? new GetTaskingResponse
             {
-                if (!returnedTask)
+                action = "get_tasking",
+                tasks = new List<ServerTask>
                 {
-                    TaskingReceivedArgs tra;
-                    if (this.getTaskingResponse is null)
+                    new ServerTask
                     {
-
-                        tra = new TaskingReceivedArgs(new GetTaskingResponse()
-                        {
-                            action = "get_tasking",
-                            tasks = new List<ServerTask>()
-                                {
-                                    new ServerTask()
-                                    {
-                                        id = Guid.NewGuid().ToString(),
-                                        command = "whoami",
-                                        parameters = "",
-                                    },
-                                },
-                            socks = new List<ServerDatagram>(),
-                            rpfwd = new List<ServerDatagram>(),
-                            delegates = new List<DelegateMessage>(),
-                        });
+                        id = Guid.NewGuid().ToString(),
+                        command = "whoami",
+                        parameters = string.Empty,
                     }
-                    else
-                    {
-                        tra = new TaskingReceivedArgs(this.getTaskingResponse);
-                    }
+                },
+                socks = new List<ServerDatagram>(),
+                rpfwd = new List<ServerDatagram>(),
+                delegates = new List<DelegateMessage>(),
+            };
 
-                    SetTaskingReceived?.Invoke(this, tra);
-                    returnedTask = true;
-                    taskingSent.Set();
-                    return;
-                }
-            }
-            isRunning = false;
+            SetTaskingReceived?.Invoke(this, new TaskingReceivedArgs(payload));
+            return Task.CompletedTask;
+        }
+
+        public void RaiseTasking(TaskingReceivedArgs args)
+        {
+            SetTaskingReceived?.Invoke(this, args);
         }
 
         public bool StopBeacon()
         {
-            cts.Cancel();
+            StopBeaconCalled = true;
             return true;
         }
     }

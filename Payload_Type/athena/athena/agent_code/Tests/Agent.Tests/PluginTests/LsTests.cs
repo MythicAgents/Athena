@@ -1,140 +1,129 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Text.Json;
-using System.Threading.Tasks;
+﻿using System.Text.Json;
+using ls;
 
 namespace Agent.Tests.PluginTests
 {
     [TestClass]
-    public class LsTests
+    public sealed class LsTests
     {
-        IEnumerable<IProfile> _profiles = new List<IProfile>() { new TestProfile() };
-        ITaskManager _taskManager = new TestTaskManager();
-        ILogger _logger = new TestLogger();
-        IAgentConfig _config = new TestAgentConfig();
-        ITokenManager _tokenManager = new TestTokenManager();
-        ICryptoManager _cryptoManager = new TestCryptoManager();
-        IMessageManager _messageManager = new TestMessageManager();
-        ISpawner _spawner = new TestSpawner();
-        ServerJob _job { get; set; }
-        IPlugin _plugin { get; set; }
-        public LsTests()
+        private static (IPlugin Plugin, TestMessageManager MessageManager) CreateHarness()
         {
-            _plugin = new PluginLoader(_messageManager).LoadPluginFromDisk("ls");
-            _job = new ServerJob()
+            var mm = new TestMessageManager();
+            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("ls");
+            Assert.IsNotNull(loaded, "Failed to load ls plugin.");
+            return (loaded, mm);
+        }
+
+        private static ServerJob MakeLsJob(string parameters, string taskId = "123")
+        {
+            return new ServerJob(new ServerTask
             {
-                task = new ServerTask()
+                id = taskId,
+                command = "ls",
+                token = 0,
+                parameters = parameters,
+            });
+        }
+
+        [TestMethod]
+        public async Task Execute_ExistingDirectory_ReturnsFilesSubdirectoriesAndParentPath()
+        {
+            // Arrange
+            var (plugin, mm) = CreateHarness();
+            string parentDir = Path.Combine(Path.GetTempPath(), $"athena_ls_{Guid.NewGuid():N}");
+            string childDir = Path.Combine(parentDir, "child");
+            string subFolder = Path.Combine(childDir, "nested");
+            Directory.CreateDirectory(subFolder);
+            string sampleFile = Path.Combine(childDir, "alpha.txt");
+            File.WriteAllText(sampleFile, "hello");
+
+            try
+            {
+                using var job = MakeLsJob(JsonSerializer.Serialize(new Dictionary<string, string>
                 {
-                    id = "123",
-                    command = "ls",
-                    token = 0,
+                    ["path"] = childDir,
+                }));
+
+                // Act
+                await plugin.Execute(job);
+                FileBrowserTaskResponse? response = JsonSerializer.Deserialize<FileBrowserTaskResponse>(mm.GetRecentOutput());
+
+                // Assert
+                Assert.IsNotNull(response);
+                Assert.IsTrue(response.completed);
+                Assert.IsNotNull(response.file_browser);
+                Assert.AreEqual(parentDir, response.file_browser.parent_path);
+                Assert.AreEqual("child", response.file_browser.name);
+
+                string[] names = response.file_browser.files.Select(f => f.name).ToArray();
+                CollectionAssert.Contains(names, "alpha.txt");
+                CollectionAssert.Contains(names, "nested");
+                Assert.IsTrue(response.file_browser.files.Single(f => f.name == "alpha.txt").is_file);
+                Assert.IsFalse(response.file_browser.files.Single(f => f.name == "nested").is_file);
+            }
+            finally
+            {
+                if (Directory.Exists(parentDir))
+                {
+                    Directory.Delete(parentDir, recursive: true);
                 }
-            };
-        }
-        [TestMethod]
-        public void TestValidParentPath()
-        {
-            if (OperatingSystem.IsMacOS())
-            {
-                //Temporary skip until I can fucking test on a mac and see what's going on
-
-                //For some reason /etc is returning /System/etc
-
-                Assert.IsTrue(true);
-                return;
-            }
-
-
-            string path;
-            string parent;
-            if (OperatingSystem.IsWindows())
-            {
-                path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc");
-                parent = "drivers";
-            }
-            else
-            {
-                path = Path.Combine("/", "etc");
-                parent = "";
-            }
-            Dictionary<string, string> parameters = new Dictionary<string, string>
-            {
-                { "path", path }
-            };
-
-            _job.task.parameters = JsonSerializer.Serialize(parameters);
-            _plugin.Execute(_job);
-
-            ((TestMessageManager)_messageManager).hasResponse.WaitOne();
-            string response = ((TestMessageManager)_messageManager).GetRecentOutput();
-            FileBrowserTaskResponse fb = JsonSerializer.Deserialize<FileBrowserTaskResponse>(response);
-            Assert.AreEqual(fb.file_browser.parent_path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), parent));
-        }
-        [TestMethod]
-        public void TestGetFileListingLocal()
-        {
-            string path = string.Empty;
-            if (OperatingSystem.IsWindows())
-            {
-                path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc");
-            }
-            else
-            {
-                path = Path.Combine("/", "etc");
-            }
-            Dictionary<string, string> parameters = new Dictionary<string, string>
-            {
-                { "path", path }
-            };
-
-            _job.task.parameters = JsonSerializer.Serialize(parameters);
-            _plugin.Execute(_job);
-
-            ((TestMessageManager)_messageManager).hasResponse.WaitOne();
-            string response = ((TestMessageManager)_messageManager).GetRecentOutput();
-            FileBrowserTaskResponse fb = JsonSerializer.Deserialize<FileBrowserTaskResponse>(response);
-            bool found = false;
-            foreach(var f in fb.file_browser.files)
-            {
-                if(f.name == "hosts")
-                {
-                    found = true;
-                }   
-            }
-
-            //Make sure
-            Assert.IsTrue(found);
-
-        }
-        [TestMethod]
-        public void TestGetFileListing_Failure()
-        {
-            string path = string.Empty;
-            if (OperatingSystem.IsWindows())
-            {
-                path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc");
-            }
-            else
-            {
-                path = Path.Combine("/", "etc");
             }
         }
+
         [TestMethod]
-        public void TestPathParsingLocalFull()
+        public async Task Execute_NonExistentDirectory_ReturnsFailedFileBrowserResponse()
         {
-            //Make sure
+            // Arrange
+            var (plugin, mm) = CreateHarness();
+            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_ls_missing_{Guid.NewGuid():N}");
+            using var job = MakeLsJob(JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["path"] = missingDir,
+            }));
+
+            // Act
+            await plugin.Execute(job);
+            FileBrowserTaskResponse? response = JsonSerializer.Deserialize<FileBrowserTaskResponse>(mm.GetRecentOutput());
+
+            // Assert
+            Assert.IsNotNull(response);
+            Assert.IsTrue(response.completed);
+            Assert.AreEqual("error", response.status);
+            Assert.AreEqual("Path doesn't exist!", response.user_output);
+            Assert.IsNull(response.file_browser);
         }
+
         [TestMethod]
-        public void TestPathParsingUnc()
+        public async Task Execute_InvalidJsonParameters_ReturnsError()
         {
-            //Test to make sure the plugin parses local paths like we expect
+            // Arrange
+            var (plugin, mm) = CreateHarness();
+            using var job = MakeLsJob("{not valid json");
+
+            // Act
+            await plugin.Execute(job);
+            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+            // Assert
+            Assert.IsNotNull(response);
+            Assert.AreEqual("error", response.status);
+            Assert.IsTrue(response.completed);
+            StringAssert.Contains(response.user_output, "Failed to parse arguments");
         }
+
         [TestMethod]
-        public void TestPathParsingRelative()
+        public void LsArgs_Validate_DefaultsEmptyPathAndCombinesFile()
         {
-            //Test to make sure the plugin parses local paths like we expect
+            // Arrange
+            var emptyPathArgs = new LsArgs { path = string.Empty, file = string.Empty };
+            var combinedArgs = new LsArgs { path = "/tmp/root", file = "sub" };
+
+            // Act & Assert
+            Assert.IsTrue(emptyPathArgs.Validate());
+            Assert.AreEqual(Directory.GetCurrentDirectory(), emptyPathArgs.path);
+
+            Assert.IsTrue(combinedArgs.Validate());
+            Assert.AreEqual(Path.Combine("/tmp/root", "sub"), combinedArgs.path);
         }
     }
 }

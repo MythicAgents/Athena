@@ -10,6 +10,8 @@ namespace Agent
 {
     public class Plugin : IPlugin
     {
+        private const int MinPort = 1;
+        private const int MaxPort = 65535;
         public string Name => "port-bender";
         private IMessageManager messageManager { get; set; }
         private bool running = false;
@@ -22,40 +24,80 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            PortBenderArgs args = JsonSerializer.Deserialize<PortBenderArgs>(job.task.parameters);
-            if(args is null){
+            PortBenderArgs? args;
+            try
+            {
+                args = JsonSerializer.Deserialize<PortBenderArgs>(job.task.parameters);
+            }
+            catch (Exception ex)
+            {
+                messageManager.WriteLine($"Failed to parse parameters: {ex.Message}", job.task.id, true, "error");
+                return;
+            }
+
+            if (args is null)
+            {
+                messageManager.WriteLine("Invalid parameters.", job.task.id, true, "error");
                 return;
             }
 
             if (running)
             {
-                if(fwdr is null){
+                if (fwdr is null)
+                {
+                    running = false;
+                    messageManager.WriteLine("Listener is not initialized.", job.task.id, true, "error");
                     return;
                 }
-                
-                fwdr.Stop();
+
                 running = false;
-                messageManager.WriteLine($"Listener Stopped.", start_task, true);
-                messageManager.WriteLine($"Listener Stopped.", job.task.id, true);
+                try
+                {
+                    fwdr.Stop();
+                }
+                catch (Exception ex)
+                {
+                    messageManager.WriteLine($"Error stopping listener: {ex.Message}", job.task.id, true, "error");
+                }
+
+                messageManager.WriteLine("Listener Stopped.", start_task, true);
+                messageManager.WriteLine("Listener Stopped.", job.task.id, true);
                 return;
             }
-            string host = args.destination.Split(':')[0];
-            string sPort = args.destination.Split(':')[1];
-            int port = 0;
 
-            if (!int.TryParse(sPort, out port))
+            if (string.IsNullOrWhiteSpace(args.destination))
             {
-                messageManager.WriteLine($"Failed to get destination port.", job.task.id, true, "error");
+                messageManager.WriteLine("Destination is required (format: host:port).", job.task.id, true, "error");
                 return;
             }
 
-            IPAddress target = null;
+            string[] destParts = args.destination.Split(':');
+            if (destParts.Length != 2 || string.IsNullOrWhiteSpace(destParts[0]) || !int.TryParse(destParts[1], out int port) || port < MinPort || port > MaxPort)
+            {
+                messageManager.WriteLine("Failed to parse destination. Expected host:port with a valid port.", job.task.id, true, "error");
+                return;
+            }
 
-            if (!IPAddress.TryParse(host, out target))
+            if (args.port < MinPort || args.port > MaxPort)
+            {
+                messageManager.WriteLine("Failed to parse local port. Expected a valid port (1-65535).", job.task.id, true, "error");
+                return;
+            }
+
+            string host = destParts[0];
+
+            if (!IPAddress.TryParse(host, out IPAddress? target))
             {
                 try
                 {
-                    target = Dns.GetHostAddresses(host)[0];
+                    var addresses = Dns.GetHostAddresses(host);
+                    if (addresses.Length == 0)
+                    {
+                        messageManager.WriteLine($"Failed to resolve host: {host}", job.task.id, true, "error");
+                        return;
+                    }
+
+                    target = addresses[0];
                 }
                 catch (Exception ex)
                 {
@@ -65,16 +107,30 @@ namespace Agent
             }
 
             IPEndPoint local = new IPEndPoint(IPAddress.Any, args.port);
-
             IPEndPoint remote = new IPEndPoint(target, port);
 
-            this.fwdr = new TcpForwarderSlim();
-
-            _ = Task.Run(() => fwdr.Start(local, remote));
+            var forwarder = new TcpForwarderSlim();
+            this.fwdr = forwarder;
             start_task = job.task.id;
             running = true;
 
-            messageManager.WriteLine($"Started Listener.", job.task.id, true);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    forwarder.Start(local, remote);
+                }
+                catch (Exception ex)
+                {
+                    if (running)
+                    {
+                        running = false;
+                        messageManager.WriteLine($"Listener failed: {ex.Message}", start_task, true, "error");
+                    }
+                }
+            });
+
+            messageManager.WriteLine("Started Listener.", job.task.id, true);
         }
     }
 }

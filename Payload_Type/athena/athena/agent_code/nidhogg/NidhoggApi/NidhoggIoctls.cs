@@ -55,80 +55,142 @@ namespace NidhoggCSharpApi
 
         private NidhoggErrorCodes NidhoggSendDataIoctl<DataType>(DataType data, uint ioctl)
         {
-            IntPtr dataPtr;
+            if (!IsConnected)
+            {
+                lastError = NidhoggErrorCodes.NIDHOGG_ERROR_CONNECT_DRIVER;
+                LastErrorMessage = "Not connected to Nidhogg driver.";
+                return lastError;
+            }
+
+            IntPtr dataPtr = IntPtr.Zero;
             NidhoggErrorCodes errorCode = NidhoggErrorCodes.NIDHOGG_SUCCESS;
 
             try
             {
-                dataPtr = Marshal.AllocHGlobal(Marshal.SizeOf<DataType>());
+                int size = Marshal.SizeOf<DataType>();
+                dataPtr = Marshal.AllocHGlobal(size);
                 Marshal.StructureToPtr(data, dataPtr, false);
+
+                if (!DeviceIoControl(hNidhogg, ioctl, dataPtr,
+                        (uint)size, IntPtr.Zero, 0, out uint _, IntPtr.Zero))
+                {
+                    errorCode = NidhoggErrorCodes.NIDHOGG_ERROR_DEVICECONTROL_DRIVER;
+                    LastErrorMessage = "Failed to execute DeviceIoControl";
+                }
             }
             catch (OutOfMemoryException)
             {
                 errorCode = NidhoggErrorCodes.NIDHOGG_GENERAL_ERROR;
-                return errorCode;
+                LastErrorMessage = "Out of memory";
             }
-
-            if (!DeviceIoControl(hNidhogg, ioctl, dataPtr,
-                    (uint)Marshal.SizeOf<DataType>(), IntPtr.Zero, 0, out uint _, IntPtr.Zero))
+            finally
             {
-                errorCode = NidhoggErrorCodes.NIDHOGG_ERROR_DEVICECONTROL_DRIVER;
+                if (dataPtr != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(dataPtr);
+                }
             }
 
-            Marshal.FreeHGlobal(dataPtr);
+            lastError = errorCode;
             return errorCode;
+        }
+
+        private bool TryNidhoggRecieveDataIoctl<DataType>(DataType data, uint ioctl, out DataType returnedData)
+        {
+            returnedData = default;
+            if (!IsConnected)
+            {
+                lastError = NidhoggErrorCodes.NIDHOGG_ERROR_CONNECT_DRIVER;
+                LastErrorMessage = "Not connected to Nidhogg driver.";
+                return false;
+            }
+
+            IntPtr dataPtr = IntPtr.Zero;
+            try
+            {
+                int size = Marshal.SizeOf<DataType>();
+                dataPtr = Marshal.AllocHGlobal(size);
+                Marshal.StructureToPtr(data, dataPtr, false);
+
+                if (!DeviceIoControl(hNidhogg, ioctl, IntPtr.Zero, 0, dataPtr,
+                    (uint)size, out uint _, IntPtr.Zero))
+                {
+                    lastError = NidhoggErrorCodes.NIDHOGG_ERROR_DEVICECONTROL_DRIVER;
+                    LastErrorMessage = "Failed to execute DeviceIoControl";
+                    return false;
+                }
+
+                returnedData = Marshal.PtrToStructure<DataType>(dataPtr);
+                lastError = NidhoggErrorCodes.NIDHOGG_SUCCESS;
+                return true;
+            }
+            catch (OutOfMemoryException)
+            {
+                lastError = NidhoggErrorCodes.NIDHOGG_GENERAL_ERROR;
+                LastErrorMessage = "Out of memory";
+                return false;
+            }
+            finally
+            {
+                if (dataPtr != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(dataPtr);
+                }
+            }
         }
 
         private DataType NidhoggRecieveDataIoctl<DataType>(DataType data, uint ioctl)
         {
-            IntPtr dataPtr;
+            return TryNidhoggRecieveDataIoctl(data, ioctl, out DataType returnedData) ? returnedData : default;
+        }
 
+        private bool TryNidhoggSendRecieveDataIoctl<DataType>(DataType data, uint ioctl, out DataType returnedData)
+        {
+            returnedData = default;
+            if (!IsConnected)
+            {
+                lastError = NidhoggErrorCodes.NIDHOGG_ERROR_CONNECT_DRIVER;
+                LastErrorMessage = "Not connected to Nidhogg driver.";
+                return false;
+            }
+
+            IntPtr dataPtr = IntPtr.Zero;
             try
             {
-                dataPtr = Marshal.AllocHGlobal(Marshal.SizeOf<DataType>());
+                int size = Marshal.SizeOf<DataType>();
+                dataPtr = Marshal.AllocHGlobal(size);
                 Marshal.StructureToPtr(data, dataPtr, false);
+
+                if (!DeviceIoControl(hNidhogg, ioctl, dataPtr, (uint)size, dataPtr,
+                    (uint)size, out uint _, IntPtr.Zero))
+                {
+                    lastError = NidhoggErrorCodes.NIDHOGG_ERROR_DEVICECONTROL_DRIVER;
+                    LastErrorMessage = "Failed to execute DeviceIoControl";
+                    return false;
+                }
+
+                returnedData = Marshal.PtrToStructure<DataType>(dataPtr);
+                lastError = NidhoggErrorCodes.NIDHOGG_SUCCESS;
+                return true;
             }
             catch (OutOfMemoryException)
             {
-                throw new NidhoggApiException("[-] Out of memory");
+                lastError = NidhoggErrorCodes.NIDHOGG_GENERAL_ERROR;
+                LastErrorMessage = "Out of memory";
+                return false;
             }
-
-            if (!DeviceIoControl(hNidhogg, ioctl, IntPtr.Zero, 0, dataPtr,
-                (uint)Marshal.SizeOf<DataType>(), out uint _, IntPtr.Zero))
+            finally
             {
-                Marshal.FreeHGlobal(dataPtr);
-                throw new NidhoggApiException("[-] Failed to execute DeviceIoControl");
+                if (dataPtr != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(dataPtr);
+                }
             }
-            DataType returnedData = Marshal.PtrToStructure<DataType>(dataPtr);
-
-            Marshal.FreeHGlobal(dataPtr);
-            return returnedData;
         }
 
         private DataType NidhoggSendRecieveDataIoctl<DataType>(DataType data, uint ioctl)
         {
-            IntPtr dataPtr;
-
-            try
-            {
-                dataPtr = Marshal.AllocHGlobal(Marshal.SizeOf<DataType>());
-                Marshal.StructureToPtr(data, dataPtr, false);
-            }
-            catch (OutOfMemoryException)
-            {
-                throw new NidhoggApiException("Out of memory");
-            }
-
-            if (!DeviceIoControl(hNidhogg, ioctl, dataPtr, (uint)Marshal.SizeOf<DataType>(), dataPtr,
-                (uint)Marshal.SizeOf<DataType>(), out uint _, IntPtr.Zero))
-            {
-                Marshal.FreeHGlobal(dataPtr);
-                throw new NidhoggApiException("Failed to execute DeviceIoControl");
-            }
-            DataType returnedData = Marshal.PtrToStructure<DataType>(dataPtr);
-
-            Marshal.FreeHGlobal(dataPtr);
-            return returnedData;
+            return TryNidhoggSendRecieveDataIoctl(data, ioctl, out DataType returnedData) ? returnedData : default;
         }
     }
 }

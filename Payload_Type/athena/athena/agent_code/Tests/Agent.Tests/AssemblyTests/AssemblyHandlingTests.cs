@@ -1,125 +1,153 @@
-﻿using Agent.Managers;
-using Agent.Tests.TestClasses;
-using Agent.Tests.TestInterfaces;
+﻿using System.Text.Json;
+using Agent.Managers;
 
 namespace Agent.Tests.AssemblyTests
 {
     [TestClass]
-    public class AssemblyManagerTests
+    public sealed class AssemblyManagerTests
     {
-        IEnumerable<IProfile> _profiles = new List<IProfile>() { new TestProfile() };
-        ITaskManager _taskManager = new TestTaskManager();
-        ILogger _logger = new TestLogger();
-        IAgentConfig _config = new TestAgentConfig();
-        ITokenManager _tokenManager = new TestTokenManager();
-        ICryptoManager _cryptoManager = new TestCryptoManager();
-        IMessageManager _messageManager = new TestMessageManager();
-        ISpawner _spawner = new TestSpawner();
-        [TestMethod]
-        public void LoadAssemblyAsync_Success()
+        private static string GetBuiltAssemblyPath(string assemblyFileName)
         {
-            var path = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "..", "..", "..", "cat", "bin", "Debug", "net8.0", "cat.dll");
+            string path = Path.Combine(AppContext.BaseDirectory, assemblyFileName);
+            Assert.IsTrue(File.Exists(path), $"Expected referenced assembly at {path}");
+            return path;
+        }
 
+        private static (AssemblyManager Manager, MessageManager MessageManager) CreateManager()
+        {
+            var logger = new TestLogger();
+            var mm = new MessageManager(logger);
+            var manager = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), new PythonManager());
+            return (manager, mm);
+        }
+
+        [TestMethod]
+        public void LoadAssemblyAsync_ValidAssembly_ReturnsTrueAndWritesLoadedResponse()
+        {
             // Arrange
-            IAssemblyManager assemblyManager = new AssemblyManager(_messageManager, _logger, _config, _tokenManager, _spawner, null);
-            string taskId = "123";
-            byte[] assemblyBytes = File.ReadAllBytes(path);
+            var (manager, mm) = CreateManager();
+            byte[] assemblyBytes = File.ReadAllBytes(GetBuiltAssemblyPath("cat.dll"));
 
             // Act
-            bool result = assemblyManager.LoadAssemblyAsync(taskId, assemblyBytes);
+            bool result = manager.LoadAssemblyAsync("task-1", assemblyBytes);
 
             // Assert
             Assert.IsTrue(result);
-
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual("task-1", parsed.task_id);
+            Assert.AreEqual("Loaded.", parsed.user_output);
+            Assert.IsTrue(parsed.completed);
         }
 
         [TestMethod]
-        public void LoadPluginAsync_Success()
+        public void LoadAssemblyAsync_EmptyBuffer_ReturnsFalseAndWritesErrorResponse()
         {
             // Arrange
-            IAssemblyManager assemblyManager = new AssemblyManager(_messageManager, _logger, _config, _tokenManager, _spawner, null);
-            string taskId = "123";
-            string pluginName = "SamplePlugin";
-            var path = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "..", "..", "..", "cat", "bin", "Debug", "net8.0", "cat.dll");
-            Assert.IsTrue(File.Exists(path));
-
-            var buf = File.ReadAllBytes(path);
+            var (manager, mm) = CreateManager();
 
             // Act
-            bool result = assemblyManager.LoadPluginAsync(taskId, pluginName, buf);
+            bool result = manager.LoadAssemblyAsync("task-empty", Array.Empty<byte>());
 
             // Assert
-            Assert.IsTrue(result);
+            Assert.IsFalse(result);
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual("error", parsed.status);
+            Assert.AreEqual("Assembly buffer is empty.", parsed.user_output);
+            Assert.IsTrue(parsed.completed);
         }
 
         [TestMethod]
-        public void TryGetPluginReflection_Success()
-        {
-            //// Arrange
-            IAssemblyManager assemblyManager = new AssemblyManager(_messageManager, _logger, _config, _tokenManager, _spawner, null);
-            string pluginName = "ds";
-            PluginLoader loader = new PluginLoader(_messageManager);
-            IPlugin expectedPlugin = loader.LoadPluginFromDisk(pluginName);
-            // Assuming you have a concrete implementation of IPlugin
-
-            var path = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "..", "..", "..", pluginName, "bin", "Debug", "net8.0", $"{pluginName}.dll");
-            Assert.IsTrue(File.Exists(path));
-
-            var buf = File.ReadAllBytes(path);
-
-
-            // Act
-            assemblyManager.LoadPluginAsync("123", pluginName, buf);
-            bool result = assemblyManager.TryGetPlugin(pluginName, out IPlugin? actualPlugin);
-
-            // Assert
-            Assert.IsTrue(result);
-            Assert.IsNotNull(actualPlugin);
-            Assert.AreSame(expectedPlugin.Name, actualPlugin.Name);
-        }
-        [TestMethod]
-        public void TryGetPluginReference_Success()
-        {
-            //// Arrange
-            //IAssemblyManager assemblyManager = new AssemblyManager(_messageManager, _logger, _config, _tokenManager);
-            //string pluginName = "ds";
-            //IPlugin expectedPlugin = new ds.Ds(_messageManager,_config, _logger, _tokenManager);
-            //// Assuming you have a concrete implementation of IPlugin
-
-            //// Act
-            //assemblyManager.LoadPluginAsync("ds", pluginName, new byte[] { /* plugin bytes */ });
-            //bool result = assemblyManager.TryGetPlugin(pluginName, out IPlugin? actualPlugin);
-
-            //// Assert
-            //Assert.IsTrue(result);
-            //Assert.IsNotNull(actualPlugin);
-            //Assert.AreSame(expectedPlugin.Name, actualPlugin.Name);
-        }
-
-        [TestMethod]
-        public void TryGetPlugin_Failure()
+        public void LoadAssemblyAsync_CorruptBytes_ReturnsFalseAndWritesErrorResponse()
         {
             // Arrange
-            IAssemblyManager assemblyManager = new AssemblyManager(_messageManager, _logger, _config, _tokenManager, _spawner, null);
-            string nonExistentPluginName = "NonExistentPlugin";
+            var (manager, mm) = CreateManager();
 
             // Act
-            bool result = assemblyManager.TryGetPlugin(nonExistentPluginName, out IPlugin? actualPlugin);
+            bool result = manager.LoadAssemblyAsync("task-bad", new byte[] { 0x01, 0x02, 0x03, 0x04 });
+
+            // Assert
+            Assert.IsFalse(result);
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual("error", parsed.status);
+            Assert.IsTrue(parsed.completed);
+        }
+
+        [TestMethod]
+        public void LoadPluginAsync_ValidPlugin_LoadsAndRejectsDuplicateLoad()
+        {
+            // Arrange
+            var (manager, mm) = CreateManager();
+            byte[] pluginBytes = File.ReadAllBytes(GetBuiltAssemblyPath("cat.dll"));
+
+            // Act
+            bool firstLoad = manager.LoadPluginAsync("task-1", "cat", pluginBytes);
+            bool duplicateLoad = manager.LoadPluginAsync("task-2", "cat", pluginBytes);
+
+            // Assert
+            Assert.IsTrue(firstLoad);
+            Assert.IsFalse(duplicateLoad);
+            Assert.IsTrue(manager.TryGetPlugin("cat", out IPlugin? plugin));
+            Assert.IsNotNull(plugin);
+            Assert.AreEqual("cat", plugin.Name);
+
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual("error", parsed.status);
+            StringAssert.Contains(parsed.user_output, "Plugin already loaded.");
+        }
+
+        [TestMethod]
+        public void LoadPluginAsync_InvalidInputs_ReturnsFalse()
+        {
+            // Arrange
+            var (manager, _) = CreateManager();
+
+            // Act & Assert
+            Assert.IsFalse(manager.LoadPluginAsync("t1", string.Empty, new byte[] { 1, 2, 3 }));
+            Assert.IsFalse(manager.LoadPluginAsync("t2", "cat", Array.Empty<byte>()));
+            Assert.IsFalse(manager.LoadPluginAsync("t3", "cat", new byte[] { 0xFF, 0xEE, 0xDD }));
+        }
+
+        [TestMethod]
+        public void TryGetPlugin_GenericInterfaceLookup_MatchesImplementedInterfaceAndRejectsMismatch()
+        {
+            // Arrange
+            var (manager, _) = CreateManager();
+            byte[] downloadBytes = File.ReadAllBytes(GetBuiltAssemblyPath("download.dll"));
+            Assert.IsTrue(manager.LoadPluginAsync("t-dl", "download", downloadBytes));
+
+            // Act & Assert
+            Assert.IsTrue(manager.TryGetPlugin<IFilePlugin>("download", out IFilePlugin? filePlugin));
+            Assert.IsNotNull(filePlugin);
+            Assert.AreEqual("download", filePlugin.Name);
+
+            Assert.IsFalse(manager.TryGetPlugin<IProxyPlugin>("download", out IProxyPlugin? proxyPlugin));
+            Assert.IsNull(proxyPlugin);
+        }
+
+        [TestMethod]
+        public void TryGetPlugin_NonExistentPlugin_ReturnsFalseAndNull()
+        {
+            // Arrange
+            var (manager, _) = CreateManager();
+
+            // Act
+            bool result = manager.TryGetPlugin("NonExistentPlugin", out IPlugin? actualPlugin);
 
             // Assert
             Assert.IsFalse(result);
             Assert.IsNull(actualPlugin);
-        }
-
-        [TestMethod]
-        public void LoadingTasksCreatesPlugin_Success()
-        {
-
-        }
-        [TestMethod]
-        public void LoadingTasksCreatesPlugin_Failure()
-        {
-
         }
     }
 }

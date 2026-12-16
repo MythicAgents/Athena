@@ -1,6 +1,5 @@
 from mythic_container.MythicCommandBase import *
-from mythic_container.MythicRPC import *
-from ..athena_utils.bof_utilities import *
+from ..athena_utils.plugin_utilities import NidhoggCommandBase
 
 class NidhoggHidePortArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -27,7 +26,7 @@ class NidhoggHidePortArguments(TaskArguments):
         else:
             raise ValueError("Missing arguments")
 
-class NidhoggHidePortCommand(CoffCommandBase):
+class NidhoggHidePortCommand(NidhoggCommandBase):
     cmd = "nidhogg-hideport"
     needs_admin = False
     help_cmd = """nidhogg-hideport 1234"""
@@ -44,24 +43,13 @@ class NidhoggHidePortCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
-            TaskID=taskData.Task.ID,
-            Success=True,
-        )
-
-        subtask = await SendMythicRPCTaskCreateSubtask(MythicRPCTaskCreateSubtaskMessage(
-            taskData.Task.ID, 
-            CommandName="nidhogg",
-            SubtaskCallbackFunction="coff_completion_callback",
-            Params=json.dumps({
-                "command": "hideport",
+        return await self.dispatch_nidhogg(
+            taskData,
+            "hideport",
+            {
                 "id": taskData.args.get_arg("id"),
-            }),
-            Token=taskData.Task.TokenID,
-        ))
-        
-        # We did it!
-        return response
+            },
+        )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass
