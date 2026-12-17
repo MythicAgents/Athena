@@ -160,14 +160,10 @@ namespace Agent
             // Check if Key is an alphabet letter
             if (ks > 64 && ks < 91)
             {
-                if (shift | caps)
-                {
-                    key = ((Native.AthenaKeys)ks).ToString();
-                }
-                else
-                {
-                    key = ((Native.AthenaKeys)ks).ToString().ToLower();
-                }
+                char letter = (char)ks;
+                key = (shift | caps)
+                    ? letter.ToString()
+                    : char.ToLowerInvariant(letter).ToString();
             }
             else
             {

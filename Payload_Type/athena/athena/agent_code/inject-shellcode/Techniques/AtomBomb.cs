@@ -158,8 +158,8 @@ namespace Agent
                     if (size != 0)
                     {
                         // we need readable and writable pages to find a code cave and write our shellcode to
-                        string pageProtection = Enum.GetName(typeof(Native.MemoryProtection), lpBuffer.Protect);
-                        if (pageProtection.Contains("WRITE") && pageProtection.Contains("READ"))
+                        if (lpBuffer.Protect == Native.MemoryProtection.PAGE_READWRITE ||
+                            lpBuffer.Protect == Native.MemoryProtection.PAGE_EXECUTE_READWRITE)
                             pages.Add(new PageHelper(lpBuffer.BaseAddress, (Int32)lpBuffer.RegionSize));
 
                         // move to the next page

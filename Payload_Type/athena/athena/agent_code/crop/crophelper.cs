@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Reflection;
 using System.Text;
 using System.Runtime.InteropServices;
 
@@ -79,6 +80,7 @@ namespace Agent
 
         /// <summary>The IShellLink interface allows Shell links to be created, modified, and resolved</summary>
         [ComImport(), InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         interface IShellLinkW
         {
             /// <summary>Retrieves the path and file name of a Shell link object</summary>
@@ -123,6 +125,7 @@ namespace Agent
 
         [ComImport, Guid("0000010c-0000-0000-c000-000000000046"),
         InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         public interface IPersist
         {
             [PreserveSig]
@@ -132,6 +135,7 @@ namespace Agent
 
         [ComImport, Guid("0000010b-0000-0000-C000-000000000046"),
         InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         public interface IPersistFile : IPersist
         {
             new void GetClassID(out Guid pClassID);
@@ -160,6 +164,7 @@ namespace Agent
             ComImport(),
             Guid("00021401-0000-0000-C000-000000000046")
         ]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         public class ShellLink
         {
         }

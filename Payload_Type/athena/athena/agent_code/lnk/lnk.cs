@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Agent.Models;
 using Agent.Utilities;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using lnk;
 
@@ -100,11 +101,13 @@ namespace Agent
         // PInvoke declarations
         [ComImport]
         [Guid("000214F9-0000-0000-C000-000000000046")]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         private class ShellLinkObject { }
 
         [ComImport]
         [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         [Guid("000214F9-0000-0000-C000-000000000046")]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         private interface IShellLink
         {
             void Load(string pszFile, int fFlags);
@@ -116,6 +119,7 @@ namespace Agent
         [ComImport]
         [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         [Guid("0000010b-0000-0000-C000-000000000046")]
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         private interface IPersistFile
         {
             void GetClassID(out Guid pClassID);

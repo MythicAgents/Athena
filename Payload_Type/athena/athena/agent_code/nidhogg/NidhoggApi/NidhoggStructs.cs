@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace NidhoggCSharpApi
 {
     internal partial class NidhoggApi
     {
+        [Obfuscation(Exclude = true, ApplyToMembers = true)]
         public enum NidhoggErrorCodes
         {
             NIDHOGG_SUCCESS,

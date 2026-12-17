@@ -2,7 +2,6 @@
 using Agent.Models;
 using Discord;
 using Discord.WebSocket;
-using Newtonsoft.Json;
 using System.Net.Http;
 
 namespace Agent.Profiles
@@ -84,12 +83,12 @@ namespace Agent.Profiles
                     string fileContents = await GetFileContentsAsync(firstAttachment.Url);
                     if (!string.IsNullOrEmpty(fileContents))
                     {
-                        discordMessage = JsonConvert.DeserializeObject<MessageWrapper>(fileContents);
+                        discordMessage = WireJson.Deserialize<MessageWrapper>(fileContents);
                     }
                 }
                 else if (!string.IsNullOrEmpty(message.Content))
                 {
-                    discordMessage = JsonConvert.DeserializeObject<MessageWrapper>(message.Content);
+                    discordMessage = WireJson.Deserialize<MessageWrapper>(message.Content);
                 }
 
                 if (discordMessage is not null && !discordMessage.to_server && discordMessage.client_id == _uuid)
