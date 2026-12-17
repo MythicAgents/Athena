@@ -84,3 +84,19 @@ def test_load_unobfuscated_payload_compiles_without_plugin_build(tmp_path):
     mock_build.assert_not_called()
     mock_compile.assert_awaited_once_with(str(tmp_path / "config"), "11111111-2222-3333-4444-555555555555")
     assert base64.b64decode(task_data.args.get_arg("asm")) == b"plain-dll"
+
+
+def test_sync_platform_dlls_copies_dependency_dlls_back_to_agent_code_bin(tmp_path):
+    stage = tmp_path / "stage"
+    agent_code = tmp_path / "agent_code"
+    (stage / "bin" / "common").mkdir(parents=True)
+    (stage / "bin" / "windows").mkdir(parents=True)
+    (stage / "bin" / "common" / "System.Drawing.Common.dll").write_bytes(b"drawing-dll")
+    (stage / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").write_bytes(b"ds-dll")
+    (stage / "bin" / "common" / "ignore.txt").write_text("not a dll", encoding="utf-8")
+
+    load_mod.plugin_build._sync_platform_dlls(str(stage), str(agent_code))
+
+    assert (agent_code / "bin" / "common" / "System.Drawing.Common.dll").read_bytes() == b"drawing-dll"
+    assert (agent_code / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").read_bytes() == b"ds-dll"
+    assert not (agent_code / "bin" / "common" / "ignore.txt").exists()
