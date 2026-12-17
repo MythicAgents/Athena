@@ -134,7 +134,7 @@ class LoadCommand(CommandBase):
 
         if not os.path.isdir(plugin_dir_path_platform_specific):
             if not os.path.isdir(plugin_dir_path_generic):
-                raise Exception(f"Failed to compile plugin (Folder: {plugin_dir_path} doesn't exist)")
+                raise Exception(f"Failed to compile plugin (Folder: {plugin_dir_path_generic} doesn't exist)")
             else:
                 valid_path = plugin_dir_path_generic
         else:
@@ -145,7 +145,7 @@ class LoadCommand(CommandBase):
 
         payload_obfuscated = any(
             str(param.Name).lower() == "obfuscate" and str(param.Value).lower() == "true"
-            for param in (taskData.Payload.BuildParameters or [])
+            for param in (taskData.BuildParameters or [])
         )
         if payload_obfuscated:
             # An obfuscated payload only loads plugins obfuscated with its own UUID.

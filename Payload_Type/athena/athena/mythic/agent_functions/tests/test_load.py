@@ -1,0 +1,86 @@
+import asyncio
+import base64
+import importlib.util
+import json
+import pathlib
+import sys
+import types
+from unittest.mock import AsyncMock, patch
+
+from mythic_container.MythicCommandBase import PTTaskMessageAllData
+
+_PKG_NAME = "_athena_agent_functions"
+_AGENT_FUNCTIONS_DIR = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _load_module():
+    if _PKG_NAME not in sys.modules:
+        pkg = types.ModuleType(_PKG_NAME)
+        pkg.__path__ = [str(_AGENT_FUNCTIONS_DIR)]
+        pkg.__package__ = _PKG_NAME
+        sys.modules[_PKG_NAME] = pkg
+    mod_name = f"{_PKG_NAME}.load"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    spec = importlib.util.spec_from_file_location(mod_name, _AGENT_FUNCTIONS_DIR / "load.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+load_mod = _load_module()
+
+
+def _make_task_data(command: str, build_parameters: list[dict], payload_os: str = "Windows") -> PTTaskMessageAllData:
+    params_json = json.dumps({"command": command})
+    task_data = PTTaskMessageAllData(
+        task={
+            "id": 42,
+            "params": params_json,
+            "original_params": params_json,
+            "tasking_location": "command_line",
+            "parameter_group_name": "Default",
+        },
+        payload={
+            "os": payload_os,
+            "uuid": "11111111-2222-3333-4444-555555555555",
+            "payload_type": "athena",
+        },
+        build_parameters=build_parameters,
+        args=load_mod.LoadArguments,
+    )
+    asyncio.run(task_data.args.parse_arguments())
+    return task_data
+
+
+def test_load_obfuscated_payload_reads_build_parameters_from_task_data(tmp_path):
+    (tmp_path / "config").mkdir()
+    cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+    task_data = _make_task_data("config", [{"name": "obfuscate", "value": True}])
+
+    with patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-dll", "SEEDED.dll")) as mock_build:
+        asyncio.run(cmd.create_go_tasking(task_data))
+
+    mock_build.assert_called_once_with(str(tmp_path), "config", "11111111-2222-3333-4444-555555555555")
+    assert base64.b64decode(task_data.args.get_arg("asm")) == b"obf-dll"
+
+
+def test_load_unobfuscated_payload_compiles_without_plugin_build(tmp_path):
+    dll_dir = tmp_path / "config" / "bin" / "Release" / "net10.0"
+    dll_dir.mkdir(parents=True)
+    (dll_dir / "config.dll").write_bytes(b"plain-dll")
+
+    cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+    task_data = _make_task_data("config", [{"name": "obfuscate", "value": False}])
+
+    with (
+        patch.object(load_mod.plugin_build, "build_plugin") as mock_build,
+        patch.object(cmd, "compile_command", new=AsyncMock()) as mock_compile,
+    ):
+        asyncio.run(cmd.create_go_tasking(task_data))
+
+    mock_build.assert_not_called()
+    mock_compile.assert_awaited_once_with(str(tmp_path / "config"), "11111111-2222-3333-4444-555555555555")
+    assert base64.b64decode(task_data.args.get_arg("asm")) == b"plain-dll"
