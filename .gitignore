@@ -415,3 +415,4 @@ obfuscar.xml
 # COFF
 *.o
 *.bin
+/run_e2e_suite.ps1
