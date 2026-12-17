@@ -75,6 +75,7 @@ ARG OBFUSCAR_REPO=https://github.com/checkymander/Obfuscar-custom.git
 ARG OBFUSCAR_REF=seeded-obfuscation
 ARG OBFUSCAR_VERSION=2.2.50-seeded
 RUN git clone --depth 1 --recurse-submodules --branch ${OBFUSCAR_REF} ${OBFUSCAR_REPO} /tmp/obfuscar \
+    && sed -i 's|\\BAML\\|\\Baml\\|g' /tmp/obfuscar/Baml/Baml.csproj \
     && dotnet pack /tmp/obfuscar/GlobalTools/GlobalTools.csproj -c Release -p:TargetFramework=net9.0 \
        -p:DisableGitVersionTask=true -p:GenerateGitVersionInformation=false \
        -p:WriteVersionInfoToBuildLog=false -p:UpdateAssemblyInfo=false \
