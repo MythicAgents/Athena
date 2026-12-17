@@ -68,14 +68,18 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 COPY --from=python-builder /opt/venv /opt/venv
 
-# Obfuscation uses our seeded fork of Obfuscar rather than the NuGet release. The version is read from the
-# packed file: without a pin, the install would pick a newer upstream Obfuscar.GlobalTool from nuget.org.
+# Obfuscation uses our seeded fork of Obfuscar rather than the NuGet release. GitVersion.MsBuild is
+# disabled because shallow clones lack branch history/tags; an explicit version pins the local package
+# so dotnet tool install cannot fall back to a newer upstream Obfuscar.GlobalTool from nuget.org.
 ARG OBFUSCAR_REPO=https://github.com/checkymander/Obfuscar-custom.git
 ARG OBFUSCAR_REF=seeded-obfuscation
+ARG OBFUSCAR_VERSION=2.2.50-seeded
 RUN git clone --depth 1 --recurse-submodules --branch ${OBFUSCAR_REF} ${OBFUSCAR_REPO} /tmp/obfuscar \
-    && dotnet pack /tmp/obfuscar/GlobalTools/GlobalTools.csproj -c Release -p:TargetFramework=net9.0 -o /tmp/obfuscar-feed \
-    && dotnet tool install -g --source /tmp/obfuscar-feed Obfuscar.GlobalTool \
-       --version "$(basename /tmp/obfuscar-feed/Obfuscar.GlobalTool.*.nupkg | sed -E 's/^Obfuscar\.GlobalTool\.(.*)\.nupkg$/\1/')" \
+    && dotnet pack /tmp/obfuscar/GlobalTools/GlobalTools.csproj -c Release -p:TargetFramework=net9.0 \
+       -p:DisableGitVersionTask=true -p:GenerateGitVersionInformation=false \
+       -p:WriteVersionInfoToBuildLog=false -p:UpdateAssemblyInfo=false \
+       -p:Version=${OBFUSCAR_VERSION} -o /tmp/obfuscar-feed \
+    && dotnet tool install -g --source /tmp/obfuscar-feed Obfuscar.GlobalTool --version "${OBFUSCAR_VERSION}" \
     && rm -rf /tmp/obfuscar /tmp/obfuscar-feed
 
 # Pre-restore NuGet packages in a cached layer before copying full source
