@@ -89,7 +89,7 @@ namespace Agent
                 }
             }
 
-            return JsonSerializer.Serialize(driveOutput);
+            return WireJson.Serialize(driveOutput);
         }
     }
 }

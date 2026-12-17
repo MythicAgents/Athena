@@ -1,4 +1,5 @@
-﻿using Agent.Interfaces;
+﻿using Agent.Models;
+using Agent.Interfaces;
 using cursed.Models;
 using System.Text.Json;
 
@@ -102,7 +103,7 @@ namespace Agent
                     ReturnOutput(targetsJson, task_id);
                 }
 
-                List<ChromeJsonObject>? targets = JsonSerializer.Deserialize<List<ChromeJsonObject>>(targetsJson);
+                List<ChromeJsonObject>? targets = WireJson.Deserialize<List<ChromeJsonObject>>(targetsJson);
                 if (targets is not null)
                 {
                     foreach (var target in targets)
@@ -132,7 +133,7 @@ namespace Agent
                     ReturnOutput(targetsJson, task_id);
                 }
 
-                return JsonSerializer.Deserialize<List<ChromeJsonObject>>(targetsJson) ?? new List<ChromeJsonObject>();
+                return WireJson.Deserialize<List<ChromeJsonObject>>(targetsJson) ?? new List<ChromeJsonObject>();
             }
             catch (Exception e)
             {
@@ -170,7 +171,7 @@ namespace Agent
                     return null;
                 }
 
-                return JsonSerializer.Deserialize<ExtensionManifest>(resultElement.GetRawText());
+                return WireJson.Deserialize<ExtensionManifest>(resultElement.GetRawText());
             }
             catch (Exception e)
             {

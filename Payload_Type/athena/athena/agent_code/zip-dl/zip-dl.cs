@@ -18,7 +18,7 @@ namespace Agent
 
         public string ToJson()
         {
-            return JsonSerializer.Serialize(this);
+            return WireJson.Serialize(this);
         }
     }
     public class Plugin : IFilePlugin
@@ -63,7 +63,7 @@ namespace Agent
             Stream? createdStream = null;
             try
             {
-                ZipDlArgs? args = JsonSerializer.Deserialize<ZipDlArgs>(job.task.parameters);
+                ZipDlArgs? args = WireJson.Deserialize<ZipDlArgs>(job.task.parameters);
                 if (args is null || string.IsNullOrEmpty(args.source))
                 {
                     messageManager.AddTaskResponse(new TaskResponse()

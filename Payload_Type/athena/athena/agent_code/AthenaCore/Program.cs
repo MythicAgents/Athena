@@ -2,6 +2,7 @@
 using Agent.Interfaces;
 using Agent.Config;
 using Agent;
+using Agent.Models;
 
 #if WINDOWS_SERVICE
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +20,9 @@ namespace Athena
         /// </summary>
         static async Task Main(string[] args)
         {
+            // Obfuscated builds carry the payload UUID's seed marker; read it so name-based binding can be restored.
+            AgentBuildSeed.Initialize(AgentBuildConfig.Default.Uuid);
+
 #if WINDOWS_SERVICE
             // Run as a Windows Service
             Console.WriteLine("Starting as a Windows Service...");

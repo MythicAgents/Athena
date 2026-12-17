@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import json
 import os
 import pathlib
 import re
@@ -8,6 +9,8 @@ import secrets
 import shlex
 import shutil
 import string
+import subprocess
+import sys
 import tempfile
 import traceback
 import xml.etree.ElementTree as ET
@@ -39,6 +42,17 @@ DOTNET_TIMEOUT_SECONDS = 600
 STEP_ERROR_SNIPPET_LINES = 25
 
 COPY_IGNORE_PATTERNS = ("bin", "obj", "Tests", "__pycache__", ".vs", ".git")
+
+# Assemblies always compiled into the payload. Everything here is obfuscated; references between them only
+# resolve when all of them are renamed together.
+OBFUSCATED_CORE_ASSEMBLIES = (
+    "Agent.Models",
+    "Agent.Managers.Reflection",
+    "Agent.Managers.Python",
+)
+OS_MANAGER_ASSEMBLIES = {"windows": "Agent.Managers.Windows"}
+DEFAULT_OS_MANAGER_ASSEMBLY = "Agent.Managers.Linux"
+BUILD_INFO_FILE = os.path.join("Agent.Models", "AgentBuildInfo.cs")
 
 SUPPORTED_RIDS: dict[str, dict[str, str]] = {
     "windows": {
@@ -309,6 +323,7 @@ class BuildContext:
 
 
 def _write_text(file_path: str, content: str) -> None:
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
     with open(file_path, "w", encoding="utf-8") as f:
         f.write(content)
 
@@ -488,7 +503,7 @@ class athena(PayloadType):
         BuildStep(step_name="Configure C2 Profiles", step_description="Configuring C2 Profiles"),
         BuildStep(step_name="Configure Agent", step_description="Updating the Agent Configuration"),
         BuildStep(step_name="Add Tasks", step_description="Adding built-in commands to the agent"),
-        BuildStep(step_name="Compile Models Dll", step_description="Compiling Models DLL"),
+        BuildStep(step_name="Obfuscate", step_description="Generating seeded assembly names"),
         BuildStep(step_name="Compile", step_description="Compiling final executable"),
         BuildStep(step_name="Zip", step_description="Zipping final payload"),
     ]
@@ -535,7 +550,7 @@ class athena(PayloadType):
             name="obfuscate",
             parameter_type=BuildParameterType.Boolean,
             default_value=False,
-            description="Obfuscate the final payload with Obfuscar (Release configuration only)",
+            description="Obfuscate the payload with the seeded Obfuscar fork: every symbol and assembly is renamed from the payload UUID (Release configuration only)",
         ),
         BuildParameter(
             name="invariantglobalization",
@@ -560,7 +575,7 @@ class athena(PayloadType):
             parameter_type=BuildParameterType.String,
             default_value="",
             required=False,
-            description="Name of the output assembly (leave blank for a random 8-character name)",
+            description="Name of the output assembly (leave blank for a name derived from the payload UUID when obfuscating, otherwise a random 8-character name)",
         ),
         BuildParameter(
             name="output-type",
@@ -639,7 +654,14 @@ class athena(PayloadType):
         cwd: str,
         timeout: float = DOTNET_TIMEOUT_SECONDS,
     ) -> tuple[int, str, str]:
-        cmd = ["dotnet", *args]
+        return await self._run_process(["dotnet", *args], cwd, timeout)
+
+    async def _run_process(
+        self,
+        cmd: list[str],
+        cwd: str,
+        timeout: float = DOTNET_TIMEOUT_SECONDS,
+    ) -> tuple[int, str, str]:
         logger.info("Executing command: %s", shlex.join(cmd))
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -656,7 +678,7 @@ class athena(PayloadType):
             proc.kill()
             await proc.wait()
             raise TimeoutError(
-                f"dotnet command timed out after {timeout}s: {shlex.join(cmd)}"
+                f"command timed out after {timeout}s: {shlex.join(cmd)}"
             ) from None
         stdout = stdout_bytes.decode("utf-8", errors="replace")
         stderr = stderr_bytes.decode("utf-8", errors="replace")
@@ -728,10 +750,12 @@ class athena(PayloadType):
         )
         return os.path.join(crypto_project, f"{crypto_project}.csproj")
 
-    def _collect_command_projects(self, agent_build_path: str) -> tuple[list[str], list[str], bool]:
+    def _collect_command_projects(
+        self, agent_build_path: str
+    ) -> tuple[list[str], dict[str, str], bool]:
         unloadable_commands = set(plugin_utilities.get_unloadable_commands())
         command_projects: list[str] = []
-        command_assemblies: list[str] = []
+        command_assemblies: dict[str, str] = {}
         initial_commands = list(self.commands.get_commands())
         commands_changed = False
 
@@ -753,7 +777,7 @@ class athena(PayloadType):
                 self.selected_os,
             )
             command_projects.append(rel_csproj)
-            command_assemblies.append(assembly_name)
+            command_assemblies[cmd] = assembly_name
 
         return command_projects, command_assemblies, commands_changed
 
@@ -768,7 +792,9 @@ class athena(PayloadType):
             f"/p:PayloadUUID={self.uuid}",
         ]
 
-    def _get_publish_args(self, ctx: BuildContext, output_path: str) -> list[str]:
+    def _get_publish_args(
+        self, ctx: BuildContext, output_path: str, obfuscated_assemblies: list[str]
+    ) -> list[str]:
         args = [
             "publish",
             "AthenaCore",
@@ -796,6 +822,11 @@ class athena(PayloadType):
             f"/p:WindowsService={ctx.output_type == 'windows service'}",
             f"/p:RandomName={ctx.assembly_name}",
         ]
+        if obfuscated_assemblies:
+            args.append("/p:Python=" + sys.executable)
+            # %3B keeps MSBuild from splitting the list into separate properties.
+            args.append("/p:ObfuscateSeed=" + self.uuid)
+            args.append("/p:ObfuscateAssemblies=" + "%3B".join(obfuscated_assemblies))
         if ctx.trimmed:
             args.append("/p:OptimizationPreference=Size")
         return args
@@ -825,26 +856,88 @@ class athena(PayloadType):
         await self._update_build_step(step_name, success_msg, True)
         return True, stdout, ""
 
-    async def _compile_models_if_needed(
+    async def _generate_seed_names(self, ctx: BuildContext, agent_build_path: str) -> dict[str, str]:
+        """For obfuscated builds, write SeedNames.props and return original project name -> seeded assembly name."""
+        if not ctx.obfuscate:
+            await self._update_build_step("Obfuscate", "Skipped (obfuscation disabled)", True)
+            return {}
+
+        cmd = [sys.executable, "build_utils.py", "names", agent_build_path, self.uuid]
+        rc, stdout, stderr = await self._run_process(cmd, agent_build_path)
+        if rc != 0:
+            await self._update_build_step("Obfuscate", _format_step_error(stdout, stderr), False)
+            raise RuntimeError(
+                "Error occurred while generating seeded assembly names. Check stderr for more information."
+            )
+
+        seed_names = json.loads(stdout.strip().splitlines()[-1])
+        await self._update_build_step(
+            "Obfuscate",
+            f"Derived assembly names from the payload UUID for {len(seed_names)} projects",
+            True,
+        )
+        return seed_names
+
+    def _obfuscated_assemblies(
         self,
         ctx: BuildContext,
-        agent_build_path: str,
-    ) -> tuple[bool, str]:
-        if not (ctx.obfuscate and ctx.configuration == "Release"):
-            await self._update_build_step(
-                "Compile Models Dll",
-                "Skipped standalone Agent.Models build (not required without Release obfuscation)",
-                True,
-            )
-            return True, ""
+        seed_names: dict[str, str],
+        crypto_project: str,
+        root_assemblies: list[str],
+    ) -> list[str]:
+        """Seeded names of every Athena assembly to obfuscate."""
+        if not ctx.obfuscate:
+            return []
+        originals = [
+            *OBFUSCATED_CORE_ASSEMBLIES,
+            OS_MANAGER_ASSEMBLIES.get(self.selected_os.lower(), DEFAULT_OS_MANAGER_ASSEMBLY),
+            crypto_project,
+            *root_assemblies,
+        ]
+        # AthenaCore uses ctx.assembly_name (either the seeded name or an explicit user assemblyname).
+        return [ctx.assembly_name, *(seed_names[name] for name in originals)]
 
-        ok, _, err_detail = await self._run_build_step(
-            "Compile Models Dll",
-            self._get_models_build_args(ctx),
-            agent_build_path,
-            "Successfully compiled Agent.Models for obfuscation",
+    def _render_agent_build_info(
+        self,
+        seed_names: dict[str, str],
+        profile_assemblies: list[str],
+        command_assemblies: dict[str, str],
+    ) -> str:
+        """Render Agent.Models/AgentBuildInfo.cs: Mythic profile/command name -> assembly simple name."""
+        profiles = "\n".join(
+            f'            ["{profile.removeprefix("Agent.Profiles.")}"] = "{seed_names.get(profile, profile)}",'
+            for profile in profile_assemblies
         )
-        return ok, err_detail
+        commands = "\n".join(
+            f'            ["{command}"] = "{seed_names.get(assembly, assembly)}",'
+            for command, assembly in sorted(command_assemblies.items())
+        )
+        return "\n".join(
+            [
+                "namespace Agent.Models",
+                "{",
+                "    /// <summary>",
+                "    /// Assembly simple names compiled into this payload, keyed by Mythic profile suffix and command name.",
+                "    /// Generated by builder.py; names are derived from the payload UUID in obfuscated builds.",
+                "    /// </summary>",
+                "    public static class AgentBuildInfo",
+                "    {",
+                "        public static IReadOnlyDictionary<string, string> ProfileAssemblies { get; } ="
+                " new Dictionary<string, string>",
+                "        {",
+                profiles,
+                "        };",
+                "",
+                "        public static IReadOnlyDictionary<string, string> CommandAssemblies { get; } ="
+                " new Dictionary<string, string>",
+                "        {",
+                commands,
+                "        };",
+                "    }",
+                "}",
+                "",
+            ]
+        )
 
     async def _postprocess_output(self, ctx: BuildContext, output_path: str) -> None:
         if self.selected_os.lower() == "windows" and ctx.configuration != "Debug":
@@ -903,7 +996,6 @@ class athena(PayloadType):
         agent_build_path: str,
         archive_path: str,
     ) -> BuildResponse:
-        await self._update_build_step("Compile Models Dll", "Skipped for source export", True)
         await self._update_build_step("Compile", "Skipped for source export", True)
         await asyncio.to_thread(_create_zip_archive, agent_build_path, archive_path, True)
         await self._update_build_step("Zip", "Successfully zipped source code", True)
@@ -933,7 +1025,8 @@ class athena(PayloadType):
                 )
                 if commands_changed:
                     resp.updated_command_list = list(self.commands.get_commands())
-                root_assemblies.extend(command_assemblies)
+                profile_assemblies = list(root_assemblies)
+                root_assemblies.extend(command_assemblies.values())
 
                 all_refs = [*profile_refs, crypto_ref, *command_projects]
                 csproj_path = os.path.join(agent_build_path, "AthenaCore", "AthenaCore.csproj")
@@ -944,23 +1037,41 @@ class athena(PayloadType):
                     True,
                 )
 
-                await asyncio.to_thread(_add_trimmer_root_assemblies, csproj_path, root_assemblies)
+                seed_names = await self._generate_seed_names(ctx, agent_build_path)
+                _write_text(
+                    os.path.join(agent_build_path, BUILD_INFO_FILE),
+                    self._render_agent_build_info(seed_names, profile_assemblies, command_assemblies),
+                )
+                crypto_project = pathlib.Path(crypto_ref).stem
+                trimmer_originals = list(root_assemblies)
+                if seed_names:
+                    # Roots.xml lists unseeded names; root the seeded core/manager/crypto assemblies explicitly.
+                    trimmer_originals.extend(
+                        [
+                            *OBFUSCATED_CORE_ASSEMBLIES,
+                            OS_MANAGER_ASSEMBLIES.get(self.selected_os.lower(), DEFAULT_OS_MANAGER_ASSEMBLY),
+                            crypto_project,
+                        ]
+                    )
+                # Trimming runs on the seeded names, before obfuscation.
+                await asyncio.to_thread(
+                    _add_trimmer_root_assemblies,
+                    csproj_path,
+                    list(dict.fromkeys(seed_names.get(assembly, assembly) for assembly in trimmer_originals)),
+                )
+                if seed_names and not str(self.get_parameter("assemblyname")).strip():
+                    ctx = replace(ctx, assembly_name=seed_names["AthenaCore"])
 
                 if ctx.output_type == "source":
                     return await self._export_source(resp, ctx, agent_build_path, archive_path)
 
-                models_ok, models_err = await self._compile_models_if_needed(ctx, agent_build_path)
-                if not models_ok:
-                    return self._return_failure(
-                        resp,
-                        models_err,
-                        "Error occurred while compiling Agent.Models. Check stderr for more information.",
-                    )
-
+                obfuscated_assemblies = self._obfuscated_assemblies(
+                    ctx, seed_names, crypto_project, root_assemblies
+                )
                 output_path = os.path.join(agent_build_path, "publish")
                 publish_ok, build_stdout, publish_err = await self._run_build_step(
                     "Compile",
-                    self._get_publish_args(ctx, output_path),
+                    self._get_publish_args(ctx, output_path, obfuscated_assemblies),
                     agent_build_path,
                     "Successfully compiled payload",
                 )

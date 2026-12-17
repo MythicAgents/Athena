@@ -22,7 +22,7 @@ namespace Agent
             messageManager.AddTaskResponse(new TaskResponse()
             {
                 task_id = job.task.id,
-                user_output = JsonSerializer.Serialize(jobsOut),
+                user_output = WireJson.Serialize(jobsOut),
                 completed = true
             });
         }

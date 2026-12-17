@@ -23,7 +23,7 @@ namespace Agent
             TailArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<TailArgs>(job.task.parameters);
+                args = WireJson.Deserialize<TailArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

@@ -25,7 +25,7 @@ namespace Agent
             NsLookupArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<NsLookupArgs>(job.task.parameters);
+                args = WireJson.Deserialize<NsLookupArgs>(job.task.parameters);
             }
             catch (Exception ex)
             {

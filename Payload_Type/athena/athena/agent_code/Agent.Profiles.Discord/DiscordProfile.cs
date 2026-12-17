@@ -254,7 +254,7 @@ namespace Agent.Profiles
                 }
             }
 
-            string serialized = System.Text.Json.JsonSerializer.Serialize(discordMessage);
+            string serialized = WireJson.Serialize(discordMessage);
             if (serialized.Length > DISCORD_MAX_MESSAGE_LENGTH)
             {
                 using (MemoryStream stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(serialized)))

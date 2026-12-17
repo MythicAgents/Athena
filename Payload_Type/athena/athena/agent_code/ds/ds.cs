@@ -27,7 +27,7 @@ namespace Agent
             DsArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<DsArgs>(job.task.parameters);
+                args = WireJson.Deserialize<DsArgs>(job.task.parameters);
             }
             catch (Exception e)
             {
@@ -184,7 +184,7 @@ namespace Agent
                 SearchRequest request = new SearchRequest(searchBase, ldapFilter, SearchScope.Subtree, properties);
                 request.TimeLimit = TimeSpan.FromSeconds(120);
                 SearchResponse response = (SearchResponse)ldapConnection.SendRequest(request);
-                messageManager.WriteLine(JsonSerializer.Serialize(response.Entries), task_id, true);
+                messageManager.WriteLine(WireJson.Serialize(response.Entries), task_id, true);
             }
             catch (Exception e)
             {

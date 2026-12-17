@@ -58,7 +58,7 @@ namespace Agent
             ShellcodeArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<ShellcodeArgs>(job.task.parameters);
+                args = WireJson.Deserialize<ShellcodeArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

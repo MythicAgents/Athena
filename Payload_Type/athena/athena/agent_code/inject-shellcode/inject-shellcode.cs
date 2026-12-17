@@ -28,7 +28,7 @@ namespace Agent
             InjectArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<InjectArgs>(job.task.parameters);
+                args = WireJson.Deserialize<InjectArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

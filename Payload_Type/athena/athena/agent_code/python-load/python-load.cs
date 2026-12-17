@@ -25,7 +25,7 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            PythonLoadArgs pyArgs = JsonSerializer.Deserialize<PythonLoadArgs>(job.task.parameters);
+            PythonLoadArgs pyArgs = WireJson.Deserialize<PythonLoadArgs>(job.task.parameters);
 
             if (pyArgs is null)
             {

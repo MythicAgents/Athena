@@ -129,7 +129,7 @@ namespace Agent.Managers
             return new TaskResponse()
             {
                 completed = true,
-                user_output = JsonSerializer.Serialize(toks),
+                user_output = WireJson.Serialize(toks),
                 task_id = job.task.id,
             }.ToJson();
         }

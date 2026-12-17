@@ -25,7 +25,7 @@ namespace Agent
             SmbLinkArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<SmbLinkArgs>(job.task.parameters);
+                args = WireJson.Deserialize<SmbLinkArgs>(job.task.parameters);
             }
             catch (Exception ex)
             {
@@ -177,7 +177,7 @@ namespace Agent
         {
             this.messageManager.AddTaskResponse(new TaskResponse()
             {
-                user_output = JsonSerializer.Serialize(this.forwarders),
+                user_output = WireJson.Serialize(this.forwarders),
                 task_id = job.task.id,
                 completed = true,
 

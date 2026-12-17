@@ -26,7 +26,7 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            ZipArgs args = JsonSerializer.Deserialize<ZipArgs>(job.task.parameters);
+            ZipArgs args = WireJson.Deserialize<ZipArgs>(job.task.parameters);
             // Open a memory stream to write our zip into
 
             if(args == null || !args.Validate())

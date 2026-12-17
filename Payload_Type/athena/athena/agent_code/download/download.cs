@@ -19,7 +19,7 @@ namespace Agent
 
         public string ToJson()
         {
-            return JsonSerializer.Serialize(this);
+            return WireJson.Serialize(this);
         }
     }
     public class Plugin : IFilePlugin
@@ -47,7 +47,7 @@ namespace Agent
             DownloadArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<DownloadArgs>(job.task.parameters);
+                args = WireJson.Deserialize<DownloadArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

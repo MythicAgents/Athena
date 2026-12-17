@@ -29,7 +29,7 @@ namespace Agent
             HttpServerArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<HttpServerArgs>(job.task.parameters);
+                args = WireJson.Deserialize<HttpServerArgs>(job.task.parameters);
             }
             catch (Exception ex)
             {

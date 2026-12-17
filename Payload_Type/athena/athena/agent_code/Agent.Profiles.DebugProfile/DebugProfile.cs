@@ -62,7 +62,7 @@ namespace Agent.Profiles
                         {
                             command = "smb",
                             id = fileGuid,
-                            parameters = JsonSerializer.Serialize(smbParams),
+                            parameters = WireJson.Serialize(smbParams),
                             token = 0,
                         }
                     }

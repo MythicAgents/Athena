@@ -1,6 +1,7 @@
-from .athena_utils import plugin_utilities, message_utilities
+from .athena_utils import plugin_utilities, message_utilities, plugin_build
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
+import asyncio
 import json
 import base64
 import os
@@ -142,19 +143,29 @@ class LoadCommand(CommandBase):
         plugin_dll_platform_specific = os.path.join(valid_path,"bin", "Release","net10.0",f"{command.lower()}-{taskData.Payload.OS.lower()}.dll")
         plugin_dll_generic = os.path.join(valid_path,"bin", "Release","net10.0",f"{command.lower()}.dll")
 
-        await self.compile_command(valid_path, taskData.Payload.UUID)
-
-        # Try OS dependant first  
-        if not os.path.isfile(plugin_dll_platform_specific):
-            if not os.path.isfile(plugin_dll_generic):
-                raise Exception("Failed to compile plugin, plugin not located at: " + plugin_dll_generic)
-            else:
-                valid_path = plugin_dll_generic
+        payload_obfuscated = any(
+            str(param.Name).lower() == "obfuscate" and str(param.Value).lower() == "true"
+            for param in (taskData.Payload.BuildParameters or [])
+        )
+        if payload_obfuscated:
+            # An obfuscated payload only loads plugins obfuscated with its own UUID.
+            dllBytes, _ = await asyncio.to_thread(
+                plugin_build.build_plugin, self.agent_code_path, os.path.basename(valid_path), taskData.Payload.UUID
+            )
         else:
-            valid_path = plugin_dll_platform_specific
-        
-        with open(valid_path, 'rb') as file:
-            dllBytes = file.read()
+            await self.compile_command(valid_path, taskData.Payload.UUID)
+
+            # Try OS dependant first
+            if not os.path.isfile(plugin_dll_platform_specific):
+                if not os.path.isfile(plugin_dll_generic):
+                    raise Exception("Failed to compile plugin, plugin not located at: " + plugin_dll_generic)
+                else:
+                    valid_path = plugin_dll_generic
+            else:
+                valid_path = plugin_dll_platform_specific
+
+            with open(valid_path, 'rb') as file:
+                dllBytes = file.read()
 
         encodedBytes = base64.b64encode(dllBytes)
 

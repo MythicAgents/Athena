@@ -16,7 +16,7 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            string output = JsonSerializer.Serialize(Environment.GetEnvironmentVariables());
+            string output = WireJson.Serialize(Environment.GetEnvironmentVariables());
 
             messageManager.AddTaskResponse(new TaskResponse()
             {

@@ -1,6 +1,5 @@
 <Project>
   <PropertyGroup>
-    <SkipObfuscation>true</SkipObfuscation>
     <_ParentDirectoryBuildTargets>$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))</_ParentDirectoryBuildTargets>
   </PropertyGroup>
   <Import Project="$(_ParentDirectoryBuildTargets)"

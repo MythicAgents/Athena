@@ -1,16 +1,63 @@
 <Project>
-  <PropertyGroup>
-    <SkipObfuscation Condition="'$(SkipObfuscation)' == ''">false</SkipObfuscation>
-    <_ObfuscateTargetName Condition="'$(MSBuildProjectName)' == 'AthenaCore'">$(AssemblyName)</_ObfuscateTargetName>
-    <_ObfuscateTargetName Condition="'$(MSBuildProjectName)' != 'AthenaCore'">$(ProjectName)</_ObfuscateTargetName>
-    <_ObfuscateRidArg Condition="'$(MSBuildProjectName)' == 'AthenaCore' And '$(RuntimeIdentifier)' != ''"> $(RuntimeIdentifier)</_ObfuscateRidArg>
+  <!--
+    Seeded obfuscation (Obfuscar fork): one run over every Athena assembly when AthenaCore is published
+    with Obfuscate=True. Each assembly is obfuscated after the whole payload is compiled, so projects
+    always compile against unobfuscated references.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AthenaCore'">
+    <Python Condition="'$(Python)' == ''">python3</Python>
+    <ObfuscateStageDir Condition="'$(ObfuscateStageDir)' == ''">$(IntermediateOutputPath)obfuscar</ObfuscateStageDir>
+    <ObfuscateSeed Condition="'$(ObfuscateSeed)' == ''">$(PayloadUUID)</ObfuscateSeed>
+    <ObfuscateInDir>$(ObfuscateStageDir)/in</ObfuscateInDir>
+    <ObfuscateOutDir>$(ObfuscateStageDir)/out</ObfuscateOutDir>
+    <_ObfuscateModules>;$(ObfuscateAssemblies.Replace(';', '.dll;')).dll;</_ObfuscateModules>
   </PropertyGroup>
 
-  <Target Name="Obfuscate" AfterTargets="AfterCompile" Condition="'$(Obfuscate)' == 'True' And '$(Configuration)' == 'Release' And '$(SkipObfuscation)' != 'true'">
-    <Message Text="============Obfuscating $(_ObfuscateTargetName)===============" Importance="high" />
-    <Exec Command="python3 ../build_utils.py $(_ObfuscateTargetName) $(Configuration)$(_ObfuscateRidArg)" />
-    <Copy SourceFiles="$(ProjectDir)$(IntermediateOutputPath)Obfuscated\$(TargetFileName)" DestinationFolder="$(ProjectDir)$(IntermediateOutputPath)" Condition="'$(PluginsOnly)' == 'False' or '$(PluginsOnly)' == ''" />
-    <Copy SourceFiles="$(ProjectDir)$(IntermediateOutputPath)Obfuscated\$(TargetFileName)" DestinationFolder="$(SolutionDir)bin\" Condition="'$(PluginsOnly)' == 'True'" />
-    <Message Text="============Completed Obfuscating $(_ObfuscateTargetName)===============" Importance="high" />
+  <PropertyGroup>
+    <_RunObfuscation Condition="'$(Obfuscate)' == 'True' And '$(MSBuildProjectName)' == 'AthenaCore' And '$(Configuration)' == 'Release' And '$(ObfuscateAssemblies)' != ''">true</_RunObfuscation>
+  </PropertyGroup>
+
+  <!-- Tests never run against obfuscated builds, and InternalsVisibleTo leaves the test assembly name in the payload. -->
+  <ItemGroup Condition="'$(Obfuscate)' == 'True'">
+    <InternalsVisibleTo Remove="Agent.Tests" />
+  </ItemGroup>
+
+  <!--
+    Publish hands files to two lists: @(ResolvedFileToPublish) for loose output and @(FilesToBundle) for a
+    single-file bundle. Both hooks run after those lists are built and before anything consumes them.
+  -->
+  <Target Name="ObfuscateAthenaAssemblies"
+          BeforeTargets="_CopyResolvedFilesToPublishPreserveNewest;_CopyResolvedFilesToPublishAlways;GenerateSingleFileBundle"
+          Condition="'$(_RunObfuscation)' == 'true' And '$(ObfuscationDone)' != 'true'">
+    <Message Text="============Obfuscating $(ObfuscateAssemblies.Replace(';', ' '))==============" Importance="high" />
+    <ItemGroup>
+      <_ObfuscateCandidate Include="@(ResolvedFileToPublish);@(FilesToBundle)"
+                           Condition="'%(Extension)' == '.dll' And !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) And !$([System.String]::Copy('%(RelativePath)').Contains('/')) And !$([System.String]::Copy('%(RelativePath)').Contains('\'))" />
+      <_OldObfuscatedDll Include="$(ObfuscateOutDir)/*.dll" />
+    </ItemGroup>
+    <RemoveDuplicates Inputs="@(_ObfuscateCandidate)">
+      <Output TaskParameter="Filtered" ItemName="_ObfuscateInput" />
+    </RemoveDuplicates>
+    <MakeDir Directories="$(ObfuscateInDir);$(ObfuscateOutDir)" />
+    <Copy SourceFiles="@(_ObfuscateInput)" DestinationFolder="$(ObfuscateInDir)" SkipUnchangedFiles="true" />
+    <Delete Files="@(_OldObfuscatedDll)" />
+    <Exec Command="&quot;$(Python)&quot; ../build_utils.py obfuscate &quot;$(ObfuscateInDir)&quot; &quot;$(ObfuscateOutDir)&quot; $(ObfuscateSeed) $(ObfuscateAssemblies.Replace(';', ' '))" />
+    <CreateProperty Value="true">
+      <Output TaskParameter="Value" PropertyName="ObfuscationDone" />
+    </CreateProperty>
+  </Target>
+
+  <Target Name="UseObfuscatedAthenaAssemblies"
+          BeforeTargets="_CopyResolvedFilesToPublishPreserveNewest;_CopyResolvedFilesToPublishAlways;GenerateSingleFileBundle"
+          DependsOnTargets="ObfuscateAthenaAssemblies"
+          Condition="'$(_RunObfuscation)' == 'true'">
+    <ItemGroup>
+      <_ObfuscatedLooseFile Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.dll' And $(_ObfuscateModules.Contains(';%(Filename)%(Extension);'))" />
+      <ResolvedFileToPublish Remove="@(_ObfuscatedLooseFile)" />
+      <ResolvedFileToPublish Include="@(_ObfuscatedLooseFile->'$(ObfuscateOutDir)/%(Filename)%(Extension)')" />
+      <_ObfuscatedBundleFile Include="@(FilesToBundle)" Condition="'%(Extension)' == '.dll' And $(_ObfuscateModules.Contains(';%(Filename)%(Extension);'))" />
+      <FilesToBundle Remove="@(_ObfuscatedBundleFile)" />
+      <FilesToBundle Include="@(_ObfuscatedBundleFile->'$(ObfuscateOutDir)/%(Filename)%(Extension)')" />
+    </ItemGroup>
   </Target>
 </Project>

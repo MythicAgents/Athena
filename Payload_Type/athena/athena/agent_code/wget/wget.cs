@@ -87,7 +87,7 @@ namespace Agent
                 return;
             }
 
-            Dictionary<string, string>? cookies = JsonSerializer.Deserialize<Dictionary<string, string>>(cookiesJson);
+            Dictionary<string, string>? cookies = WireJson.Deserialize<Dictionary<string, string>>(cookiesJson);
             if (cookies is null || cookies.Count == 0)
             {
                 return;
@@ -106,7 +106,7 @@ namespace Agent
                 return;
             }
 
-            Dictionary<string, string>? headers = JsonSerializer.Deserialize<Dictionary<string, string>>(headersJson);
+            Dictionary<string, string>? headers = WireJson.Deserialize<Dictionary<string, string>>(headersJson);
             if (headers is null)
             {
                 return;

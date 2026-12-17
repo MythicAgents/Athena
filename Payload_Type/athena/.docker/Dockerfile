@@ -63,11 +63,20 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
         python3 \
-        python3.12
+        python3.12 \
+        git
 
 COPY --from=python-builder /opt/venv /opt/venv
 
-RUN dotnet tool install Obfuscar.GlobalTool -g --allow-roll-forward
+# Obfuscation uses our seeded fork of Obfuscar rather than the NuGet release. The version is read from the
+# packed file: without a pin, the install would pick a newer upstream Obfuscar.GlobalTool from nuget.org.
+ARG OBFUSCAR_REPO=https://github.com/checkymander/Obfuscar-custom.git
+ARG OBFUSCAR_REF=seeded-obfuscation
+RUN git clone --depth 1 --recurse-submodules --branch ${OBFUSCAR_REF} ${OBFUSCAR_REPO} /tmp/obfuscar \
+    && dotnet pack /tmp/obfuscar/GlobalTools/GlobalTools.csproj -c Release -p:TargetFramework=net9.0 -o /tmp/obfuscar-feed \
+    && dotnet tool install -g --source /tmp/obfuscar-feed Obfuscar.GlobalTool \
+       --version "$(basename /tmp/obfuscar-feed/Obfuscar.GlobalTool.*.nupkg | sed -E 's/^Obfuscar\.GlobalTool\.(.*)\.nupkg$/\1/')" \
+    && rm -rf /tmp/obfuscar /tmp/obfuscar-feed
 
 # Pre-restore NuGet packages in a cached layer before copying full source
 COPY --parents athena/agent_code/*/*.csproj ./

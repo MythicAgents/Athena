@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Agent.Models;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -18,7 +19,7 @@ namespace cursed.Models
 
         public string toJson()
         {
-            return JsonSerializer.Serialize(this);
+            return WireJson.Serialize(this);
         }
     }
 }

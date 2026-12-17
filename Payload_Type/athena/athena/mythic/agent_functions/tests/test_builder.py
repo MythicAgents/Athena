@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import json
 import os
 import pathlib
 import sys
@@ -518,39 +519,148 @@ class TestBuildEndToEnd:
             "Configure C2 Profiles",
             "Configure Agent",
             "Add Tasks",
-            "Compile Models Dll",
+            "Obfuscate",
             "Compile",
             "Zip",
         ]
 
-    def test_release_obfuscated_build_compiles_models(self, tmp_path: pathlib.Path):
+    def test_release_obfuscated_build_seeds_names_and_publishes_once(self, tmp_path: pathlib.Path):
         code_dir = _create_fake_agent_code(tmp_path)
         agent = _make_builder(
             selected_os="Linux",
-            params={"assemblyname": "ObfAgent", "obfuscate": True, "configuration": "Release"},
+            params={"assemblyname": "   ", "obfuscate": True, "configuration": "Release"},
             agent_code_path=code_dir,
         )
+        seed_names = {
+            "AthenaCore": "QEntryAthenaCore",
+            "Agent.Models": "QModelsAssembly",
+            "Agent.Managers.Reflection": "QReflectionAssembly",
+            "Agent.Managers.Python": "QPythonAssembly",
+            "Agent.Managers.Linux": "QLinuxAssembly",
+            "Agent.Crypto.None": "QCryptoAssembly",
+            "Agent.Profiles.Http": "QHttpAssembly",
+            "whoami": "QWhoamiAssembly",
+        }
 
+        process_calls: list[list[str]] = []
         dotnet_calls: list[list[str]] = []
+
+        async def fake_run_process(cmd: list[str], cwd: str, timeout: float = 600):
+            process_calls.append(cmd)
+            return 0, json.dumps(seed_names, sort_keys=True), ""
 
         async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
             dotnet_calls.append(args)
-            if args[0] == "publish":
-                out_dir = pathlib.Path(args[args.index("-o") + 1])
-                out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / "ObfAgent").write_bytes(b"\x7fELF")
+            csproj_root = ET.fromstring((pathlib.Path(cwd) / "AthenaCore" / "AthenaCore.csproj").read_text(encoding="utf-8"))
+            trimmer_roots = [el.get("Include") for el in csproj_root.iter("TrimmerRootAssembly")]
+            assert "QHttpAssembly" in trimmer_roots
+            assert "QWhoamiAssembly" in trimmer_roots
+            assert "QModelsAssembly" in trimmer_roots
+            assert "QLinuxAssembly" in trimmer_roots
+            assert "QCryptoAssembly" in trimmer_roots
+            build_info = (pathlib.Path(cwd) / "Agent.Models" / "AgentBuildInfo.cs").read_text(encoding="utf-8")
+            assert '["Http"] = "QHttpAssembly",' in build_info
+            assert '["whoami"] = "QWhoamiAssembly",' in build_info
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "QEntryAthenaCore.exe").write_bytes(b"MZ_FAKE_BINARY")
             return 0, "ok", ""
 
         with (
+            patch.object(agent, "_run_process", side_effect=fake_run_process),
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+            patch.object(builder, "_patch_win_exe_subsystem"),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        assert process_calls[0][1:3] == ["build_utils.py", "names"]
+        assert process_calls[0][4] == "11111111-2222-3333-4444-555555555555"
+        # Names are generated in the staged copy of the source, not the original agent_code tree.
+        assert pathlib.Path(process_calls[0][3]) != code_dir
+        assert process_calls[0][3].endswith("11111111-2222-3333-4444-555555555555")
+        assert [call[0] for call in dotnet_calls] == ["publish"]
+        publish_args = dotnet_calls[0]
+        assert "/p:Obfuscate=True" in publish_args
+        assert "/p:RandomName=QEntryAthenaCore" in publish_args
+        assert "/p:ObfuscateSeed=11111111-2222-3333-4444-555555555555" in publish_args
+        obfuscate_arg = next(arg for arg in publish_args if arg.startswith("/p:ObfuscateAssemblies="))
+        assert obfuscate_arg == (
+            "/p:ObfuscateAssemblies=QEntryAthenaCore%3BQModelsAssembly%3BQReflectionAssembly%3BQPythonAssembly"
+            "%3BQLinuxAssembly%3BQCryptoAssembly%3BQHttpAssembly%3BQWhoamiAssembly"
+        )
+        assert "obfuscated" in resp.build_message
+
+    def test_release_obfuscated_build_with_custom_assembly_name_uses_custom_entry_name(
+        self, tmp_path: pathlib.Path
+    ):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="Linux",
+            params={"assemblyname": "CustomEntry", "obfuscate": True, "configuration": "Release"},
+            agent_code_path=code_dir,
+        )
+        seed_names = {
+            "AthenaCore": "QEntryAthenaCore",
+            "Agent.Models": "QModelsAssembly",
+            "Agent.Managers.Reflection": "QReflectionAssembly",
+            "Agent.Managers.Python": "QPythonAssembly",
+            "Agent.Managers.Linux": "QLinuxAssembly",
+            "Agent.Crypto.None": "QCryptoAssembly",
+            "Agent.Profiles.Http": "QHttpAssembly",
+            "whoami": "QWhoamiAssembly",
+        }
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_process(cmd: list[str], cwd: str, timeout: float = 600):
+            return 0, json.dumps(seed_names, sort_keys=True), ""
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "CustomEntry").write_bytes(b"\x7fELF")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_process", side_effect=fake_run_process),
             patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
             patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
         ):
             resp = asyncio.run(agent.build())
 
         assert resp.status == BuildStatus.Success
-        assert [call[0] for call in dotnet_calls] == ["build", "publish"]
-        assert dotnet_calls[0][1] == "Agent.Models"
-        assert "obfuscated" in resp.build_message
+        publish_args = dotnet_calls[0]
+        assert "/p:RandomName=CustomEntry" in publish_args
+        obfuscate_arg = next(arg for arg in publish_args if arg.startswith("/p:ObfuscateAssemblies="))
+        assert obfuscate_arg.startswith("/p:ObfuscateAssemblies=CustomEntry%3BQModelsAssembly")
+
+    def test_unobfuscated_build_passes_no_obfuscation_properties(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(selected_os="Windows", agent_code_path=code_dir)
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "TestAgent.exe").write_bytes(b"MZ_FAKE_BINARY")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(agent, "_run_process", new=AsyncMock()) as run_process,
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+            patch.object(builder, "_patch_win_exe_subsystem"),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        run_process.assert_not_called()
+        publish_args = dotnet_calls[0]
+        assert "/p:Obfuscate=False" in publish_args
+        assert not any(arg.startswith(("/p:ObfuscateSeed", "/p:ObfuscateAssemblies")) for arg in publish_args)
 
     def test_source_export_updates_all_steps_and_excludes_ignored(self, tmp_path: pathlib.Path):
         code_dir = _create_fake_agent_code(tmp_path)
@@ -573,7 +683,7 @@ class TestBuildEndToEnd:
             "Configure C2 Profiles",
             "Configure Agent",
             "Add Tasks",
-            "Compile Models Dll",
+            "Obfuscate",
             "Compile",
             "Zip",
         ]

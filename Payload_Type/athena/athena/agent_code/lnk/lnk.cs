@@ -25,7 +25,7 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            LnkArgs args = JsonSerializer.Deserialize<LnkArgs>(job.task.parameters);
+            LnkArgs args = WireJson.Deserialize<LnkArgs>(job.task.parameters);
 
             switch (args.action) {
                 case "create":

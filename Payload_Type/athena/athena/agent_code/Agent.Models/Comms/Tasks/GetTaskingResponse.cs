@@ -14,7 +14,7 @@ namespace Agent.Models {
 
         public string ToJson()
         {
-            return System.Text.Json.JsonSerializer.Serialize(this);
+            return System.Text.Json.JsonSerializer.Serialize(this, GetTaskingResponseJsonContext.Default.GetTaskingResponse);
         }
 
     }

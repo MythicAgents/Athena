@@ -21,7 +21,7 @@ namespace cursed.Models
         }
         public string toJson()
         {
-            return JsonSerializer.Serialize(this);
+            return WireJson.Serialize(this);
         }
     }
     public class RuntimeEvaluatorParams

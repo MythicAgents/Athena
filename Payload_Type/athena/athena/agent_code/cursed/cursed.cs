@@ -31,7 +31,7 @@ namespace Agent
             CursedArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<CursedArgs>(job.task.parameters);
+                args = WireJson.Deserialize<CursedArgs>(job.task.parameters);
             }
             catch (Exception e)
             {
@@ -139,7 +139,7 @@ namespace Agent
                         break;
                     case "extensions":
                         var extensions = await GetExtensionsAsync(this.config, message.task_id);
-                        ReturnOutput(JsonSerializer.Serialize(extensions), message.task_id);
+                        ReturnOutput(WireJson.Serialize(extensions), message.task_id);
                         break;
                     case "inject-js":
                         if (inputParts.Length < 3)
@@ -368,7 +368,7 @@ namespace Agent
         private void SetConfig(string choice, string value, string task_id)
         {
             Type type = config.GetType();
-            PropertyInfo property = type.GetProperty(choice);
+            PropertyInfo property = AgentBuildSeed.FindProperty(type, choice);
 
             if (property is null){
                 return;
@@ -423,21 +423,16 @@ namespace Agent
                 case null:
                     foreach (var prop in config.GetType().GetProperties())
                     {
-                        if (prop.GetValue(config) is null)
-                        {
-                            ReturnOutput($"{prop.Name}: <empty>", task_id);
-                        }
-                        else
-                        {
-                            ReturnOutput($"{prop.Name}: {prop.GetValue(config)}", task_id);
-                        }
+                        string displayName = AgentBuildSeed.OriginalName(prop) ?? prop.Name;
+                        object? value = prop.GetValue(config);
+                        ReturnOutput(value is null ? $"{displayName}: <empty>" : $"{displayName}: {value}", task_id);
                     }
                     break;
                 default:
                     Type type = config.GetType();                    
                     try
                     {
-                        var property = type.GetProperty(choice);
+                        var property = AgentBuildSeed.FindProperty(type, choice);
                         if(property is null)
                         {
                             ReturnOutput($"Property '{choice}' not found on type '{type.Name}'.", task_id);

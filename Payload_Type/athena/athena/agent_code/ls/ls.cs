@@ -22,7 +22,7 @@ namespace Agent
             LsArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<LsArgs>(job.task.parameters);
+                args = WireJson.Deserialize<LsArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

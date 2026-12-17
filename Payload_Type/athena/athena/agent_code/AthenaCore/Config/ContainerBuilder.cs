@@ -47,13 +47,11 @@ namespace Agent.Config
         }
         private static void TryLoadProfiles(Autofac.ContainerBuilder containerBuilder)
         {
-            List<string> potentialProfiles = new List<string> { "DebugProfile", "Http", "Websocket", "Slack", "Discord", "Smb", "GitHub", "Zoom" };
-
-            foreach(var profile in potentialProfiles)
+            foreach (var profile in AgentBuildInfo.ProfileAssemblies)
             {
                 try
                 {
-                    Assembly _tasksAsm = Assembly.Load($"Agent.Profiles.{profile}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+                    Assembly _tasksAsm = Assembly.Load($"{profile.Value}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
                     containerBuilder.RegisterAssemblyTypes(_tasksAsm).As<IProfile>().SingleInstance();
                 }
                 catch 

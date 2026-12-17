@@ -1,0 +1,4 @@
+<Project>
+  <!-- Seeded assembly names for obfuscated builds, written by build_utils.py at build time. -->
+  <Import Project="SeedNames.props" Condition="Exists('SeedNames.props')" />
+</Project>

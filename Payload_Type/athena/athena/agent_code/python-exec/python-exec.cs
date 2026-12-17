@@ -21,7 +21,7 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            PythonExecArgs pyArgs = JsonSerializer.Deserialize<PythonExecArgs>(job.task.parameters);
+            PythonExecArgs pyArgs = WireJson.Deserialize<PythonExecArgs>(job.task.parameters);
             if(pyArgs is null)
             {
                 messageManager.AddTaskResponse(new TaskResponse()

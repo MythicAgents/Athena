@@ -21,7 +21,7 @@ namespace Agent
             ExecArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<ExecArgs>(job.task.parameters);
+                args = WireJson.Deserialize<ExecArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

@@ -26,7 +26,7 @@ namespace Agent
             FarmerArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<FarmerArgs>(job.task.parameters);
+                args = WireJson.Deserialize<FarmerArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

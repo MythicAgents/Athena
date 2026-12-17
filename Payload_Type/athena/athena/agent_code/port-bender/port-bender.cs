@@ -27,7 +27,7 @@ namespace Agent
             PortBenderArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<PortBenderArgs>(job.task.parameters);
+                args = WireJson.Deserialize<PortBenderArgs>(job.task.parameters);
             }
             catch (Exception ex)
             {

@@ -31,7 +31,7 @@ namespace Agent
             ScreenshotArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<ScreenshotArgs>(job.task.parameters);
+                args = WireJson.Deserialize<ScreenshotArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

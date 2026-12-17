@@ -22,7 +22,7 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            JxaArgs args = JsonSerializer.Deserialize<JxaArgs>(job.task.parameters);
+            JxaArgs args = WireJson.Deserialize<JxaArgs>(job.task.parameters);
             try
             {
                 if (!string.IsNullOrEmpty(args.code))

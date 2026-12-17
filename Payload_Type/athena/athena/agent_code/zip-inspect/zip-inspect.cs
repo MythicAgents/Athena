@@ -19,7 +19,7 @@ namespace Agent
         public async Task Execute(ServerJob job)
         {
             StringBuilder output = new StringBuilder();
-            ZipInspectArgs args = JsonSerializer.Deserialize<ZipInspectArgs>(job.task.parameters);
+            ZipInspectArgs args = WireJson.Deserialize<ZipInspectArgs>(job.task.parameters);
             if (args is null){
                 return;
             }

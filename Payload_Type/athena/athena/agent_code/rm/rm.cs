@@ -16,7 +16,7 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            RmArgs args = JsonSerializer.Deserialize<RmArgs>(job.task.parameters);
+            RmArgs args = WireJson.Deserialize<RmArgs>(job.task.parameters);
 
             if(!args.Validate(out string message))
             {

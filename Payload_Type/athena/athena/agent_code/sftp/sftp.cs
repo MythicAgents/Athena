@@ -77,7 +77,7 @@ namespace sftp
             SftpArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<SftpArgs>(job.task.parameters);
+                args = WireJson.Deserialize<SftpArgs>(job.task.parameters);
             }
             catch (Exception ex)
             {

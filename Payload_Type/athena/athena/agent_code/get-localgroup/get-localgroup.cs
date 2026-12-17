@@ -69,7 +69,7 @@ namespace Agent
         public async Task Execute(ServerJob job)
         {
             //Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-            GetLocalGroupArgs args = JsonSerializer.Deserialize<GetLocalGroupArgs>(job.task.parameters);
+            GetLocalGroupArgs args = WireJson.Deserialize<GetLocalGroupArgs>(job.task.parameters);
             TaskResponse rr = new TaskResponse();
             rr.task_id = job.task.id;
             if(args is null){

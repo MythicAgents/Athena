@@ -228,7 +228,7 @@ namespace Agent.Profiles
             using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, baseUrl);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             req.Content = new StringContent(
-                JsonSerializer.Serialize(new { message = text, to_channel = channelId }),
+                WireJson.Serialize(new { message = text, to_channel = channelId }),
                 System.Text.Encoding.UTF8,
                 "application/json");
             using HttpResponseMessage resp = await _client.SendAsync(req, cancellationTokenSource.Token);
@@ -394,7 +394,7 @@ namespace Agent.Profiles
             List<string> chunks = Chunk(encrypted);
             for (int seq = 0; seq < chunks.Count; seq++)
             {
-                string envelope = JsonSerializer.Serialize(new ZoomEnvelope
+                string envelope = WireJson.Serialize(new ZoomEnvelope
                 {
                     t = direction,
                     c = _correlationId,
@@ -419,7 +419,7 @@ namespace Agent.Profiles
                 return false;
             try
             {
-                env = JsonSerializer.Deserialize<ZoomEnvelope>(text) ?? new ZoomEnvelope();
+                env = WireJson.Deserialize<ZoomEnvelope>(text) ?? new ZoomEnvelope();
                 return env.t == DIR_AGENT_TO_SERVER || env.t == DIR_SERVER_TO_AGENT;
             }
             catch

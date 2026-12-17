@@ -23,7 +23,7 @@ namespace Agent
         {
             try
             {
-                ConfigUpdateArgs? args = JsonSerializer.Deserialize<ConfigUpdateArgs>(job.task.parameters);
+                ConfigUpdateArgs? args = WireJson.Deserialize<ConfigUpdateArgs>(job.task.parameters);
 
                 if (args is null)
                 {

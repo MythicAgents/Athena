@@ -23,7 +23,7 @@ namespace Agent
             NidhoggArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<NidhoggArgs>(job.task.parameters);
+                args = WireJson.Deserialize<NidhoggArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

@@ -29,7 +29,7 @@ namespace Agent
             SshArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<SshArgs>(job.task.parameters);
+                args = WireJson.Deserialize<SshArgs>(job.task.parameters);
             }
             catch (Exception ex)
             {

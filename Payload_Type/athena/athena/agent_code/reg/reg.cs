@@ -27,7 +27,7 @@ namespace Agent
             RegArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<RegArgs>(job.task.parameters);
+                args = WireJson.Deserialize<RegArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

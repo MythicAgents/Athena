@@ -35,7 +35,8 @@ namespace Agent.Managers
             plugOut = null;
             try
             {
-                Assembly tasksAsm = Assembly.Load($"{name}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+                string assemblyName = AgentBuildInfo.CommandAssemblies.GetValueOrDefault(name, name);
+                Assembly tasksAsm = Assembly.Load($"{assemblyName}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
                 if (ParseAssemblyForPlugin(tasksAsm))
                 {
                     return this.loadedPlugins.TryGetValue(name, out plugOut);
@@ -65,8 +66,14 @@ namespace Agent.Managers
 
             try
             {
+                if (this.RejectIncompatibleAssembly(buf, task_id, requireContract: false, completeTask: true))
+                {
+                    return false;
+                }
+
                 using var ms = new MemoryStream(buf);
                 this.loadContext.LoadFromStream(ms);
+
                 messageManager.AddTaskResponse(new TaskResponse
                 {
                     task_id = task_id,
@@ -106,6 +113,11 @@ namespace Agent.Managers
 
             try
             {
+                if (this.RejectIncompatibleAssembly(buf, task_id, requireContract: true, completeTask: false))
+                {
+                    return false;
+                }
+
                 using var ms = new MemoryStream(buf);
                 Assembly loadedAssembly = this.loadContext.LoadFromStream(ms);
                 return this.ParseAssemblyForPlugin(loadedAssembly);
@@ -117,6 +129,24 @@ namespace Agent.Managers
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Inspects raw assembly bytes before loading into <see cref="loadContext"/> and rejects assemblies
+        /// that cannot run in this payload (obfuscated plugins in an unobfuscated payload or the reverse).
+        /// Returns false when the assembly is compatible.
+        /// </summary>
+        private bool RejectIncompatibleAssembly(byte[] assemblyBytes, string task_id, bool requireContract, bool completeTask)
+        {
+            string? problem = AgentBuildSeed.CompatibilityProblem(assemblyBytes, requireContract);
+            if (problem is null)
+            {
+                return false;
+            }
+
+            this.logger?.Debug($"Rejected incompatible assembly: {problem}");
+            this.messageManager.WriteLine(problem, task_id, completeTask, "error");
+            return true;
         }
 
         private bool ParseAssemblyForPlugin(Assembly asm)

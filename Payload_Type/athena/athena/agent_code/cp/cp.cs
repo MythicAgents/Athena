@@ -19,7 +19,7 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            CopyArgs args = JsonSerializer.Deserialize<CopyArgs>(job.task.parameters);
+            CopyArgs args = WireJson.Deserialize<CopyArgs>(job.task.parameters);
             try
             {
                 if(string.IsNullOrEmpty(args.source) || string.IsNullOrEmpty(args.destination))

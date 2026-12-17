@@ -17,7 +17,7 @@ namespace Agent
         public async Task Execute(ServerJob job)
         {
             string response = String.Empty;
-            TimeStompArgs args = JsonSerializer.Deserialize<TimeStompArgs>(job.task.parameters);
+            TimeStompArgs args = WireJson.Deserialize<TimeStompArgs>(job.task.parameters);
             if(args is null){
                 return;
             }

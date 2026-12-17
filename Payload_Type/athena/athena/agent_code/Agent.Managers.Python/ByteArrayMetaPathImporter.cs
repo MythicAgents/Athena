@@ -15,6 +15,7 @@ namespace IronPython.Modules
     /// Implements a resource-based meta_path importer as described in PEP 302.
     /// </summary>
     [PythonType]
+    [Obfuscation(Exclude = true, ApplyToMembers = true)]
     public class ByteArrayMetaPathImporter
     {
         private readonly PackedByteLoader _loader;
@@ -140,8 +141,8 @@ module, or raises ImportError if it wasn't found."
                 ModuleOptions.None,
                 out ScriptCode script);
 
-            // Might need to add this to obfuscar.xml to support obfuscation:
-            // <SkipNamespace name="IronPython.Modules" />
+            // IronPython calls find_module/load_module dynamically; [Obfuscation(Exclude = true, ApplyToMembers = true)]
+            // on ByteArrayMetaPathImporter keeps those Python protocol members intact in obfuscated builds.
             var dict = mod.__dict__;
             dict.Add("__name__", fullname);
             dict.Add("__loader__", this);

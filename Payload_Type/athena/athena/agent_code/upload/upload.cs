@@ -28,7 +28,7 @@ namespace Agent
             UploadArgs? args;
             try
             {
-                args = JsonSerializer.Deserialize<UploadArgs>(job.task.parameters);
+                args = WireJson.Deserialize<UploadArgs>(job.task.parameters);
             }
             catch (Exception e)
             {

@@ -113,7 +113,7 @@ namespace Agent.Profiles
                 {
                     try
                     {
-                        var parsed = JsonSerializer.Deserialize<CheckinResponse>(comments[0]);
+                        var parsed = JsonSerializer.Deserialize(comments[0], CheckinResponseJsonContext.Default.CheckinResponse);
                         if (parsed is not null)
                         {
                             this.checkedin = true;
