@@ -4,22 +4,19 @@
 name: Build and push container images
 
 on:
-  # Only run workflow when there is a new release published in Github
-  #release:
-  #  types: [published]
+  workflow_dispatch:
   push:
-    #branches:
-    #  - 'main'
     tags:
       - "v*.*.*"
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 # Variables holding configuration settings
 env:
   # Container registry the built container image will be pushed to
   REGISTRY: ghcr.io
-
-  # Set the container image name to the Github repository name. (MythicAgents/Athena)
-  AGENT_IMAGE_NAME: ${{ github.repository }}
 
   # Description label for the package in Github
   IMAGE_DESCRIPTION: ${{ github.repository }} container for use with Mythic
@@ -42,8 +39,11 @@ jobs:
   agent_build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       packages: write
+    outputs:
+      agent_image_name: ${{ steps.meta.outputs.agent_image_name }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
     steps:
       - name: Checkout the repository
         uses: actions/checkout@v4 # ref: https://github.com/marketplace/actions/checkout
@@ -55,19 +55,42 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v2
-      # the following are unique to this job
-      - name: Lowercase the server container image name
-        run: echo "AGENT_IMAGE_NAME=${AGENT_IMAGE_NAME,,}" >> ${GITHUB_ENV}
+        uses: docker/setup-buildx-action@v3
+      - name: Compute image metadata
+        id: meta
+        run: |
+          AGENT_IMAGE_NAME="${GITHUB_REPOSITORY,,}"
+          SAFE_REF="$(printf '%s' "${GITHUB_REF_NAME}" | sed -E 's/[^a-zA-Z0-9_.-]+/-/g; s/^[.-]+//; s/-+$//')"
+          if [ -z "${SAFE_REF}" ]; then
+            echo "Failed to derive a valid Docker tag from ref '${GITHUB_REF_NAME}'" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            IMAGE_TAG="$(printf '%s' "${SAFE_REF}" | cut -c1-128)"
+          else
+            SHORT_SHA="${GITHUB_SHA::7}"
+            BRANCH_PREFIX="$(printf '%s' "${SAFE_REF}" | cut -c1-120 | sed -E 's/-+$//')"
+            IMAGE_TAG="${BRANCH_PREFIX}-${SHORT_SHA}"
+          fi
+          echo "agent_image_name=${AGENT_IMAGE_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "image_tag=${IMAGE_TAG}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "tags<<EOF"
+            echo "${REGISTRY}/${AGENT_IMAGE_NAME}:${IMAGE_TAG}"
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "${REGISTRY}/${AGENT_IMAGE_NAME}:latest"
+            fi
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
       - name: Build and push the server container image
         uses: docker/build-push-action@v5 # ref: https://github.com/marketplace/actions/build-and-push-docker-images
         with:
           context: Payload_Type/athena
           file: Payload_Type/athena/.docker/Dockerfile
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.AGENT_IMAGE_NAME }}:${{ env.VERSION }}
-            ${{ env.REGISTRY }}/${{ env.AGENT_IMAGE_NAME }}:latest
-          push: ${{ github.ref_type == 'tag' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          push: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           # These container metadata labels allow configuring the package in Github
           # packages. The source will link the package to this Github repository
           labels: |
@@ -82,34 +105,32 @@ jobs:
       - agent_build
     permissions:
       contents: write
-      packages: write
 
     steps:
       # Pull in the repository code
       - name: Checkout the repository
         uses: actions/checkout@v4 # ref: https://github.com/marketplace/actions/checkout
 
-      # update names to lowercase
-      - name: Lowercase the container image name
-        run: echo "AGENT_IMAGE_NAME=${AGENT_IMAGE_NAME,,}" >> ${GITHUB_ENV}
-
       # The Dockerfile which Mythic uses to pull in the base container image needs to be
       # updated to reference the newly built container image
-      - name: Fix the server Dockerfile reference to reference the new release tag
+      - name: Fix the server Dockerfile reference to reference the new image tag
         working-directory: Payload_Type/athena
+        env:
+          AGENT_IMAGE_NAME: ${{ needs.agent_build.outputs.agent_image_name }}
+          IMAGE_TAG: ${{ needs.agent_build.outputs.image_tag }}
         run: |
-          sed -i "s|^FROM ghcr\.io.*$|FROM ${REGISTRY}/${AGENT_IMAGE_NAME}:${VERSION}|" Dockerfile
+          sed -i "s|^FROM ghcr\.io.*$|FROM ${REGISTRY}/${AGENT_IMAGE_NAME}:${IMAGE_TAG}|" Dockerfile
 
-      - name: Update package.json version
+      - name: Update config.json image reference
         uses: jossef/action-set-json-field@v2.1
         with:
           file: config.json
           field: remote_images.athena
-          value: ${{env.REGISTRY}}/${{env.AGENT_IMAGE_NAME}}:${{env.VERSION}}
+          value: ${{ env.REGISTRY }}/${{ needs.agent_build.outputs.agent_image_name }}:${{ needs.agent_build.outputs.image_tag }}
 
-      # Push the changes to the Dockerfile
-      - name: Push the updated base Dockerfile image reference changes
-        #if: ${{ github.ref_type == 'tag' }}
+      # Push the changes for tagged releases (moves the release tag and updates RELEASE_BRANCH)
+      - name: Push the updated base Dockerfile image reference changes (release)
+        if: ${{ github.ref_type == 'tag' }}
         uses: EndBug/add-and-commit@v9 # ref: https://github.com/marketplace/actions/add-commit
         with:
           # Only add the Dockerfile changes. Nothing else should have been modified
@@ -131,4 +152,16 @@ jobs:
           push: origin HEAD:${{ env.RELEASE_BRANCH }} --set-upstream
 
           # Have the workflow fail in case there are pathspec issues
+          pathspec_error_handling: exitImmediately
+
+      # Push the changes for branch builds (updates only the current branch, no git tag)
+      - name: Push the updated base Dockerfile image reference changes (branch)
+        if: ${{ github.ref_type == 'branch' }}
+        uses: EndBug/add-and-commit@v9 # ref: https://github.com/marketplace/actions/add-commit
+        with:
+          add: "['Payload_Type/athena/Dockerfile', 'config.json']"
+          default_author: github_actions
+          committer_email: github-actions[bot]@users.noreply.github.com
+          message: "Bump Dockerfile tag to '${{ needs.agent_build.outputs.image_tag }}'"
+          push: origin HEAD:refs/heads/${{ github.ref_name }}
           pathspec_error_handling: exitImmediately
