@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && /opt/venv/bin/pip install -r /tmp/requirements.txt
 
 
-FROM ubuntu:24.04 AS bof-builder
+FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS bof-builder
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
