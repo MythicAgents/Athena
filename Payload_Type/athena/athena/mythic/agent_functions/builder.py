@@ -344,9 +344,12 @@ def _add_project_references(csproj_path: str, project_rel_paths: list[str]) -> N
     csproj_dir = os.path.dirname(os.path.abspath(csproj_path))
     solution_dir = os.path.dirname(csproj_dir)
 
+    # References inside conditional ItemGroups (local test configurations) do not count as present.
     existing = {
         elem.get("Include", "").replace("/", "\\").lower()
-        for elem in root.iter("ProjectReference")
+        for group in root.iter("ItemGroup")
+        if not group.get("Condition")
+        for elem in group.iter("ProjectReference")
     }
 
     item_group = ET.Element("ItemGroup")

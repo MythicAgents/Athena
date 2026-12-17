@@ -1,4 +1,15 @@
 ## Changelog
+Unreleased
+- Seeded obfuscation
+    - With `obfuscate` enabled, every symbol, string and assembly name is derived from the payload UUID using the
+      [Obfuscar fork](https://github.com/checkymander/Obfuscar-custom); the same UUID always builds the same names
+    - Plugins loaded at runtime are built for the payload's UUID by the `load` command, and plugins built for another
+      (or no) UUID are rejected with a clear error
+    - `cursed` config and commands that parse arguments with reflection JSON keep their original parameter names
+- Builder
+    - C2 profile references that only exist for local test configurations are no longer treated as already referenced,
+      so Windows payloads include the selected profile
+
 01/30/2024 - 2.0 Release
 - Refactor of entire agent
     - Core Agent now makes use of Dependency Injection

@@ -337,6 +337,27 @@ class TestProjectAndFileHelpers:
             r"..\whoami\whoami.csproj",
         ]
 
+    def test_add_project_references_ignores_conditional_references(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        csproj = code_dir / "AthenaCore" / "AthenaCore.csproj"
+        csproj.write_text(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+            "  <ItemGroup Condition=\"'$(LinuxTest)' == 'True'\">\n"
+            "    <ProjectReference Include=\"..\\Agent.Profiles.Http\\Agent.Profiles.Http.csproj\" />\n"
+            "  </ItemGroup>\n"
+            "</Project>\n",
+            encoding="utf-8",
+        )
+
+        builder._add_project_references(str(csproj), ["Agent.Profiles.Http/Agent.Profiles.Http.csproj"])
+
+        root = ET.fromstring(csproj.read_text(encoding="utf-8"))
+        includes = [el.get("Include") for el in root.iter("ProjectReference")]
+        assert includes == [
+            r"..\Agent.Profiles.Http\Agent.Profiles.Http.csproj",
+            r"..\Agent.Profiles.Http\Agent.Profiles.Http.csproj",
+        ]
+
     def test_add_trimmer_root_assemblies_deduplicates_and_preserves_comments(self, tmp_path: pathlib.Path):
         code_dir = _create_fake_agent_code(tmp_path)
         csproj = code_dir / "AthenaCore" / "AthenaCore.csproj"
