@@ -21,14 +21,14 @@ import xml.etree.ElementTree as ET
 
 DOTNET_CHANNEL_PREFIX = "10.0."
 SEED_NAMES_PROPS = "SeedNames.props"
-SYLLABLE_COUNT = 3
 
 # Assembly names are pronounceable pseudo-words too, so the files on disk don't look like random strings.
-SYLLABLE_ONSETS = ("b", "c", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z",
-                   "br", "cr", "dr", "fr", "gr", "pr", "tr", "bl", "cl", "fl", "gl", "pl", "sl", "st", "sp", "ch", "sh")
 SYLLABLE_SIMPLE_ONSETS = ("b", "c", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z")
-SYLLABLE_VOWELS = ("a", "e", "i", "o", "u", "ai", "ea", "ou", "ie", "oo", "io")
-SYLLABLE_CODAS = ("", "", "", "", "", "n", "n", "r", "l", "s", "t", "d", "m", "k", "st", "nd", "nt", "ng", "ck", "th")
+SYLLABLE_CLUSTER_ONSETS = ("br", "cr", "dr", "fr", "gr", "pr", "tr", "bl", "cl", "fl", "gl", "pl", "sl", "sw", "sh", "ch", "th", "st", "sp")
+SYLLABLE_VOWELS = tuple("a" * 4 + "e" * 4 + "i" * 4 + "o" * 4 + "u" * 3) + ("ai", "ea", "ou", "ie", "oo")
+SYLLABLE_CODAS = ("",) * 9 + ("n", "r", "l", "s", "t", "d", "m", "k", "ng", "ck")
+CLUSTER_ONSET_PERCENT = 35
+SYLLABLE_COUNT = 3
 
 # The entry assembly takes its name from the RandomName MSBuild property (the caller passes the seeded name).
 ENTRY_PROJECT = "AthenaCore"
@@ -57,7 +57,11 @@ def seeded_assembly_name(seed: str, original: str) -> str:
     name = ""
     closed = False
     for _ in range(SYLLABLE_COUNT):
-        onsets = SYLLABLE_SIMPLE_ONSETS if closed else SYLLABLE_ONSETS
+        cluster = not closed
+        if cluster:
+            value, roll = divmod(value, 100)
+            cluster = roll < CLUSTER_ONSET_PERCENT
+        onsets = SYLLABLE_CLUSTER_ONSETS if cluster else SYLLABLE_SIMPLE_ONSETS
         value, onset = divmod(value, len(onsets))
         value, vowel = divmod(value, len(SYLLABLE_VOWELS))
         value, coda = divmod(value, len(SYLLABLE_CODAS))
