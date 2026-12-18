@@ -100,3 +100,39 @@ def test_sync_platform_dlls_copies_dependency_dlls_back_to_agent_code_bin(tmp_pa
     assert (agent_code / "bin" / "common" / "System.Drawing.Common.dll").read_bytes() == b"drawing-dll"
     assert (agent_code / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").read_bytes() == b"ds-dll"
     assert not (agent_code / "bin" / "common" / "ignore.txt").exists()
+
+
+def test_load_smb_and_screenshot_dispatch_all_required_library_subtasks(tmp_path):
+    for command_name, expected_libs in (
+        (
+            "smb",
+            [
+                "H.Formatters.dll",
+                "H.Formatters.System.Text.Json.dll",
+                "NamedPipeServerStream.NetFrameworkVersion.dll",
+                "H.Pipes.dll",
+                "H.Pipes.AccessControl.dll",
+            ],
+        ),
+        (
+            "screenshot",
+            [
+                "Microsoft.Win32.SystemEvents.dll",
+                "System.Private.Windows.Core.dll",
+                "System.Private.Windows.GdiPlus.dll",
+                "System.Drawing.Common.dll",
+            ],
+        ),
+    ):
+        (tmp_path / command_name).mkdir()
+        cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+        task_data = _make_task_data(command_name, [{"name": "obfuscate", "value": True}])
+
+        with (
+            patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-dll", "SEEDED.dll")),
+            patch.object(load_mod, "SendMythicRPCTaskCreateSubtask", new=AsyncMock()) as mock_subtask,
+        ):
+            asyncio.run(cmd.create_go_tasking(task_data))
+
+        dispatched = [json.loads(call.args[0].Params)["libraryname"] for call in mock_subtask.await_args_list]
+        assert dispatched == expected_libs

@@ -14,16 +14,20 @@
 
 	<PropertyGroup>
 		<CommonTargetDir>$(ProjectDir)..\bin\common\</CommonTargetDir>
+		<WinTargetDir>$(ProjectDir)..\bin\windows\</WinTargetDir>
 	</PropertyGroup>
 	<ItemGroup>
-		<AllDlls Include="$(TargetDir)System.Drawing.Common.dll" />
+		<AllDlls Include="$(TargetDir)System.Drawing.Common.dll;$(TargetDir)System.Private.Windows.Core.dll;$(TargetDir)System.Private.Windows.GdiPlus.dll;$(TargetDir)Microsoft.Win32.SystemEvents.dll" />
+		<WinDlls Include="$(TargetDir)runtimes/win/lib/net10.0/Microsoft.Win32.SystemEvents.dll" />
 	</ItemGroup>
 	<Target Name="CopyPlatformDlls" AfterTargets="Build">
 		<!-- Ensure the target directories exist -->
 		<MakeDir Directories="$(CommonTargetDir)" Condition="!Exists('$(CommonTargetDir)')" />
+		<MakeDir Directories="$(WinTargetDir)" Condition="!Exists('$(WinTargetDir)')" />
 
 		<!-- Copy the filtered DLLs -->
-		<Copy SourceFiles="@(AllDlls)" DestinationFolder="$(CommonTargetDir)"/>
+		<Copy SourceFiles="@(AllDlls)" DestinationFolder="$(CommonTargetDir)" />
+		<Copy SourceFiles="@(WinDlls)" DestinationFolder="$(WinTargetDir)" />
 	</Target>
   <ItemGroup>
     <ProjectReference Include="..\Agent.Models\Agent.Models.csproj" />

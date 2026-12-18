@@ -117,7 +117,19 @@ class LoadCommand(CommandBase):
             "ds": [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}],
             "ssh": [{"libraryname": "Renci.SshNet.dll", "target": "plugin"},{"libraryname":"BouncyCastle.Cryptography.dll", "target":"plugin"}],
             "sftp": [{"libraryname": "Renci.SshNet.dll", "target": "plugin"},{"libraryname":"BouncyCastle.Cryptography.dll", "target":"plugin"}],
-            "screenshot": [{"libraryname": "System.Drawing.Common.dll", "target": "plugin"}],
+            "smb": [
+                {"libraryname": "H.Formatters.dll", "target": "plugin"},
+                {"libraryname": "H.Formatters.System.Text.Json.dll", "target": "plugin"},
+                {"libraryname": "NamedPipeServerStream.NetFrameworkVersion.dll", "target": "plugin"},
+                {"libraryname": "H.Pipes.dll", "target": "plugin"},
+                {"libraryname": "H.Pipes.AccessControl.dll", "target": "plugin"},
+            ],
+            "screenshot": [
+                {"libraryname": "Microsoft.Win32.SystemEvents.dll", "target": "plugin"},
+                {"libraryname": "System.Private.Windows.Core.dll", "target": "plugin"},
+                {"libraryname": "System.Private.Windows.GdiPlus.dll", "target": "plugin"},
+                {"libraryname": "System.Drawing.Common.dll", "target": "plugin"},
+            ],
             # Add more commands as needed
         }
 

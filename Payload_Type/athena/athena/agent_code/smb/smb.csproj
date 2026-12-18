@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <Configurations>Debug;Release;LocalDebugGitHub;LocalDebugHttp;LocalDebugWebsocket;LocalDebugSmb;LocalDebugDiscord</Configurations>
   </PropertyGroup>
 
@@ -11,6 +12,18 @@
     <PackageReference Include="H.Pipes" Version="14.0.0" />
     <PackageReference Include="H.Pipes.AccessControl" Version="14.0.0" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <CommonTargetDir>$(ProjectDir)..\bin\common\</CommonTargetDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <AllDlls Include="$(TargetDir)H.Formatters.dll;$(TargetDir)H.Formatters.System.Text.Json.dll;$(TargetDir)H.Pipes.dll;$(TargetDir)H.Pipes.AccessControl.dll;$(TargetDir)NamedPipeServerStream.NetFrameworkVersion.dll" />
+  </ItemGroup>
+  <Target Name="CopyPlatformDlls" AfterTargets="Build">
+    <MakeDir Directories="$(CommonTargetDir)" Condition="!Exists('$(CommonTargetDir)')" />
+    <Copy SourceFiles="@(AllDlls)" DestinationFolder="$(CommonTargetDir)" />
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="..\Agent.Models\Agent.Models.csproj" />
   </ItemGroup>
