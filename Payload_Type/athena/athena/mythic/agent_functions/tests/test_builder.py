@@ -1,6 +1,8 @@
 import asyncio
 import importlib.util
 import json
+import re
+import subprocess
 import os
 import pathlib
 import sys
@@ -357,6 +359,25 @@ class TestProjectAndFileHelpers:
             r"..\Agent.Profiles.Http\Agent.Profiles.Http.csproj",
             r"..\Agent.Profiles.Http\Agent.Profiles.Http.csproj",
         ]
+
+    def test_seed_names_are_pronounceable_unique_and_deterministic(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        build_utils = pathlib.Path(builder.__file__).resolve().parents[2] / "agent_code" / "build_utils.py"
+
+        def run(seed: str) -> dict:
+            out = subprocess.run(
+                [sys.executable, str(build_utils), "names", str(code_dir), seed],
+                capture_output=True, text=True, check=True,
+            )
+            return json.loads(out.stdout.strip().splitlines()[-1])
+
+        names = run("11111111-2222-3333-4444-555555555555")
+        assert names == run("11111111-2222-3333-4444-555555555555")
+        assert names != run("99999999-8888-7777-6666-555555555555")
+        assert len(set(names.values())) == len(names)
+        for name in names.values():
+            assert re.fullmatch(r"[A-Z][a-z]+", name), name
+        assert (code_dir / "SeedNames.props").exists()
 
     def test_add_trimmer_root_assemblies_deduplicates_and_preserves_comments(self, tmp_path: pathlib.Path):
         code_dir = _create_fake_agent_code(tmp_path)

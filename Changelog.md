@@ -2,7 +2,8 @@
 Unreleased
 - Seeded obfuscation
     - With `obfuscate` enabled, every symbol, string and assembly name is derived from the payload UUID using the
-      [Obfuscar fork](https://github.com/checkymander/Obfuscar-custom); the same UUID always builds the same names
+      [Obfuscar fork](https://github.com/checkymander/Obfuscar-custom); the same UUID always builds the same names,
+      and names are pronounceable words rather than random-looking strings
     - Plugins loaded at runtime are built for the payload's UUID by the `load` command, and plugins built for another
       (or no) UUID are rejected with a clear error
     - `cursed` config and commands that parse arguments with reflection JSON keep their original parameter names
