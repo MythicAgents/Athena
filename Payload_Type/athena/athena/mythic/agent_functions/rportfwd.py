@@ -1,122 +1,147 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.cli_parser import parse_cli_arguments, validate_port
+
+
 class RPortFwdArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
         self.args = [
             CommandParameter(
                 name="action",
+                cli_name="action",
+                display_name="Action",
                 type=ParameterType.ChooseOne,
                 choices=["start", "stop"],
                 default_value="start",
-                description="Start or Stop rportfwd in this callback.",
+                description="Start or stop rportfwd (prefer rportfwd-start and rportfwd-stop)",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
                         required=True,
-                        name="Default",
+                        group_name="Default",
                     ),
-                ]
+                ],
             ),
             CommandParameter(
                 name="lport",
+                cli_name="lport",
+                display_name="Local Port",
                 type=ParameterType.Number,
                 description="Local port to open on host where agent is running",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=1,
                         required=True,
-                        name="Default",
+                        group_name="Default",
                     ),
-                ]
+                ],
             ),
             CommandParameter(
                 name="rport",
+                cli_name="rport",
+                display_name="Remote Port",
                 type=ParameterType.Number,
                 description="Remote port to connect to when a new connection comes in",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=2,
                         required=False,
-                        name="Default",
+                        group_name="Default",
                     ),
-                ]
+                ],
             ),
             CommandParameter(
                 name="rhost",
+                cli_name="rhost",
+                display_name="Remote Host",
                 type=ParameterType.String,
                 description="Remote IP to connect to when a new connection comes in",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=3,
                         required=False,
-                        name="Default",
+                        group_name="Default",
                     ),
-                ]
+                ],
             ),
         ]
 
     async def parse_arguments(self):
-        self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(
+            self,
+            ("action", "lport", "rhost", "rport"),
+            require_args=True,
+            usage=RPortFwdCommand.help_cmd,
+        )
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class RPortFwdCommand(CommandBase):
     cmd = "rportfwd"
     needs_admin = False
-    help_cmd = "rportfwd start -lport=1234 -rhost=127.0.0.1 -rport=1234"
-    description = "start or stop rportfwd."
+    help_cmd = """Prefer the dedicated commands: rportfwd-start, rportfwd-stop
+
+rportfwd start -lport 1234 -rhost 127.0.0.1 -rport 1234
+rportfwd stop -lport 1234"""
+    description = "Start or stop reverse port forwarding"
     version = 1
     author = "@checkymander"
     argument_class = RPortFwdArguments
     attackmapping = ["T1090"]
     attributes = CommandAttributes(
         load_only=False,
-        builtin=False
+        builtin=False,
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        if taskData.args.get_arg("action") == "stop":
-            resp = await SendMythicRPCProxyStopCommand(MythicRPCProxyStopMessage(
-                TaskID = taskData.Task.ID,
-                PortType = "rpfwd",
-                Port = taskData.args.get_arg("lport")
-            ))
+        action = (taskData.args.get_arg("action") or "start").strip().lower()
+        lport = validate_port(taskData.args.get_arg("lport"), "lport")
 
-            if not resp.Success:
-                raise Exception("Failed to stop rportfwd: {}".format(resp.Error))
-
-            response = PTTaskCreateTaskingMessageResponse(
-                    TaskID = taskData.Task.ID,
-                    Success = True,
-                    DisplayParams = "Tasked Athena to stop listening on port {}".format(taskData.args.get_arg("lport"))
+        if action == "stop":
+            resp = await SendMythicRPCProxyStopCommand(
+                MythicRPCProxyStopMessage(
+                    TaskID=taskData.Task.ID,
+                    PortType="rpfwd",
+                    Port=lport,
                 )
-            return response       
-        else:
-            if not taskData.args.get_arg("rhost"):
-                raise Exception("Missing remote host to forward to.")
-            if taskData.args.get_arg("rport") == 0:
-                raise Exception("Missing remote port to forward to.")
+            )
+            if not resp.Success:
+                raise Exception(f"Failed to stop rportfwd: {resp.Error}")
 
-            resp = await SendMythicRPCProxyStartCommand(MythicRPCProxyStartMessage(
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=True,
+                DisplayParams=f"Tasked Athena to stop listening on port {lport}",
+            )
+
+        rhost = (taskData.args.get_arg("rhost") or "").strip()
+        if not rhost:
+            raise Exception("Missing remote host to forward to.")
+        rport = validate_port(taskData.args.get_arg("rport"), "rport")
+
+        resp = await SendMythicRPCProxyStartCommand(
+            MythicRPCProxyStartMessage(
                 TaskID=taskData.Task.ID,
                 PortType="rpfwd",
-                LocalPort=taskData.args.get_arg("lport"),
-                RemoteIP = taskData.args.get_arg("rhost"),
-                RemotePort = taskData.args.get_arg("rport"),
-            ))
+                LocalPort=lport,
+                RemoteIP=rhost,
+                RemotePort=rport,
+            )
+        )
+        if not resp.Success:
+            raise Exception(f"Failed to start rportfwd: {resp.Error}")
 
-            if not resp.Success:
-                raise Exception("Failed to start rportfwd: {}".format(resp.Error))
-            else:
-                response = PTTaskCreateTaskingMessageResponse(
-                    TaskID = taskData.Task.ID,
-                    Success = True,
-                    DisplayParams = "Tasked Athena to forward port {} to {}:{}".format(taskData.args.get_arg("lport"), taskData.args.get_arg("rhost"), taskData.args.get_arg("rport")),
-                )
-                taskData.args.remove_arg("rport")
-                taskData.args.remove_arg("rhost")
-                return response
+        taskData.args.remove_arg("rport")
+        taskData.args.remove_arg("rhost")
+        return PTTaskCreateTaskingMessageResponse(
+            TaskID=taskData.Task.ID,
+            Success=True,
+            DisplayParams=f"Tasked Athena to forward port {lport} to {rhost}:{rport}",
+        )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

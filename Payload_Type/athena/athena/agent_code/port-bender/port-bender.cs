@@ -13,13 +13,20 @@ namespace Agent
         private const int MinPort = 1;
         private const int MaxPort = 65535;
         public string Name => "port-bender";
+        private readonly IPAddress _bindAddress;
         private IMessageManager messageManager { get; set; }
         private bool running = false;
         private string start_task = String.Empty;
         private TcpForwarderSlim? fwdr;
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : this(messageManager, IPAddress.Any)
+        {
+        }
+
+        internal Plugin(IMessageManager messageManager, IPAddress bindAddress)
         {
             this.messageManager = messageManager;
+            this._bindAddress = bindAddress;
         }
 
         public async Task Execute(ServerJob job)
@@ -106,10 +113,21 @@ namespace Agent
                 }
             }
 
-            IPEndPoint local = new IPEndPoint(IPAddress.Any, args.port);
+            IPEndPoint local = new IPEndPoint(_bindAddress, args.port);
             IPEndPoint remote = new IPEndPoint(target, port);
 
             var forwarder = new TcpForwarderSlim();
+            try
+            {
+                forwarder.Bind(local);
+            }
+            catch (Exception ex)
+            {
+                forwarder.Stop();
+                messageManager.WriteLine($"Listener failed: {ex.Message}", job.task.id, true, "error");
+                return;
+            }
+
             this.fwdr = forwarder;
             start_task = job.task.id;
             running = true;
@@ -118,7 +136,7 @@ namespace Agent
             {
                 try
                 {
-                    forwarder.Start(local, remote);
+                    forwarder.AcceptLoop(remote);
                 }
                 catch (Exception ex)
                 {

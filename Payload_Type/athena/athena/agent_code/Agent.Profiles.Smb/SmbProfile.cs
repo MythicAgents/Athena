@@ -222,6 +222,7 @@ namespace Agent.Profiles
             {
                 this.logger.Debug($"[smb] Send error: {e.Message}");
                 this.connected = false;
+                onClientConnectedSignal.Reset();
                 return false;
             }
         }

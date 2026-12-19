@@ -6,6 +6,7 @@ namespace Agent.Tests.TestClasses
     {
         private readonly object _responsesLock = new();
         public List<string> taskResponses { get; } = new();
+        public List<InteractMessage> interactMessages { get; } = new();
         public ConcurrentDictionary<string, ServerJob> activeJobs { get; } = new();
         public AutoResetEvent hasResponse { get; } = new(false);
 
@@ -21,6 +22,11 @@ namespace Agent.Tests.TestClasses
 
         public void AddInteractMessage(InteractMessage im)
         {
+            lock (_responsesLock)
+            {
+                interactMessages.Add(im);
+            }
+
             hasResponse.Set();
         }
 

@@ -1,5 +1,8 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+
 
 class KeyloggerArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,25 +10,39 @@ class KeyloggerArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="action",
-                type=ParameterType.String,
-                description="Start or Stop",
-            )]
+                cli_name="action",
+                display_name="Action",
+                type=ParameterType.ChooseOne,
+                choices=["start", "stop"],
+                default_value="start",
+                description="Start or stop (prefer keylogger-start and keylogger-stop)",
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        required=True,
+                        ui_position=0,
+                        group_name="Default",
+                    )
+                ],
+            )
+        ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("action", self.command_line)
-        else:
-            self.add_arg("action","start")
+        parsed = parse_cli_arguments(self, ("action",))
+        if not parsed:
+            self.add_arg("action", "start")
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class KeyloggerCommand(CommandBase):
     cmd = "keylogger"
     needs_admin = False
-    help_cmd = "keylogger"
-    description = "Start the keylogger"
+    help_cmd = """Prefer the dedicated commands: keylogger-start, keylogger-stop
+
+keylogger start
+keylogger stop"""
+    description = "Start or stop the keylogger plugin"
     version = 1
     author = "@checkymander"
     attackmapping = ["T1056.001"]
@@ -33,17 +50,15 @@ class KeyloggerCommand(CommandBase):
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
     )
+
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        action = (taskData.args.get_arg("action") or "start").strip().lower()
+        taskData.args.add_arg("action", action)
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=action,
         )
-        
-        response.DisplayParams = taskData.args.get_arg("action")
-        if taskData.args.get_arg("action") == "":
-            taskData.args.add_arg("action", "start")
-
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

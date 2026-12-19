@@ -1,28 +1,32 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+
 
 class TokenArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
-        self.args = [            
+        self.args = [
             CommandParameter(
                 name="action",
                 cli_name="action",
                 display_name="Action",
-                description="The domain to log on to (set to . for local accounts)",
+                description="Token action to perform (prefer token-make, token-steal, token-list)",
                 type=ParameterType.ChooseOne,
-                choices = ["make", "steal", "list"],
+                choices=["make", "steal", "list"],
+                default_value="list",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position = 0,
+                        ui_position=0,
                     ),
                     ParameterGroupInfo(
                         required=True,
                         group_name="Steal",
-                        ui_position = 0,
-                    )
+                        ui_position=0,
+                    ),
                 ],
             ),
             CommandParameter(
@@ -31,11 +35,12 @@ class TokenArguments(TaskArguments):
                 display_name="Domain",
                 description="The domain to log on to (set to . for local accounts)",
                 type=ParameterType.String,
+                default_value=".",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position = 1,
+                        ui_position=1,
                     )
                 ],
             ),
@@ -50,7 +55,7 @@ class TokenArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position = 2,
+                        ui_position=2,
                     )
                 ],
             ),
@@ -65,12 +70,12 @@ class TokenArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position = 3,
+                        ui_position=3,
                     )
                 ],
             ),
             CommandParameter(
-                name="netonly",
+                name="netOnly",
                 cli_name="netonly",
                 display_name="NetOnly",
                 description="Perform a netonly logon",
@@ -80,22 +85,21 @@ class TokenArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position = 4,
+                        ui_position=4,
                     )
                 ],
             ),
             CommandParameter(
                 name="pid",
                 cli_name="pid",
-                display_name="pid",
-                description="The pid of the process to impersonate",
+                display_name="PID",
+                description="The PID of the process to impersonate",
                 type=ParameterType.Number,
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         group_name="Steal",
-                        ui_position = 1 
+                        ui_position=1,
                     ),
                 ],
             ),
@@ -110,34 +114,35 @@ class TokenArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position = 5
+                        ui_position=5,
                     ),
-                    ParameterGroupInfo(
-                        required=False,
-                        group_name="Steal",
-                        ui_position = 2
-                    )
                 ],
             ),
         ]
+
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.load_args_from_cli_string(self.command_line)
+        parse_cli_arguments(self, ("action",))
+        action = (self.get_arg("action") or "").strip().lower()
+        if action == "steal" and self.get_arg("pid") is not None:
+            self.parameter_group_name = "Steal"
+        elif action in ("make", "list"):
+            self.parameter_group_name = "Default"
+
+    async def parse_dictionary(self, dictionary_arguments):
+        if "netonly" in dictionary_arguments and "netOnly" not in dictionary_arguments:
+            dictionary_arguments = {**dictionary_arguments, "netOnly": dictionary_arguments["netonly"]}
+        self.load_args_from_dictionary(dictionary_arguments)
+
 
 class TokenCommand(CommandBase):
     cmd = "token"
     needs_admin = False
     help_cmd = """
-    Create a new token for a domain user:
-    token -action make -username <user> -password <password> -domain <domain> -netonly true -name <descriptive name>
-    token -action make -username myuser@contoso.com -password P@ssw0rd -netonly true
-    token -action make -username myuser -password P@ssword -domain contoso.com -netonly false
-    
-    Create a new token for a local user:
-    token -action make -username mylocaladmin -password P@ssw0rd! -domain . -netonly true
+    Prefer the dedicated commands: token-make, token-steal, token-list
+
+    token make -username <user> -password <password> -domain <domain> [-netonly true] [-name <label>]
+    token steal -pid <pid>
+    token list
     """
     description = "Change impersonation context for current user"
     version = 1
@@ -151,11 +156,22 @@ class TokenCommand(CommandBase):
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        action = (taskData.args.get_arg("action") or "").strip().lower()
+        if action == "make":
+            domain = (taskData.args.get_arg("domain") or ".").strip()
+            username = (taskData.args.get_arg("username") or "").strip()
+            net_only = bool(taskData.args.get_arg("netOnly"))
+            display = f"make {domain}\\{username} (netOnly={net_only})"
+        elif action == "steal":
+            display = f"steal PID {taskData.args.get_arg('pid')}"
+        else:
+            display = action or "list"
+
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=display,
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

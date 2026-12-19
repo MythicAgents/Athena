@@ -1,33 +1,114 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
-using Agent;
-using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Text.Json;
-using Renci.SshNet;
 using Agent.Utilities;
+using Renci.SshNet;
 using Renci.SshNet.Sftp;
-using System.IO;
+using System.Collections.Concurrent;
+using System.Text;
 
 namespace sftp
 {
+    internal sealed record SftpFileEntry(
+        string Name,
+        long Size,
+        DateTime LastAccessTime,
+        bool IsSymbolicLink,
+        bool IsDirectory,
+        bool OwnerCanRead,
+        bool OwnerCanWrite,
+        bool OwnerCanExecute,
+        bool GroupCanRead,
+        bool GroupCanWrite,
+        bool GroupCanExecute,
+        bool OthersCanRead,
+        bool OthersCanWrite,
+        bool OthersCanExecute);
+
+    internal interface ISftpSession : IDisposable
+    {
+        bool IsConnected { get; }
+        string Host { get; }
+        string Username { get; }
+        string WorkingDirectory { get; }
+        Task ConnectAsync(CancellationToken ct);
+        IEnumerable<SftpFileEntry> ListDirectory(string path);
+        void ChangeDirectory(string path);
+        void CreateDirectory(string path);
+        void Delete(string path);
+        Stream OpenRead(string path);
+        Stream OpenWrite(string path);
+    }
+
+    internal sealed class SftpClientSession : ISftpSession
+    {
+        private readonly SftpClient _client;
+        private readonly PrivateKeyFile? _keyFile;
+
+        public SftpClientSession(ConnectionInfo connectionInfo, PrivateKeyFile? keyFile)
+        {
+            _client = new SftpClient(connectionInfo);
+            _keyFile = keyFile;
+        }
+
+        public bool IsConnected => _client.IsConnected;
+        public string Host => _client.ConnectionInfo.Host;
+        public string Username => _client.ConnectionInfo.Username;
+        public string WorkingDirectory => _client.WorkingDirectory;
+
+        public Task ConnectAsync(CancellationToken ct) => _client.ConnectAsync(ct);
+
+        public IEnumerable<SftpFileEntry> ListDirectory(string path) =>
+            _client.ListDirectory(path).Select(file => new SftpFileEntry(
+                file.Name,
+                file.Attributes.Size,
+                file.LastAccessTime,
+                file.IsSymbolicLink,
+                file.IsDirectory,
+                file.OwnerCanRead,
+                file.OwnerCanWrite,
+                file.OwnerCanExecute,
+                file.GroupCanRead,
+                file.GroupCanWrite,
+                file.GroupCanExecute,
+                file.OthersCanRead,
+                file.OthersCanWrite,
+                file.OthersCanExecute));
+
+        public void ChangeDirectory(string path) => _client.ChangeDirectory(path);
+        public void CreateDirectory(string path) => _client.CreateDirectory(path);
+        public void Delete(string path) => _client.Delete(path);
+        public Stream OpenRead(string path) => _client.OpenRead(path);
+        public Stream OpenWrite(string path) => _client.OpenWrite(path);
+
+        public void Dispose()
+        {
+            try
+            {
+                if (_client.IsConnected)
+                {
+                    _client.Disconnect();
+                }
+            }
+            catch { }
+            try { _client.Dispose(); } catch { }
+            try { _keyFile?.Dispose(); } catch { }
+        }
+    }
+
     public class SftpFileJob
     {
-        public string file_id { get; set; }
+        public string file_id { get; set; } = string.Empty;
         public string task_id { get; set; }
-        public SftpFileStream stream { get; set; }
+        public Stream stream { get; set; }
         public int total_chunks { get; set; }
         public int chunk_num { get; set; }
         public int chunk_size { get; set; }
         public string path { get; set; }
         public long bytesRead { get; set; }
-        public bool complete { get; set; } = false;
-        public bool started { get; set; } = false;
-        public SftpFileJob(string task_id, SftpFileStream stream, string path, int chunk_size)
+        public bool complete { get; set; }
+        public bool started { get; set; }
+
+        public SftpFileJob(string task_id, Stream stream, string path, int chunk_size)
         {
             this.stream = stream;
             this.task_id = task_id;
@@ -36,9 +117,10 @@ namespace sftp
             this.chunk_num = 0;
             this.total_chunks = 0;
         }
+
         public bool SetTotalChunks(double totalSize)
         {
-            if (chunk_size <= 0)
+            if (chunk_size <= 0 || totalSize <= 0)
             {
                 return false;
             }
@@ -46,7 +128,7 @@ namespace sftp
             try
             {
                 this.total_chunks = (int)Math.Ceiling(totalSize / chunk_size);
-                return true;
+                return this.total_chunks > 0;
             }
             catch
             {
@@ -58,20 +140,37 @@ namespace sftp
     public class Plugin : IInteractivePlugin, IFilePlugin
     {
         private const int DefaultSftpPort = 22;
+        private const int MinPort = 1;
+        private const int MaxPort = 65535;
         private const int StatusBarWidth = 50;
 
-        public string Name => "sftp";
-        private readonly ConcurrentDictionary<string, SftpClient> sessions = new();
+        private readonly Func<ConnectionInfo, PrivateKeyFile?, ISftpSession> _sessionFactory;
+        private readonly ConcurrentDictionary<string, ISftpSession> sessions = new();
         private readonly ConcurrentDictionary<string, SftpFileJob> downloadJobs = new();
         private readonly ConcurrentDictionary<string, SftpFileJob> uploadJobs = new();
-        private IMessageManager messageManager { get; set; }
-        private IAgentConfig agentConfig { get; set; }
+
+        public string Name => "sftp";
+        private IMessageManager messageManager { get; }
+        private IAgentConfig agentConfig { get; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : this(messageManager, config, (ci, keyFile) => new SftpClientSession(ci, keyFile))
         {
+        }
+
+        internal Plugin(
+            IMessageManager messageManager,
+            IAgentConfig config,
+            Func<ConnectionInfo, PrivateKeyFile?, ISftpSession> sessionFactory)
+        {
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(config);
+            ArgumentNullException.ThrowIfNull(sessionFactory);
             this.messageManager = messageManager;
             this.agentConfig = config;
+            this._sessionFactory = sessionFactory;
         }
+
         public async Task Execute(ServerJob job)
         {
             SftpArgs? args;
@@ -134,18 +233,18 @@ namespace sftp
 
             var actions = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase)
             {
-                { "get", () => StartDownload(message.task_id, decodedData) },
-                { "ls", () => ListDirectories(message.task_id, decodedData) },
-                { "cd", () => ChangeDirectory(message.task_id, decodedData) },
-                { "pwd", () => ReturnOutput(client.WorkingDirectory, message.task_id) },
-                { "put", () => StartUpload(message.task_id, decodedData) },
-                { "bye", () => Disconnect(message.task_id) },
-                { "exit", () => Disconnect(message.task_id) },
-                { "mkdir", () => CreateDirectory(message.task_id, decodedData) },
-                { "delete", () => DeleteObject(message.task_id, decodedData) },
-                { "rmdir", () => DeleteObject(message.task_id, decodedData) },
-                { "cat", () => CatFile(message.task_id, decodedData) },
-                { "help", () => GetHelp(message.task_id) },
+                ["get"] = () => StartDownload(message.task_id, decodedData),
+                ["ls"] = () => ListDirectories(message.task_id, decodedData),
+                ["cd"] = () => ChangeDirectory(message.task_id, decodedData),
+                ["pwd"] = () => ReturnOutput(client.WorkingDirectory, message.task_id),
+                ["put"] = () => StartUpload(message.task_id, decodedData),
+                ["bye"] = () => Disconnect(message.task_id),
+                ["exit"] = () => Disconnect(message.task_id),
+                ["mkdir"] = () => CreateDirectory(message.task_id, decodedData),
+                ["delete"] = () => DeleteObject(message.task_id, decodedData),
+                ["rmdir"] = () => DeleteObject(message.task_id, decodedData),
+                ["cat"] = () => CatFile(message.task_id, decodedData),
+                ["help"] = () => GetHelp(message.task_id),
             };
 
             if (!actions.TryGetValue(parts[0], out var action))
@@ -168,6 +267,66 @@ namespace sftp
                 await HandleDownloadMessage(response);
             }
         }
+
+        internal static (string Host, int Port) ParseHostAndPort(string host)
+        {
+            if (host.StartsWith('['))
+            {
+                int closeBracket = host.IndexOf(']');
+                if (closeBracket > 1)
+                {
+                    string ipv6Host = host.Substring(1, closeBracket - 1);
+                    if (closeBracket + 2 < host.Length &&
+                        host[closeBracket + 1] == ':' &&
+                        int.TryParse(host.Substring(closeBracket + 2), out int bracketPort) &&
+                        bracketPort >= MinPort &&
+                        bracketPort <= MaxPort)
+                    {
+                        return (ipv6Host, bracketPort);
+                    }
+
+                    return (ipv6Host, DefaultSftpPort);
+                }
+            }
+
+            int colonIndex = host.LastIndexOf(':');
+            if (colonIndex > 0 &&
+                host.IndexOf(':') == colonIndex &&
+                colonIndex < host.Length - 1 &&
+                int.TryParse(host.Substring(colonIndex + 1), out int parsedPort) &&
+                parsedPort >= MinPort &&
+                parsedPort <= MaxPort)
+            {
+                return (host.Substring(0, colonIndex), parsedPort);
+            }
+
+            return (host, DefaultSftpPort);
+        }
+
+        internal static string FormatPermissions(SftpFileEntry file)
+        {
+            string typeFlag = file.IsSymbolicLink ? "s" : (file.IsDirectory ? "d" : "-");
+            return typeFlag +
+                $"{(file.OwnerCanRead ? "r" : "-")}{(file.OwnerCanWrite ? "w" : "-")}{(file.OwnerCanExecute ? "x" : "-")}" +
+                $"{(file.GroupCanRead ? "r" : "-")}{(file.GroupCanWrite ? "w" : "-")}{(file.GroupCanExecute ? "x" : "-")}" +
+                $"{(file.OthersCanRead ? "r" : "-")}{(file.OthersCanWrite ? "w" : "-")}{(file.OthersCanExecute ? "x" : "-")}";
+        }
+
+        internal static string GetStatusBar(int chunk_num, int total_chunks)
+        {
+            if (total_chunks <= 0)
+            {
+                return $"[{new string('-', StatusBarWidth)}] 0%";
+            }
+
+            double progress = Math.Clamp((double)chunk_num / total_chunks, 0.0, 1.0);
+            int filledBars = (int)(progress * StatusBarWidth);
+            int emptyBars = StatusBarWidth - filledBars;
+
+            string bar = new string('#', filledBars) + new string('-', emptyBars);
+            return $"[{bar}] {progress:P0}";
+        }
+
         private async Task HandleDownloadMessage(ServerTaskingResponse response)
         {
             if (!downloadJobs.TryGetValue(response.task_id, out var downloadJob))
@@ -175,7 +334,6 @@ namespace sftp
                 return;
             }
 
-            // Handle cancellation or server error
             if (response.status != "success")
             {
                 ReturnOutput("An error occurred while communicating with the server.", downloadJob.task_id);
@@ -183,19 +341,14 @@ namespace sftp
                 return;
             }
 
-            // Initialize file ID if not already set
             if (string.IsNullOrEmpty(downloadJob.file_id))
             {
                 downloadJob.file_id = response.file_id;
             }
 
-            // Increment the chunk number
             downloadJob.chunk_num++;
-
-            // Check if the job is completed
             bool isCompleted = downloadJob.chunk_num == downloadJob.total_chunks;
 
-            // Prepare the download response
             var downloadResponse = new DownloadTaskResponse
             {
                 task_id = response.task_id,
@@ -210,29 +363,25 @@ namespace sftp
                 completed = isCompleted,
             };
 
-            var chunk = await DownloadNextChunk(downloadJob);
-            // Handle the next chunk
-            if (!string.IsNullOrEmpty(chunk))
-            {
-                downloadResponse.download.chunk_data = chunk;
-            }
-            else
+            string chunk = await DownloadNextChunk(downloadJob);
+            if (string.IsNullOrEmpty(chunk))
             {
                 ReturnOutput("Empty chunk received from server.", downloadJob.task_id);
                 CompleteFileJob(downloadJob.task_id);
                 return;
             }
 
-            // Add the response to the message manager
+            downloadResponse.download.chunk_data = chunk;
             messageManager.AddTaskResponse(downloadResponse.ToJson());
             ReturnOutput(GetStatusBar(downloadJob.chunk_num, downloadJob.total_chunks), downloadJob.task_id);
-            // Complete the job if finished
+
             if (downloadResponse.completed)
             {
                 ReturnOutput($"{downloadJob.path} downloaded", downloadJob.task_id);
                 CompleteFileJob(response.task_id);
             }
         }
+
         private async Task<string> DownloadNextChunk(SftpFileJob job)
         {
             if (job is null || job.stream is null)
@@ -244,8 +393,6 @@ namespace sftp
             {
                 long totalBytesRead = (long)job.chunk_size * (job.chunk_num - 1);
                 long remainingBytes = job.stream.Length - totalBytesRead;
-
-                // Determine the buffer size based on remaining bytes.
                 int bufferSize = (int)Math.Min(job.chunk_size, remainingBytes);
                 if (bufferSize <= 0)
                 {
@@ -255,8 +402,6 @@ namespace sftp
                 }
 
                 byte[] buffer = new byte[bufferSize];
-
-                // Seek and read from the stream.
                 job.stream.Seek(job.bytesRead, SeekOrigin.Begin);
                 int bytesRead = await job.stream.ReadAsync(buffer, 0, bufferSize);
                 if (bytesRead <= 0)
@@ -266,11 +411,8 @@ namespace sftp
                 }
 
                 job.bytesRead += bytesRead;
-
-                // Encode the chunk to Base64 using actual bytes read.
                 string chunk = Convert.ToBase64String(buffer, 0, bytesRead);
 
-                // Mark job as complete if all bytes are read.
                 if (job.bytesRead >= job.stream.Length)
                 {
                     job.complete = true;
@@ -280,12 +422,12 @@ namespace sftp
             }
             catch (Exception e)
             {
-                // Handle exceptions gracefully.
                 job.complete = true;
                 ReturnOutput(e.ToString(), job.task_id);
                 return string.Empty;
             }
         }
+
         private async Task HandleUploadMessage(ServerTaskingResponse response)
         {
             if (!uploadJobs.TryGetValue(response.task_id, out var uploadJob))
@@ -293,7 +435,6 @@ namespace sftp
                 return;
             }
 
-            //Update the chunks required for the upload
             if (uploadJob.total_chunks == 0)
             {
                 if (response.total_chunks == 0)
@@ -302,45 +443,31 @@ namespace sftp
                     CompleteFileJob(response.task_id);
                     return;
                 }
-                uploadJob.total_chunks = response.total_chunks; //Set the number of chunks provided to us from the server
+
+                uploadJob.total_chunks = response.total_chunks;
             }
 
-            //Did we get chunk data?
-            if (string.IsNullOrEmpty(response.chunk_data)) //Handle our current chunk
+            if (string.IsNullOrEmpty(response.chunk_data))
             {
                 ReturnOutput("No chunk data received from server", response.task_id);
                 CompleteFileJob(response.task_id);
                 return;
             }
 
-            //Write the chunk data to our stream
-            if (!await this.UploadNextChunk(Misc.Base64DecodeToByteArray(response.chunk_data), uploadJob))
+            if (!await UploadNextChunk(Misc.Base64DecodeToByteArray(response.chunk_data), uploadJob))
             {
                 ReturnOutput("Failed to write chunk contents to stream.", response.task_id);
                 CompleteFileJob(response.task_id);
                 return;
             }
 
-            //Increment chunk number for tracking
             uploadJob.chunk_num++;
             ReturnOutput(GetStatusBar(uploadJob.chunk_num, uploadJob.total_chunks), uploadJob.task_id);
-            //Prepare response to Mythic
-            UploadTaskResponse ur = new UploadTaskResponse()
-            {
-                task_id = response.task_id,
-                upload = new UploadTaskResponseData
-                {
-                    chunk_num = uploadJob.chunk_num,
-                    file_id = uploadJob.file_id,
-                    chunk_size = uploadJob.chunk_size,
-                    full_path = uploadJob.path
-                }
-            };
 
-            //Check if we're done
+            UploadTaskResponse ur;
             if (response.chunk_num == uploadJob.total_chunks)
             {
-                ur = new UploadTaskResponse()
+                ur = new UploadTaskResponse
                 {
                     task_id = response.task_id,
                     upload = new UploadTaskResponseData
@@ -348,15 +475,29 @@ namespace sftp
                         file_id = uploadJob.file_id,
                         full_path = uploadJob.path,
                     },
-                    completed = true
+                    completed = true,
                 };
                 CompleteFileJob(response.task_id);
                 ReturnOutput($"Successfully uploaded file to {uploadJob.path}", uploadJob.task_id);
             }
+            else
+            {
+                ur = new UploadTaskResponse
+                {
+                    task_id = response.task_id,
+                    upload = new UploadTaskResponseData
+                    {
+                        chunk_num = uploadJob.chunk_num,
+                        file_id = uploadJob.file_id,
+                        chunk_size = uploadJob.chunk_size,
+                        full_path = uploadJob.path,
+                    },
+                };
+            }
 
-            //Return response
             messageManager.AddTaskResponse(ur.ToJson());
         }
+
         private void CompleteFileJob(string task_id)
         {
             if (uploadJobs.TryRemove(task_id, out var uploadJob) && uploadJob?.stream is not null)
@@ -370,6 +511,7 @@ namespace sftp
                 downloadJob.stream.Dispose();
             }
         }
+
         private async Task<bool> UploadNextChunk(byte[] bytes, SftpFileJob job)
         {
             if (job is null || job.stream is null)
@@ -388,7 +530,8 @@ namespace sftp
                 return false;
             }
         }
-        void CreateDirectory(string task_id, string args)
+
+        private void CreateDirectory(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 2 || parts[1] == ".")
@@ -413,22 +556,12 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        async Task Connect(string task_id, SftpArgs args, CancellationToken ct)
+
+        private async Task Connect(string task_id, SftpArgs args, CancellationToken ct)
         {
-            string hostname = args.hostname ?? string.Empty;
-            int port = DefaultSftpPort;
+            var (hostname, port) = ParseHostAndPort(args.hostname ?? string.Empty);
 
-            if (hostname.Contains(':'))
-            {
-                string[] hostnameParts = hostname.Split(':');
-                hostname = hostnameParts[0];
-                if (hostnameParts.Length > 1 && int.TryParse(hostnameParts[1], out int parsedPort))
-                {
-                    port = parsedPort;
-                }
-            }
-
-            SftpClient? sftpClient = null;
+            ISftpSession? session = null;
             PrivateKeyFile? pkf = null;
             try
             {
@@ -442,55 +575,44 @@ namespace sftp
                 }
                 else
                 {
-                    authMethod = new PasswordAuthenticationMethod(args.username, args.password);
+                    authMethod = new PasswordAuthenticationMethod(args.username, args.password ?? string.Empty);
                 }
 
-                ConnectionInfo ci = new ConnectionInfo(hostname, port, args.username, authMethod);
-                sftpClient = new SftpClient(ci);
+                ConnectionInfo ci = new(hostname, port, args.username, authMethod);
+                session = _sessionFactory(ci, pkf);
+                pkf = null; // Ownership transferred to session
 
-                await sftpClient.ConnectAsync(ct);
+                await session.ConnectAsync(ct);
 
-                if (sftpClient.IsConnected && sessions.TryAdd(task_id, sftpClient))
+                if (session.IsConnected && sessions.TryAdd(task_id, session))
                 {
                     string guid = Guid.NewGuid().ToString();
-                    ReturnOutput($"Successfully initiated session {sftpClient.ConnectionInfo.Username}@{sftpClient.ConnectionInfo.Host} - {guid}", task_id);
+                    ReturnOutput($"Successfully initiated session {session.Username}@{session.Host} - {guid}", task_id);
                     return;
                 }
 
-                sftpClient.Dispose();
-                pkf?.Dispose();
+                session.Dispose();
                 ReturnOutput("Failed to establish SFTP session.", task_id);
             }
             catch (Exception e)
             {
-                sftpClient?.Dispose();
+                session?.Dispose();
                 pkf?.Dispose();
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void Disconnect(string task_id)
+
+        private void Disconnect(string task_id)
         {
             if (sessions.TryRemove(task_id, out var client))
             {
-                try
-                {
-                    if (client.IsConnected)
-                    {
-                        client.Disconnect();
-                    }
-                }
-                catch
-                {
-                }
-                finally
-                {
-                    client.Dispose();
-                }
+                client.Dispose();
             }
 
             ReturnOutput("Goodbye.", task_id);
         }
-        void ListDirectories(string task_id, string args)
+
+        private void ListDirectories(string task_id, string args)
         {
             if (!sessions.TryGetValue(task_id, out var client))
             {
@@ -506,10 +628,10 @@ namespace sftp
                     : parts[1];
 
                 var files = client.ListDirectory(path);
-                StringBuilder sb = new StringBuilder(path + Environment.NewLine);
-                foreach (SftpFile file in files)
+                StringBuilder sb = new(path + Environment.NewLine);
+                foreach (SftpFileEntry file in files)
                 {
-                    sb.AppendLine($"{FormatPermissions(file)} {file.Attributes.Size.ToString().PadLeft(10)} {file.LastAccessTime} {file.Name}");
+                    sb.AppendLine($"{FormatPermissions(file)} {file.Size.ToString().PadLeft(10)} {file.LastAccessTime} {file.Name}");
                 }
 
                 ReturnOutput(sb.ToString(), task_id);
@@ -519,7 +641,8 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void ChangeDirectory(string task_id, string args)
+
+        private void ChangeDirectory(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 2 || parts[1] == ".")
@@ -544,7 +667,8 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void DeleteObject(string task_id, string args)
+
+        private void DeleteObject(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 2 || parts[1] == ".")
@@ -569,7 +693,8 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void GetHelp(string task_id)
+
+        private void GetHelp(string task_id)
         {
             string helpText = string.Join(Environment.NewLine,
                 "Available SFTP commands:",
@@ -585,7 +710,8 @@ namespace sftp
                 "  help                            - Display this help message");
             ReturnOutput(helpText, task_id);
         }
-        void CatFile(string task_id, string args)
+
+        private void CatFile(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 2 || parts[1] == ".")
@@ -611,7 +737,8 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void StartDownload(string task_id, string args)
+
+        private void StartDownload(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 2 || parts[1] == ".")
@@ -626,11 +753,11 @@ namespace sftp
                 return;
             }
 
-            SftpFileStream? stream = null;
+            Stream? stream = null;
             try
             {
                 stream = client.OpenRead(parts[1]);
-                SftpFileJob job = new SftpFileJob(task_id, stream, parts[1], agentConfig.chunk_size);
+                SftpFileJob job = new(task_id, stream, parts[1], agentConfig.chunk_size);
                 if (!job.SetTotalChunks(stream.Length))
                 {
                     stream.Dispose();
@@ -648,7 +775,7 @@ namespace sftp
                 messageManager.AddTaskResponse(new DownloadTaskResponse
                 {
                     user_output = "",
-                    download = new DownloadTaskResponseData()
+                    download = new DownloadTaskResponseData
                     {
                         total_chunks = job.total_chunks,
                         full_path = parts[1],
@@ -669,10 +796,9 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
-        void StartUpload(string task_id, string args)
+
+        private void StartUpload(string task_id, string args)
         {
-            //0       1         2
-            //put <file_id> /path/to/file.txt
             var parts = Misc.SplitCommandLine(args);
             if (parts.Length < 3)
             {
@@ -686,14 +812,14 @@ namespace sftp
                 return;
             }
 
-            SftpFileStream? stream = null;
+            Stream? stream = null;
             try
             {
                 stream = client.OpenWrite(parts[2]);
-                SftpFileJob job = new SftpFileJob(task_id, stream, parts[2], agentConfig.chunk_size)
+                SftpFileJob job = new(task_id, stream, parts[2], agentConfig.chunk_size)
                 {
                     file_id = parts[1],
-                    chunk_num = 1
+                    chunk_num = 1,
                 };
 
                 if (!uploadJobs.TryAdd(task_id, job))
@@ -712,7 +838,7 @@ namespace sftp
                         chunk_num = job.chunk_num,
                         file_id = parts[1],
                         full_path = parts[2],
-                    }
+                    },
                 }.ToJson());
                 ReturnOutput("Put started.", task_id);
             }
@@ -722,51 +848,15 @@ namespace sftp
                 ReturnOutput(e.ToString(), task_id);
             }
         }
+
         private void ReturnOutput(string message, string task_id)
         {
-            this.messageManager.AddInteractMessage(new InteractMessage()
+            messageManager.AddInteractMessage(new InteractMessage
             {
                 task_id = task_id,
                 data = Misc.Base64Encode(message + Environment.NewLine),
                 message_type = InteractiveMessageType.Output,
             });
         }
-        string FormatPermissions(SftpFile file)
-        {
-            string typeFlag = file.IsSymbolicLink ? "s" : (file.IsDirectory ? "d" : "-");
-
-            // Mimic Linux-style permissions, e.g., "-rw-r--r--"
-            return typeFlag +
-                    string.Format("{0}{1}{2}",
-                file.OwnerCanRead ? "r" : "-",
-                file.OwnerCanWrite ? "w" : "-",
-                file.OwnerCanExecute ? "x" : "-"
-            ) +
-                    string.Format("{0}{1}{2}",
-                file.GroupCanRead ? "r" : "-",
-                file.GroupCanWrite ? "w" : "-",
-                file.GroupCanExecute ? "x" : "-"
-            ) +
-                    string.Format("{0}{1}{2}",
-                file.OthersCanRead ? "r" : "-",
-                file.OthersCanWrite ? "w" : "-",
-                file.OthersCanExecute ? "x" : "-"
-            );
-        }
-        string GetStatusBar(int chunk_num, int total_chunks)
-        {
-            if (total_chunks <= 0)
-            {
-                return $"[{new string('-', StatusBarWidth)}] 0%";
-            }
-
-            double progress = Math.Clamp((double)chunk_num / total_chunks, 0.0, 1.0);
-            int filledBars = (int)(progress * StatusBarWidth);
-            int emptyBars = StatusBarWidth - filledBars;
-
-            string bar = new string('#', filledBars) + new string('-', emptyBars);
-            return $"[{bar}] {progress:P0}";
-        }
-
     }
 }

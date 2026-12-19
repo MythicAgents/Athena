@@ -51,63 +51,88 @@ namespace Agent
                 return;
             }
 
-            switch (args.action)
+            string action = args.action?.Trim().ToLowerInvariant() ?? string.Empty;
+            switch (action)
             {
                 case "link":
                     await CreateNewLink(args, job.task.id);
                     break;
                 case "unlink":
-                    string linkId = ResolveLinkId(args);
-                    if (await UnlinkForwarder(linkId))
-                    {
-                        this.messageManager.AddTaskResponse(new TaskResponse()
-                        {
-                            task_id = job.task.id,
-                            user_output = "Link removed.",
-                            status = "",
-                            completed = true,
-                        });
-                    }
-                    else
-                    {
-                        this.messageManager.AddTaskResponse(new TaskResponse()
-                        {
-                            task_id = job.task.id,
-                            user_output = "Failed to unlink.",
-                            status = "error",
-                            completed = true,
-                        });
-                    }
+                    await HandleUnlink(args, job.task.id);
                     break;
                 case "list":
                     await ListConnections(job);
                     break;
                 default:
+                    this.messageManager.AddTaskResponse(new TaskResponse()
+                    {
+                        task_id = job.task.id,
+                        user_output = $"Unknown action: {args.action}",
+                        status = "error",
+                        completed = true,
+                    });
                     break;
             }
         }
 
-        private string ResolveLinkId(SmbLinkArgs args)
+        private async Task HandleUnlink(SmbLinkArgs args, string taskId)
         {
-            if (!string.IsNullOrEmpty(args.link_id))
+            string linkId = ResolveLinkId(args);
+            SmbLink? unlinked = await UnlinkForwarder(linkId);
+            if (unlinked is null)
             {
-                return args.link_id;
+                this.messageManager.AddTaskResponse(new TaskResponse()
+                {
+                    task_id = taskId,
+                    user_output = "Failed to unlink.",
+                    status = "error",
+                    completed = true,
+                });
+                return;
             }
 
-            if (!string.IsNullOrEmpty(args.hostname) || !string.IsNullOrEmpty(args.pipename))
+            string sourceUuid = this.config.uuid ?? string.Empty;
+            var edges = new List<Edge>();
+            if (!string.IsNullOrEmpty(unlinked.linked_agent_id))
             {
-                var match = this.forwarders.FirstOrDefault(kvp =>
-                    (string.IsNullOrEmpty(args.hostname) ||
-                     string.Equals(kvp.Value.Hostname, args.hostname, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(kvp.Value.linked_agent_id, args.hostname, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(kvp.Key, args.hostname, StringComparison.OrdinalIgnoreCase)) &&
-                    (string.IsNullOrEmpty(args.pipename) ||
-                     string.Equals(kvp.Value.Pipename, args.pipename, StringComparison.OrdinalIgnoreCase)));
-
-                if (!string.IsNullOrEmpty(match.Key))
+                edges.Add(new Edge
                 {
-                    return match.Key;
-                }
+                    source = sourceUuid,
+                    destination = unlinked.linked_agent_id,
+                    action = "remove",
+                    c2_profile = "smb",
+                    metadata = string.Empty,
+                });
+            }
+
+            string output = string.IsNullOrEmpty(unlinked.linked_agent_id)
+                ? "Link removed."
+                : $"Link removed.\r\n{sourceUuid} -x- {unlinked.linked_agent_id}";
+
+            this.messageManager.AddTaskResponse(new EdgeResponse
+            {
+                task_id = taskId,
+                user_output = output,
+                status = string.Empty,
+                completed = true,
+                edges = edges,
+            });
+        }
+
+        private string ResolveLinkId(SmbLinkArgs args)
+        {
+            string linkId = args.link_id?.Trim() ?? string.Empty;
+            string hostname = args.hostname?.Trim() ?? string.Empty;
+            string pipename = args.pipename?.Trim() ?? string.Empty;
+
+            if (!string.IsNullOrEmpty(linkId))
+            {
+                return FindMatchingLinkKey(linkId, pipename);
+            }
+
+            if (!string.IsNullOrEmpty(hostname) || !string.IsNullOrEmpty(pipename))
+            {
+                return FindMatchingLinkKey(hostname, pipename);
             }
 
             if (this.forwarders.Count == 1)
@@ -118,20 +143,43 @@ namespace Agent
             return string.Empty;
         }
 
+        private string FindMatchingLinkKey(string target, string pipename)
+        {
+            var match = this.forwarders.FirstOrDefault(kvp =>
+                (string.IsNullOrEmpty(target) || MatchesLinkTarget(kvp.Key, kvp.Value, target)) &&
+                (string.IsNullOrEmpty(pipename) ||
+                 string.Equals(kvp.Value.Pipename, pipename, StringComparison.OrdinalIgnoreCase)));
+
+            return match.Key ?? string.Empty;
+        }
+
+        private static bool MatchesLinkTarget(string linkKey, SmbLink link, string target)
+        {
+            return string.Equals(linkKey, target, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(link.linked_agent_id, target, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(link.InitialLinkedAgentId, target, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(link.Hostname, target, StringComparison.OrdinalIgnoreCase);
+        }
+
         public async Task CreateNewLink(SmbLinkArgs args, string task_id)
         {
             //Create a new guid to track our link
             string linkId = Guid.NewGuid().ToString();
 
             //Create our new SmbLink object
-            var link = new SmbLink(messageManager, logger, args, config.uuid, task_id);
+            var link = new SmbLink(messageManager, logger, args, config.uuid ?? string.Empty, task_id);
 
             //Add it to the tracker with our randomly generated guid
             if (this.forwarders.TryAdd(linkId, link))
             {
                 //Attempt to link it
                 EdgeResponse err = await link.Link();
-                this.messageManager.AddTaskResponse(err.ToJson());
+                if (!link.connected)
+                {
+                    this.forwarders.TryRemove(linkId, out _);
+                }
+
+                this.messageManager.AddTaskResponse(err);
                 return;
             }
 
@@ -145,14 +193,15 @@ namespace Agent
             });
         }
 
-        public async Task<bool> UnlinkForwarder(string linkId)
+        public async Task<SmbLink?> UnlinkForwarder(string linkId)
         {
-            if (string.IsNullOrEmpty(linkId) || !this.forwarders.TryGetValue(linkId, out var link))
+            if (string.IsNullOrEmpty(linkId) || !this.forwarders.TryRemove(linkId, out var link))
             {
-                return false;
+                return null;
             }
 
-            return await link.Unlink() && this.forwarders.TryRemove(linkId, out _);
+            await link.Unlink();
+            return link;
         }
 
         public async Task ForwardDelegate(DelegateMessage dm)

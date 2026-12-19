@@ -3,109 +3,98 @@ using Agent.Models;
 using Agent.Utilities;
 using System.Runtime.InteropServices;
 using System.Text;
+
+namespace get_shares
+{
+    internal sealed record ShareRecord(string NetName, uint ShareType, string Remark);
+}
+
 namespace Agent
 {
     public class Plugin : IPlugin
     {
         public string Name => "get-shares";
-        #region External Calls
+
         [DllImport("Netapi32.dll", SetLastError = true)]
-        static extern int NetApiBufferFree(IntPtr Buffer);
+        private static extern int NetApiBufferFree(IntPtr Buffer);
+
         [DllImport("Netapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int NetShareEnum(
-                StringBuilder ServerName,
-                int level,
-                ref IntPtr bufPtr,
-                uint prefmaxlen,
-                ref int entriesread,
-                ref int totalentries,
-                ref int resume_handle
-                );
-        #endregion
-        #region External Structures
+            StringBuilder ServerName,
+            int level,
+            ref IntPtr bufPtr,
+            uint prefmaxlen,
+            ref int entriesread,
+            ref int totalentries,
+            ref int resume_handle);
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct SHARE_INFO_1
         {
             public string shi1_netname;
             public uint shi1_type;
             public string shi1_remark;
+
             public SHARE_INFO_1(string sharename, uint sharetype, string remark)
             {
                 this.shi1_netname = sharename;
                 this.shi1_type = sharetype;
                 this.shi1_remark = remark;
             }
-            public override string ToString()
-            {
-                return shi1_netname;
-            }
+
+            public override string ToString() => shi1_netname;
         }
-        #endregion
-        const uint MAX_PREFERRED_LENGTH = 0xFFFFFFFF;
-        const int NERR_Success = 0;
-        private IMessageManager messageManager { get; set; }
-        private ITokenManager tokenManager { get; set; }
+
+        private const uint MaxPreferredLength = 0xFFFFFFFF;
+        private const int NerrSuccess = 0;
+
+        private readonly Func<string, IReadOnlyList<get_shares.ShareRecord>> _shareEnumerator;
+        private IMessageManager messageManager { get; }
+        private ITokenManager? tokenManager { get; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : this(messageManager, EnumerateSharesNative)
         {
-            this.messageManager = messageManager;
             this.tokenManager = tokenManager;
         }
-        public async Task Execute(ServerJob job)
+
+        internal Plugin(IMessageManager messageManager, Func<string, IReadOnlyList<get_shares.ShareRecord>> shareEnumerator)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(shareEnumerator);
+            this.messageManager = messageManager;
+            this._shareEnumerator = shareEnumerator;
+        }
+
+        public Task Execute(ServerJob job)
+        {
             try
             {
-                string[] targets;
-
-                if (args.ContainsKey("targetlist"))
-                {
-                    if (args["targetlist"].ToString() != "")
-                    {
-                        targets = GetTargetsFromFile(Convert.FromBase64String(args["targetlist"].ToString())).ToArray<string>();
-                    }
-                    else
-                    {
-                        messageManager.AddTaskResponse(new TaskResponse
-                        {
-                            completed = true,
-                            user_output = "No hosts specified.",
-                            task_id = job.task.id,
-                            status = "error",
-                        });
-                        return;
-                    }
-                }
-                else
-                {
-                    targets = args["hosts"].ToString().Split(',');
-                }
-
-                if (targets.Count() < 1)
+                Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
+                if (!TryParseTargets(args, out string[] targets, out string? errorMessage))
                 {
                     messageManager.AddTaskResponse(new TaskResponse
                     {
                         completed = true,
-                        user_output = "No hosts found.",
+                        user_output = errorMessage ?? "No hosts found.",
                         task_id = job.task.id,
                         status = "error",
                     });
-                    return;
+                    return Task.CompletedTask;
                 }
 
-
-                foreach (var server in targets)
+                foreach (string server in targets)
                 {
-                    StringBuilder sb = new StringBuilder();
+                    var sb = new StringBuilder();
                     try
                     {
-                        SHARE_INFO_1[] shares = EnumNetShares(server);
+                        IReadOnlyList<get_shares.ShareRecord> shares = _shareEnumerator(server);
                         sb.AppendLine($"List of Shares on {server}:\r\n");
                         sb.AppendLine("Share Name\tComment\t\tType");
                         sb.AppendLine("--------------------------------------------");
-                        foreach (SHARE_INFO_1 s in shares)
+                        foreach (var s in shares)
                         {
-                            sb.AppendLine($"{s.shi1_netname}\t\t{s.shi1_remark}\t{s.shi1_type}");
+                            sb.AppendLine($"{s.NetName}\t\t{s.Remark}\t{s.ShareType}");
                         }
                     }
                     catch (Exception e)
@@ -113,6 +102,7 @@ namespace Agent
                         sb.AppendLine(server);
                         sb.AppendLine(e.ToString());
                     }
+
                     sb.AppendLine();
                     messageManager.Write(sb.ToString(), job.task.id, false);
                 }
@@ -120,48 +110,84 @@ namespace Agent
             catch (Exception e)
             {
                 messageManager.Write(e.ToString(), job.task.id, true, "error");
-                return;
+                return Task.CompletedTask;
             }
 
             messageManager.Write("Finished executing.", job.task.id, true);
+            return Task.CompletedTask;
         }
-        public SHARE_INFO_1[] EnumNetShares(string Server)
+
+        private static bool TryParseTargets(Dictionary<string, string> args, out string[] targets, out string? errorMessage)
         {
-            List<SHARE_INFO_1> ShareInfos = new List<SHARE_INFO_1>();
+            targets = Array.Empty<string>();
+            errorMessage = null;
+
+            if (args.TryGetValue("targetlist", out string? targetList))
+            {
+                if (string.IsNullOrWhiteSpace(targetList))
+                {
+                    errorMessage = "No hosts specified.";
+                    return false;
+                }
+
+                targets = GetTargetsFromFile(Convert.FromBase64String(targetList)).ToArray();
+            }
+            else if (args.TryGetValue("hosts", out string? hosts) && !string.IsNullOrWhiteSpace(hosts))
+            {
+                targets = hosts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+
+            if (targets.Length == 0)
+            {
+                errorMessage = "No hosts found.";
+                return false;
+            }
+
+            return true;
+        }
+
+        private static IReadOnlyList<get_shares.ShareRecord> EnumerateSharesNative(string serverName)
+        {
+            var shareInfos = new List<get_shares.ShareRecord>();
             int entriesread = 0;
             int totalentries = 0;
-            int resume_handle = 0;
-            int nStructSize = Marshal.SizeOf(typeof(SHARE_INFO_1));
+            int resumeHandle = 0;
+            int structSize = Marshal.SizeOf<SHARE_INFO_1>();
             IntPtr bufPtr = IntPtr.Zero;
-            StringBuilder server = new StringBuilder(Server);
-            int ret = NetShareEnum(server, 1, ref bufPtr, MAX_PREFERRED_LENGTH, ref entriesread, ref totalentries, ref resume_handle);
-            if (ret == NERR_Success)
+            var server = new StringBuilder(serverName);
+
+            try
             {
+                int ret = NetShareEnum(server, 1, ref bufPtr, MaxPreferredLength, ref entriesread, ref totalentries, ref resumeHandle);
+                if (ret != NerrSuccess)
+                {
+                    shareInfos.Add(new get_shares.ShareRecord($"ERROR CODE = {ret}", 0, string.Empty));
+                    return shareInfos;
+                }
+
                 IntPtr currentPtr = bufPtr;
                 for (int i = 0; i < entriesread; i++)
                 {
-#pragma warning disable CS8605 // Unboxing a possibly null value.
-                    SHARE_INFO_1 shi1 = (SHARE_INFO_1)Marshal.PtrToStructure(currentPtr, typeof(SHARE_INFO_1));
-#pragma warning restore CS8605 // Unboxing a possibly null value.
-                    ShareInfos.Add(shi1);
-                    currentPtr = new IntPtr(currentPtr.ToInt64() + nStructSize);
-                    //currentPtr += nStructSize;
+                    SHARE_INFO_1 shi1 = Marshal.PtrToStructure<SHARE_INFO_1>(currentPtr);
+                    shareInfos.Add(new get_shares.ShareRecord(shi1.shi1_netname, shi1.shi1_type, shi1.shi1_remark));
+                    currentPtr = new IntPtr(currentPtr.ToInt64() + structSize);
                 }
-                NetApiBufferFree(bufPtr);
-                return ShareInfos.ToArray();
+
+                return shareInfos;
             }
-            else
+            finally
             {
-                ShareInfos.Add(new SHARE_INFO_1("ERROR CODE = " + ret.ToString(), 0, string.Empty));
-                return ShareInfos.ToArray();
+                if (bufPtr != IntPtr.Zero)
+                {
+                    NetApiBufferFree(bufPtr);
+                }
             }
         }
 
-        private IEnumerable<string> GetTargetsFromFile(byte[] b)
+        private static IEnumerable<string> GetTargetsFromFile(byte[] b)
         {
             string allData = Misc.GetEncoding(b).GetString(b);
-
-            return allData.Split(Environment.NewLine);
+            return allData.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         }
     }
 }

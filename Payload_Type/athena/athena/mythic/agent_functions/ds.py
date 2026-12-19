@@ -1,24 +1,30 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
 
-# create a class that extends TaskArguments class that will supply all the arguments needed for this command
+from .athena_utils.cli_parser import parse_cli_arguments
+
+
 class DsArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
-        # this is the part where you'd add in your additional tasking parameters
         self.args = [
             CommandParameter(
                 name="action",
                 cli_name="action",
                 display_name="Action",
-                type=ParameterType.String,
-                description="Plugin subcommand",
-                default_value="",
+                type=ParameterType.ChooseOne,
+                choices=[
+                    "connect",
+                    "query",
+                    "disconnect",
+                ],
+                description="Plugin subcommand (prefer ds-connect, ds-query, ds-disconnect)",
+                default_value="query",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position=0
+                        ui_position=0,
                     ),
                 ],
             ),
@@ -63,7 +69,7 @@ class DsArguments(TaskArguments):
                         group_name="Default",
                     ),
                 ],
-            ),            
+            ),
             CommandParameter(
                 name="ldapfilter",
                 cli_name="ldapfilter",
@@ -75,7 +81,7 @@ class DsArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position=1
+                        ui_position=1,
                     )
                 ],
             ),
@@ -89,6 +95,7 @@ class DsArguments(TaskArguments):
                     "group",
                     "ou",
                     "computer",
+                    "trust",
                     "*",
                 ],
                 description="Object to query against",
@@ -97,7 +104,7 @@ class DsArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position=2
+                        ui_position=2,
                     )
                 ],
             ),
@@ -146,50 +153,47 @@ class DsArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self, ("action", "ldapfilter", "objectcategory"))
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
-# this is information about the command itself
 class DsCommand(CommandBase):
     cmd = "ds"
     needs_admin = False
     help_cmd = """
-    Module Requirements: domain
-    Initiate a bind using specified credentials
+    Prefer the dedicated commands: ds-connect, ds-query, ds-disconnect
+
     ds connect [-username <user>] [-password <password>] [-domain <domain>] [-server <server>]
-
-    Initiate a bind using current context
-    ds connect [-server <server>] [-domain <domain>]
-
-    Perform a query
-    ds query <ldapfilter> <objectcategory> [-properties <all or comma separated list>] [-searchbase <searchbase>]
+    ds query [ldapfilter] [objectcategory] [-properties <all or comma separated list>] [-searchbase <searchbase>]
+    ds disconnect
     """
     description = "Run an LDAP Query against a Domain Controller"
     version = 1
-    is_exit = False
-    is_file_browse = False
-    is_process_list = False
-    is_download_file = False
-    is_remove_file = False
-    is_upload_file = False
     author = "@checkymander"
     argument_class = DsArguments
-    #browser_script = BrowserScript(script_name="ds", author="@checkymander")
     attackmapping = ["T1087.002", "T1069.002"]
-    attributes = CommandAttributes(
-    )
+    attributes = CommandAttributes()
 
-    # this function is called after all of your arguments have been parsed and validated that each "required" parameter has a non-None value
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        action = (taskData.args.get_arg("action") or "").strip().lower()
+        if action == "connect":
+            target = (taskData.args.get_arg("server") or taskData.args.get_arg("domain") or "current domain").strip()
+            username = (taskData.args.get_arg("username") or "").strip()
+            display = f"connect {target} as {username}" if username else f"connect {target}"
+        elif action == "query":
+            category = taskData.args.get_arg("objectcategory") or "*"
+            ldap_filter = (taskData.args.get_arg("ldapfilter") or "").strip()
+            display = f"query category={category}" + (f" filter={ldap_filter}" if ldap_filter else "")
+        else:
+            display = action
+
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=display,
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass
-
-

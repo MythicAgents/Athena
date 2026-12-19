@@ -8,7 +8,7 @@ namespace Agent
 {
     public class GetLocalGroupArgs
     {
-        public string group { get; set; }
-        public string hostname { get; set; }
+        public string? group { get; set; }
+        public string? hostname { get; set; }
     }
 }

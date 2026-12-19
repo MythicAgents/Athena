@@ -8,11 +8,20 @@ namespace port_bender
         private readonly Socket _mainSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         private CancellationTokenSource cts = new CancellationTokenSource();
 
-        public void Start(IPEndPoint local, IPEndPoint remote)
+        public void Bind(IPEndPoint local)
         {
             _mainSocket.Bind(local);
             _mainSocket.Listen(10);
+        }
 
+        public void Start(IPEndPoint local, IPEndPoint remote)
+        {
+            Bind(local);
+            AcceptLoop(remote);
+        }
+
+        public void AcceptLoop(IPEndPoint remote)
+        {
             while (!cts.Token.IsCancellationRequested)
             {
                 var source = _mainSocket.Accept();
@@ -41,6 +50,11 @@ namespace port_bender
                     state.DestinationSocket.Send(state.Buffer, bytesRead, SocketFlags.None);
                     state.SourceSocket.BeginReceive(state.Buffer, 0, state.Buffer.Length, 0, OnDataReceive, state);
                 }
+                else
+                {
+                    state.DestinationSocket.Close();
+                    state.SourceSocket.Close();
+                }
             }
             catch
             {
@@ -52,8 +66,14 @@ namespace port_bender
         public void Stop()
         {
             cts.Cancel();
-            _mainSocket.Disconnect(true);
-            _mainSocket.Dispose();
+            try
+            {
+                _mainSocket.Close();
+            }
+            finally
+            {
+                _mainSocket.Dispose();
+            }
         }
 
         private class State

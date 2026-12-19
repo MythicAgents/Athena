@@ -1,19 +1,20 @@
-from .athena_utils.plugin_utilities import SubtaskCommandBase, default_ldap_completion_callback
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-# create a class that extends TaskArguments class that will supply all the arguments needed for this command
+from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.plugin_utilities import SubtaskCommandBase, default_ldap_completion_callback
+
+
 class DsQueryArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
-        # this is the part where you'd add in your additional tasking parameters
-        self.args = [         
+        self.args = [
             CommandParameter(
                 name="ldapfilter",
                 cli_name="ldapfilter",
-                display_name="Ldap Filter",
+                display_name="LDAP Filter",
                 type=ParameterType.String,
-                description="(Optional) LdapFilter to query against",
+                description="(Optional) LDAP filter to query against",
                 default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
@@ -33,15 +34,16 @@ class DsQueryArguments(TaskArguments):
                     "group",
                     "ou",
                     "computer",
+                    "trust",
                     "*",
                 ],
-                description="Object to query against",
+                description="Object category to query against",
                 default_value="*",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position=1
+                        ui_position=1,
                     )
                 ],
             ),
@@ -50,7 +52,7 @@ class DsQueryArguments(TaskArguments):
                 cli_name="searchbase",
                 display_name="Search Base",
                 type=ParameterType.String,
-                description="(Optional) The searchbase to perform the query against",
+                description="(Optional) Search base DN to query under",
                 default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
@@ -65,7 +67,7 @@ class DsQueryArguments(TaskArguments):
                 cli_name="properties",
                 display_name="Properties",
                 type=ParameterType.String,
-                description="(Optional) Properties to return (comma separated or the word 'all')",
+                description="(Optional) Properties to return (comma separated or 'all')",
                 default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
@@ -78,50 +80,57 @@ class DsQueryArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self, ("ldapfilter", "objectcategory"))
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
-# this is information about the command itself
 class DsQueryCommand(SubtaskCommandBase):
     cmd = "ds-query"
     needs_admin = False
     script_only = True
     help_cmd = """
-    ds-query <ldapfilter> <objectcategory> [-properties <all or comma separated list>] [-searchbase <searchbase>]
+    ds-query [ldapfilter] [objectcategory] [-properties <all or comma separated list>] [-searchbase <searchbase>]
+    ds-query -objectcategory user -ldapfilter "(adminCount=1)" -properties samaccountname,memberof
     """
-    description = "Run an LDAP Query against a Domain Controller"
+    description = "Run an LDAP query against a connected Domain Controller"
     version = 1
-    is_exit = False
-    is_file_browse = False
-    is_process_list = False
-    is_download_file = False
-    is_remove_file = False
-    is_upload_file = False
     author = "@checkymander"
     argument_class = DsQueryArguments
-    attackmapping = ["T1087.002","T1069.002"]
+    attackmapping = ["T1087.002", "T1069.002"]
     attributes = CommandAttributes(
+        load_only=True,
     )
     completion_functions = {"command_callback": default_ldap_completion_callback}
 
-    # this function is called after all of your arguments have been parsed and validated that each "required" parameter has a non-None value
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
+        object_category = taskData.args.get_arg("objectcategory") or "*"
+        ldap_filter = (taskData.args.get_arg("ldapfilter") or "").strip()
+        search_base = (taskData.args.get_arg("searchbase") or "").strip()
+        properties = (taskData.args.get_arg("properties") or "").strip()
+
+        parts = [f"category={object_category}"]
+        if ldap_filter:
+            parts.append(f"filter={ldap_filter}")
+        if search_base:
+            parts.append(f"base={search_base}")
+        if properties:
+            parts.append(f"props={properties}")
+
         return await self.create_subtask(
             taskData,
             command_name="ds",
             callback_name="command_callback",
+            display_params=" ".join(parts),
             params={
                 "action": "query",
-                "objectcategory": taskData.args.get_arg("objectcategory"),
-                "ldapfilter": taskData.args.get_arg("ldapfilter"),
-                "searchbase": taskData.args.get_arg("searchbase"),
-                "properties": taskData.args.get_arg("properties"),
+                "objectcategory": object_category,
+                "ldapfilter": ldap_filter,
+                "searchbase": search_base,
+                "properties": properties,
             },
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass
-
-

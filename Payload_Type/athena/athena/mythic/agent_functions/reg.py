@@ -1,6 +1,9 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.cli_parser import parse_cli_arguments
+
+
 class RegArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -9,14 +12,15 @@ class RegArguments(TaskArguments):
                 name="action",
                 cli_name="action",
                 display_name="Action",
-                description="The Action to perform with the plugin. [query, add, delete]",
-                type=ParameterType.String,
-                default_value = "",
+                description="Action to perform (prefer reg-query, reg-add, reg-delete)",
+                type=ParameterType.ChooseOne,
+                choices=["query", "add", "delete"],
+                default_value="query",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         ui_position=0,
-                        group_name="Default" # Many Args
+                        group_name="Default",
                     ),
                 ],
             ),
@@ -26,12 +30,12 @@ class RegArguments(TaskArguments):
                 display_name="Key Path",
                 description="The path to the registry values you want to perform the action against",
                 type=ParameterType.String,
-                default_value = "",
+                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         ui_position=1,
-                        group_name="Default"
+                        group_name="Default",
                     )
                 ],
             ),
@@ -39,9 +43,9 @@ class RegArguments(TaskArguments):
                 name="keyName",
                 cli_name="keyname",
                 display_name="Key Name",
-                description="The name of the subkey",
+                description="The name of the registry value",
                 type=ParameterType.String,
-                default_value = "",
+                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -54,9 +58,9 @@ class RegArguments(TaskArguments):
                 name="keyValue",
                 cli_name="keyvalue",
                 display_name="Key Value",
-                description="The value of the subkey to set",
+                description="The value data to set",
                 type=ParameterType.String,
-                default_value = "",
+                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -67,11 +71,11 @@ class RegArguments(TaskArguments):
             ),
             CommandParameter(
                 name="keyType",
-                cli_name="keyType",
+                cli_name="keytype",
                 display_name="Key Type",
-                description="The type of type of registry key to set",
+                description="The type of registry value to set",
                 type=ParameterType.ChooseOne,
-                default_value = "string",
+                default_value="string",
                 choices=[
                     "string",
                     "dword",
@@ -94,7 +98,7 @@ class RegArguments(TaskArguments):
                 display_name="Host Name",
                 description="The IP or Hostname to connect to for remote reg",
                 type=ParameterType.String,
-                default_value = "",
+                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -106,38 +110,51 @@ class RegArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.load_args_from_cli_string(self.command_line)
+        parse_cli_arguments(
+            self,
+            ("action", "keyPath", "keyName", "keyValue", "keyType", "hostName"),
+            require_args=True,
+            usage=RegCommand.help_cmd,
+        )
 
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class RegCommand(CommandBase):
     cmd = "reg"
     needs_admin = False
     help_cmd = """
-    Usage: reg <action> <hostname> <keypath> <keyvalue>
-    reg query HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
-    reg add -keyPath=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run -keynNme=MyFakeApplication -keyValue=C:\\Temp\\Athena.exe
-    reg delete -keyPath=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run -keyMame=MyFakeApplication
+    Prefer the dedicated commands: reg-query, reg-add, reg-delete
+
+    reg query HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run [-hostname <host>]
+    reg add -keypath HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run -keyname MyApp -keyvalue C:\\Temp\\Athena.exe [-keytype string]
+    reg delete -keypath HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run -keyname MyApp
     """
-    description = "Interact with a given host using the Registry. only HKLM and HKU can be accessed remotely"
+    description = "Interact with a given host using the Registry. Only HKLM and HKU can be accessed remotely."
     version = 1
     supported_ui_features = []
     author = "@checkymander"
-    argument_class =RegArguments
-    attackmapping = ["T1106", "T1083"]
+    argument_class = RegArguments
+    attackmapping = ["T1012", "T1112"]
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
     )
+
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        action = (taskData.args.get_arg("action") or "").strip().lower()
+        key_path = (taskData.args.get_arg("keyPath") or "").strip()
+        key_name = (taskData.args.get_arg("keyName") or "").strip()
+        host_name = (taskData.args.get_arg("hostName") or "").strip()
+
+        target = f"{key_path}\\{key_name}" if key_name else key_path
+        display = f"{action} {target}" + (f" on {host_name}" if host_name else "")
+
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=display,
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

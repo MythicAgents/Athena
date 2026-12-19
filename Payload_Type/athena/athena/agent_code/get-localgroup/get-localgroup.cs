@@ -1,16 +1,19 @@
-﻿using System.Runtime.InteropServices;
-using System.Text.Json;
-using Agent.Interfaces;
+﻿using Agent.Interfaces;
 using Agent.Models;
+using System.Runtime.InteropServices;
 
 namespace Agent
 {
     public class Plugin : IPlugin
     {
+        private const int NerrSuccess = 0;
+        private const int MaxPreferredLength = -1;
+
         public string Name => "get-localgroup";
+
         [DllImport("NetAPI32.dll", CharSet = CharSet.Unicode)]
-        public extern static int NetLocalGroupGetMembers(
-            [MarshalAs(UnmanagedType.LPWStr)] string servername,
+        public static extern int NetLocalGroupGetMembers(
+            [MarshalAs(UnmanagedType.LPWStr)] string? servername,
             [MarshalAs(UnmanagedType.LPWStr)] string localgroupname,
             int level,
             out IntPtr bufptr,
@@ -28,146 +31,143 @@ namespace Agent
         }
 
         [DllImport("Netapi32.dll")]
-        internal extern static int NetLocalGroupEnum([MarshalAs(UnmanagedType.LPWStr)]
-           string servername,
-           int level,
-           out IntPtr bufptr,
-           int prefmaxlen,
-           out int entriesread,
-           out int totalentries,
-           ref int resume_handle);
+        internal static extern int NetLocalGroupEnum(
+            [MarshalAs(UnmanagedType.LPWStr)] string? servername,
+            int level,
+            out IntPtr bufptr,
+            int prefmaxlen,
+            out int entriesread,
+            out int totalentries,
+            ref int resume_handle);
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        internal struct LOCALGROUP_USERS_INFO_0
-        {
-            [MarshalAs(UnmanagedType.LPWStr)] internal string name;
-        }
         [StructLayout(LayoutKind.Sequential)]
         internal struct LOCALGROUP_USERS_INFO_1
         {
             [MarshalAs(UnmanagedType.LPWStr)] public string name;
             [MarshalAs(UnmanagedType.LPWStr)] public string comment;
         }
+
         [DllImport("Netapi32.dll")]
-        internal extern static int NetApiBufferFree(IntPtr buffer);
+        internal static extern int NetApiBufferFree(IntPtr buffer);
 
-        private readonly int NERR_Success = 0;
-
-        private static readonly int ERROR_ACCESS_DENIED = 5;
-        private static readonly int ERROR_MORE_DATA = 234;
-        private static readonly int NERR_Base = 2100;
-        private static readonly int NERR_InvalidComputer = NERR_Base + 251;
-        private static readonly int NERR_BufTooSmall = NERR_Base + 23;
-        private IMessageManager messageManager { get; set; }
-        private ITokenManager tokenManager { get; set; }
+        private readonly Func<string?, List<string>> _getAllLocalGroups;
+        private readonly Func<string?, string, List<string>> _getLocalGroupMembers;
+        private IMessageManager messageManager { get; }
+        private ITokenManager? tokenManager { get; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : this(messageManager, GetAllLocalGroupsNative, GetLocalGroupMembersNative)
         {
-            this.messageManager = messageManager;
             this.tokenManager = tokenManager;
         }
-        public async Task Execute(ServerJob job)
-        {
-            //Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-            GetLocalGroupArgs args = WireJson.Deserialize<GetLocalGroupArgs>(job.task.parameters);
-            TaskResponse rr = new TaskResponse();
-            rr.task_id = job.task.id;
-            if(args is null){
-                return;
-            }
-            
-            if (!String.IsNullOrEmpty(args.group))
-            { //Get Names of Groups
-                if (!String.IsNullOrEmpty(args.hostname))
-                {
-                    rr.user_output = String.Join(Environment.NewLine, GetLocalGroupMembers(args.hostname, args.group)); //Remote Host
-                }
-                else
-                {
-                    rr.user_output = String.Join(Environment.NewLine, GetLocalGroupMembers(null, args.group)); //localhost
-                }
-            }
-            else //Get members of Groups
-            {
-                if (!String.IsNullOrEmpty(args.hostname))
-                {
-                    rr.user_output = String.Join(Environment.NewLine, GetAllLocalGroups(args.hostname)); //Remote Host
-                }
-                else
-                {
-                    rr.user_output = String.Join(Environment.NewLine, GetAllLocalGroups(null)); //localhost
-                }
-            }
 
-            rr.completed = true;
-            messageManager.AddTaskResponse(rr);
-        }
-        public List<string> GetLocalGroupMembers(string? ServerName, string GroupName)
+        internal Plugin(
+            IMessageManager messageManager,
+            Func<string?, List<string>> getAllLocalGroups,
+            Func<string?, string, List<string>> getLocalGroupMembers)
         {
-            List<string> myList = new List<string>();
-            int EntriesRead;
-            int TotalEntries;
-            IntPtr Resume = IntPtr.Zero;
-            IntPtr bufPtr;
-#pragma warning disable CS8604
-            int val = NetLocalGroupGetMembers(ServerName, GroupName, 2, out bufPtr, -1, out EntriesRead, out TotalEntries, Resume);
-#pragma warning restore CS8604
-            if (EntriesRead > 0)
-            {
-                LOCALGROUP_MEMBERS_INFO_2[] Members = new LOCALGROUP_MEMBERS_INFO_2[EntriesRead];
-                IntPtr iter = bufPtr;
-                for (int i = 0; i < EntriesRead; i++)
-                {
-#pragma warning disable CS8605
-                    Members[i] = (LOCALGROUP_MEMBERS_INFO_2)Marshal.PtrToStructure(iter, typeof(LOCALGROUP_MEMBERS_INFO_2));
-#pragma warning restore CS8605
-                    iter = (IntPtr)((long)iter + Marshal.SizeOf(typeof(LOCALGROUP_MEMBERS_INFO_2)));
-                    //myList.Add(Members[i].lgrmi2_domainandname + "," + Members[i].lgrmi2_sidusage);
-                    myList.Add(Members[i].lgrmi2_domainandname);
-                }
-                NetApiBufferFree(bufPtr);
-            }
-            return myList;
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(getAllLocalGroups);
+            ArgumentNullException.ThrowIfNull(getLocalGroupMembers);
+            this.messageManager = messageManager;
+            this._getAllLocalGroups = getAllLocalGroups;
+            this._getLocalGroupMembers = getLocalGroupMembers;
         }
-        // public static LOCALGROUP_USERS_INFO_1[] GetAllLocalGroups(string serverName)
-        public List<string> GetAllLocalGroups(string? serverName)
-        {
-            int res = 0;
-            int level = 1;
-            IntPtr buffer = IntPtr.Zero;
-            int MAX_PREFERRED_LENGTH = -1;
-            int read, total;
-            int handle = 0;
 
-            var groups = new List<string>();
+        public Task Execute(ServerJob job)
+        {
+            GetLocalGroupArgs? args;
             try
             {
-#pragma warning disable CS8604
-                res = NetLocalGroupEnum(serverName, level, out buffer, MAX_PREFERRED_LENGTH,
-                    out read, out total, ref handle);
-#pragma warning restore CS8604
+                args = WireJson.Deserialize<GetLocalGroupArgs>(job.task.parameters);
+            }
+            catch (Exception ex)
+            {
+                messageManager.WriteLine($"Failed to parse parameters: {ex.Message}", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
 
-                if (res != NERR_Success)
+            if (args is null)
+            {
+                messageManager.WriteLine("Invalid parameters.", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
+
+            string? targetHost = string.IsNullOrEmpty(args.hostname) ? null : args.hostname;
+            List<string> lines = !string.IsNullOrEmpty(args.group)
+                ? _getLocalGroupMembers(targetHost, args.group)
+                : _getAllLocalGroups(targetHost);
+
+            messageManager.AddTaskResponse(new TaskResponse
+            {
+                task_id = job.task.id,
+                user_output = string.Join(Environment.NewLine, lines),
+                completed = true,
+            });
+            return Task.CompletedTask;
+        }
+
+        private static List<string> GetLocalGroupMembersNative(string? serverName, string groupName)
+        {
+            var members = new List<string>();
+            IntPtr bufPtr = IntPtr.Zero;
+            try
+            {
+                int val = NetLocalGroupGetMembers(serverName, groupName, 2, out bufPtr, MaxPreferredLength, out int entriesRead, out _, IntPtr.Zero);
+                if (val != NerrSuccess)
                 {
-                    return new List<string>() { $"NetLocalGroupEnum failed: {res}" };
+                    return new List<string> { $"NetLocalGroupGetMembers failed: {val}" };
                 }
 
-                IntPtr ptr = buffer;
-                for (int i = 0; i < read; i++)
+                int structSize = Marshal.SizeOf<LOCALGROUP_MEMBERS_INFO_2>();
+                IntPtr iter = bufPtr;
+                for (int i = 0; i < entriesRead; i++)
                 {
-                    #pragma warning disable CS8605
-                    var group = (LOCALGROUP_USERS_INFO_1)Marshal.PtrToStructure(ptr, typeof(LOCALGROUP_USERS_INFO_1));
-                    #pragma warning restore CS8605
-
-                    groups.Add($"{group.name}\t\t\t{group.comment}");
-
-                    //groups.Add(group);
-                    ptr = (IntPtr)((long)ptr + Marshal.SizeOf(typeof(LOCALGROUP_USERS_INFO_1)));
+                    var member = Marshal.PtrToStructure<LOCALGROUP_MEMBERS_INFO_2>(iter);
+                    iter = (IntPtr)((long)iter + structSize);
+                    members.Add(member.lgrmi2_domainandname);
                 }
             }
             finally
             {
-                NetApiBufferFree(buffer);
+                if (bufPtr != IntPtr.Zero)
+                {
+                    NetApiBufferFree(bufPtr);
+                }
+            }
+
+            return members;
+        }
+
+        private static List<string> GetAllLocalGroupsNative(string? serverName)
+        {
+            IntPtr buffer = IntPtr.Zero;
+            int handle = 0;
+            var groups = new List<string>();
+
+            try
+            {
+                int res = NetLocalGroupEnum(serverName, 1, out buffer, MaxPreferredLength, out int read, out _, ref handle);
+                if (res != NerrSuccess)
+                {
+                    return new List<string> { $"NetLocalGroupEnum failed: {res}" };
+                }
+
+                int structSize = Marshal.SizeOf<LOCALGROUP_USERS_INFO_1>();
+                IntPtr ptr = buffer;
+                for (int i = 0; i < read; i++)
+                {
+                    var group = Marshal.PtrToStructure<LOCALGROUP_USERS_INFO_1>(ptr);
+                    groups.Add($"{group.name}\t\t\t{group.comment}");
+                    ptr = (IntPtr)((long)ptr + structSize);
+                }
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero)
+                {
+                    NetApiBufferFree(buffer);
+                }
             }
 
             return groups;

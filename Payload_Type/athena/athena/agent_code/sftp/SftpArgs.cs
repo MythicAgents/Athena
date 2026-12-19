@@ -8,9 +8,9 @@ namespace sftp
 {
     public class SftpArgs
     {
-        public string hostname { get; set; }
-        public string username { get; set; }
-        public string password { get; set; }
-        public string keypath { get; set; } 
+        public string? hostname { get; set; }
+        public string? username { get; set; }
+        public string? password { get; set; }
+        public string? keypath { get; set; }
     }
 }

@@ -131,8 +131,97 @@ def test_load_smb_and_screenshot_dispatch_all_required_library_subtasks(tmp_path
         with (
             patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-dll", "SEEDED.dll")),
             patch.object(load_mod, "SendMythicRPCTaskCreateSubtask", new=AsyncMock()) as mock_subtask,
+            patch.object(
+                load_mod,
+                "SendMythicRPCCallbackAddCommand",
+                new=AsyncMock(return_value=types.SimpleNamespace(Success=True, Error="")),
+            ) as mock_add_cmd,
         ):
             asyncio.run(cmd.create_go_tasking(task_data))
 
         dispatched = [json.loads(call.args[0].Params)["libraryname"] for call in mock_subtask.await_args_list]
         assert dispatched == expected_libs
+        if command_name == "smb":
+            mock_add_cmd.assert_awaited_once()
+            assert mock_add_cmd.await_args.args[0].Commands == ["smb-link", "smb-unlink", "smb-list"]
+        else:
+            mock_add_cmd.assert_not_awaited()
+
+
+def test_load_ds_dispatches_dependency_subtask_and_adds_ds_commands(tmp_path):
+    (tmp_path / "ds").mkdir()
+    cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+    task_data = _make_task_data("ds", [{"name": "obfuscate", "value": True}])
+
+    with (
+        patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-ds-dll", "SEEDED.dll")),
+        patch.object(load_mod, "SendMythicRPCTaskCreateSubtask", new=AsyncMock()) as mock_subtask,
+        patch.object(
+            load_mod,
+            "SendMythicRPCCallbackAddCommand",
+            new=AsyncMock(return_value=types.SimpleNamespace(Success=True, Error="")),
+        ) as mock_add_cmd,
+    ):
+        asyncio.run(cmd.create_go_tasking(task_data))
+
+    dispatched = [json.loads(call.args[0].Params) for call in mock_subtask.await_args_list]
+    assert dispatched == [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}]
+    mock_add_cmd.assert_awaited_once()
+    assert mock_add_cmd.await_args.args[0].Commands == ["ds-connect", "ds-query", "ds-disconnect"]
+    assert base64.b64decode(task_data.args.get_arg("asm")) == b"obf-ds-dll"
+
+
+def test_load_rejects_ds_subcommands_directly(tmp_path):
+    cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+
+    for subcommand in ("ds-query", "ds-connect", "ds-disconnect"):
+        task_data = _make_task_data(subcommand, [{"name": "obfuscate", "value": False}])
+        with patch.object(load_mod.message_utilities, "send_agent_message", new=AsyncMock()) as mock_msg:
+            try:
+                asyncio.run(cmd.create_go_tasking(task_data))
+                raised = False
+            except Exception as exc:
+                raised = "Please load ds to enable this command" in str(exc)
+
+        assert raised, f"Expected load {subcommand} to fail instructing user to load ds"
+        mock_msg.assert_awaited_once()
+
+
+def test_ds_csproj_copy_platform_dlls_uses_item_metadata_condition():
+    ds_csproj = pathlib.Path(__file__).resolve().parents[3] / "agent_code" / "ds" / "ds.csproj"
+    text = ds_csproj.read_text(encoding="utf-8")
+    assert "$(WinDlls)" not in text
+    assert "$(LinuxDlls)" not in text
+    assert "$(OsxDlls)" not in text
+    assert "Exists('%(WinDlls.Identity)')" in text
+    assert "Exists('%(LinuxDlls.Identity)')" in text
+    assert "Exists('%(OsxDlls.Identity)')" in text
+
+
+def test_load_ssh_and_sftp_dispatch_required_library_subtasks(tmp_path):
+    expected_libs = ["Renci.SshNet.dll", "BouncyCastle.Cryptography.dll"]
+    for command_name in ("ssh", "sftp"):
+        (tmp_path / command_name).mkdir()
+        cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+        task_data = _make_task_data(command_name, [{"name": "obfuscate", "value": True}])
+
+        with (
+            patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-dll", "SEEDED.dll")),
+            patch.object(load_mod, "SendMythicRPCTaskCreateSubtask", new=AsyncMock()) as mock_subtask,
+            patch.object(
+                load_mod,
+                "SendMythicRPCCallbackAddCommand",
+                new=AsyncMock(return_value=types.SimpleNamespace(Success=True, Error="")),
+            ) as mock_add_cmd,
+        ):
+            asyncio.run(cmd.create_go_tasking(task_data))
+
+        dispatched = [json.loads(call.args[0].Params)["libraryname"] for call in mock_subtask.await_args_list]
+        assert dispatched == expected_libs
+        if command_name == "smb":
+            mock_add_cmd.assert_awaited_once()
+            assert mock_add_cmd.await_args.args[0].Commands == ["smb-link", "smb-unlink", "smb-list"]
+        else:
+            mock_add_cmd.assert_not_awaited()
+
+

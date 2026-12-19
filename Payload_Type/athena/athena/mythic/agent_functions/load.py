@@ -82,36 +82,14 @@ class LoadCommand(CommandBase):
 
         command = taskData.args.get_arg('command')
 
-        bof_commands = plugin_utilities.get_coff_commands()
-        shellcode_commands = plugin_utilities.get_inject_shellcode_commands()
-        ds_commands = plugin_utilities.get_ds_commands()
-        nidhogg_commands = plugin_utilities.get_nidhogg_commands()
+        command_plugins = plugin_utilities.get_plugin_subcommands()
 
-        if command in bof_commands:
-            await message_utilities.send_agent_message("Please load coff to enable this command", taskData.Task)
-            raise Exception("Please load coff to enable this command")
-        elif command in shellcode_commands:
-            await message_utilities.send_agent_message("Please load inject-shellcode to enable this command", taskData.Task)
-            raise Exception("Please load inject-shellcode to enable this command")
-        elif command in ds_commands:
-            await message_utilities.send_agent_message("Please load ds to enable this command", taskData.Task)
-            raise Exception("Please load ds to enable this command")
-        elif command in nidhogg_commands:
-            await message_utilities.send_agent_message("Please load nidhogg to enable this command", taskData.Task)
-            raise Exception("Please load nidhogg to enable this command")         
-        
-        command_checks = {
-            "coff": plugin_utilities.get_coff_commands,
-            "inject-shellcode": plugin_utilities.get_inject_shellcode_commands,
-            "ds": plugin_utilities.get_ds_commands,
-            "nidhogg" : plugin_utilities.get_nidhogg_commands,
-        }
-
-        #Check if command is loadable via another command
-        for command_type, check_function in command_checks.items():
-            if command in check_function():
-                await message_utilities.send_agent_message(f"Please load {command_type} to enable this command", taskData.Task)
-                raise Exception(f"Please load {command_type} to enable this command")
+        # Check if command is loadable via another parent plugin
+        for parent_plugin, subcommands in command_plugins.items():
+            if command in subcommands:
+                msg = f"Please load {parent_plugin} to enable this command"
+                await message_utilities.send_agent_message(msg, taskData.Task)
+                raise Exception(msg)
 
         command_libraries = {
             "ds": [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}],
@@ -131,13 +109,6 @@ class LoadCommand(CommandBase):
                 {"libraryname": "System.Drawing.Common.dll", "target": "plugin"},
             ],
             # Add more commands as needed
-        }
-
-        command_plugins = {
-            "coff": bof_commands,
-            "ds": ds_commands,
-            "inject-shellcode": shellcode_commands,
-            "nidhogg": nidhogg_commands,
         }
 
         plugin_dir_path_platform_specific = os.path.join(self.agent_code_path,f"{command.lower()}-{taskData.Payload.OS.lower()}")

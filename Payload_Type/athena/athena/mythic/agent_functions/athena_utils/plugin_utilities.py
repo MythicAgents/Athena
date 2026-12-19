@@ -11,6 +11,8 @@ from mythic_container.MythicCommandBase import (
     PTTaskCompletionFunctionMessageResponse,
     PTTaskCreateTaskingMessageResponse,
     PTTaskMessageAllData,
+    ParameterGroupInfo,
+    ParameterType,
 )
 from mythic_container.MythicRPC import (
     MythicRPCResponseCreateMessage,
@@ -85,7 +87,36 @@ def get_inject_shellcode_commands() -> list[str]:
 
 
 def get_ds_commands() -> list[str]:
-    return ["ds-query", "ds-connect"]
+    return ["ds-connect", "ds-query", "ds-disconnect"]
+
+
+def get_smb_commands() -> list[str]:
+    return ["smb-link", "smb-unlink", "smb-list"]
+
+
+def get_reg_commands() -> list[str]:
+    return ["reg-query", "reg-add", "reg-delete"]
+
+
+def get_token_commands() -> list[str]:
+    return ["token-make", "token-steal", "token-list"]
+
+
+def get_http_server_commands() -> list[str]:
+    return [
+        "http-server-start",
+        "http-server-host",
+        "http-server-list",
+        "http-server-stop",
+    ]
+
+
+def get_rportfwd_commands() -> list[str]:
+    return ["rportfwd-start", "rportfwd-stop"]
+
+
+def get_keylogger_commands() -> list[str]:
+    return ["keylogger-start", "keylogger-stop"]
 
 
 def get_builtin_commands() -> list[str]:
@@ -124,14 +155,27 @@ def get_nidhogg_commands() -> list[str]:
     ]
 
 
+def get_plugin_subcommands() -> dict[str, list[str]]:
+    return {
+        "coff": get_coff_commands(),
+        "inject-shellcode": get_inject_shellcode_commands(),
+        "ds": get_ds_commands(),
+        "smb": get_smb_commands(),
+        "reg": get_reg_commands(),
+        "token": get_token_commands(),
+        "http-server": get_http_server_commands(),
+        "rportfwd": get_rportfwd_commands(),
+        "keylogger": get_keylogger_commands(),
+        "nidhogg": get_nidhogg_commands(),
+    }
+
+
 def get_unloadable_commands() -> list[str]:
-    return (
-        get_ds_commands()
-        + get_coff_commands()
-        + get_inject_shellcode_commands()
-        + get_nidhogg_commands()
-        + get_builtin_commands()
-    )
+    unloadable: list[str] = []
+    for subcommands in get_plugin_subcommands().values():
+        unloadable.extend(subcommands)
+    unloadable.extend(get_builtin_commands())
+    return unloadable
 
 
 def _decode_response_chunk(raw: bytes | str | None) -> str:
@@ -366,6 +410,76 @@ class SubtaskCommandBase(CommandBase, ABC):
         return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=display_params,
+        )
+
+
+def _infer_parameter_type(value: object) -> ParameterType:
+    if isinstance(value, bool):
+        return ParameterType.Boolean
+    if isinstance(value, int):
+        return ParameterType.Number
+    if isinstance(value, list):
+        return ParameterType.Array
+    return ParameterType.String
+
+
+class DirectSubcommandBase(CommandBase, ABC):
+    """Base class for split subcommands that dispatch directly to a parent plugin.
+
+    Rewrites ``CommandName`` to ``parent_command`` and injects ``action`` into the
+    active parameter group so Mythic sends a single task directly to the agent
+    without creating a parent/child subtask pair.
+    """
+
+    parent_command: str = ""
+
+    @abstractmethod
+    async def create_go_tasking(
+        self, taskData: PTTaskMessageAllData
+    ) -> PTTaskCreateTaskingMessageResponse:
+        raise NotImplementedError
+
+    def dispatch_to_parent(
+        self,
+        taskData: PTTaskMessageAllData,
+        action: str,
+        *,
+        params: dict[str, object] | None = None,
+        remove_args: tuple[str, ...] = (),
+        display_params: str = "",
+        command_name: str | None = None,
+    ) -> PTTaskCreateTaskingMessageResponse:
+        target_command = command_name or self.parent_command
+        if not target_command:
+            raise ValueError(f"{type(self).__name__} must define 'parent_command'.")
+
+        group_name = taskData.args.get_parameter_group_name()
+        taskData.args.parameter_group_name = group_name
+        group_info = [ParameterGroupInfo(group_name=group_name)]
+
+        for arg_name in remove_args:
+            if taskData.args.has_arg(arg_name):
+                taskData.args.remove_arg(arg_name)
+
+        taskData.args.add_arg(
+            "action",
+            action,
+            type=ParameterType.String,
+            parameter_group_info=group_info,
+        )
+        for key, value in (params or {}).items():
+            taskData.args.add_arg(
+                key,
+                value,
+                type=_infer_parameter_type(value),
+                parameter_group_info=group_info,
+            )
+
+        return PTTaskCreateTaskingMessageResponse(
+            TaskID=taskData.Task.ID,
+            Success=True,
+            CommandName=target_command,
             DisplayParams=display_params,
         )
 

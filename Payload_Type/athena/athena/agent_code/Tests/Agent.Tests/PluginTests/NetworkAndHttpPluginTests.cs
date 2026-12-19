@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Agent.Managers;
 using Agent.Utilities;
+using H.Pipes;
 
 namespace Agent.Tests.PluginTests
 {
@@ -354,6 +355,158 @@ namespace Agent.Tests.PluginTests
 
             // ForwardDelegate with unknown UUID does not throw
             await forwarder.ForwardDelegate(new DelegateMessage { uuid = "unknown", message = "abc", c2_profile = "smb" });
+        }
+
+        [TestMethod]
+        public async Task SmbPlugin_LinkForwardAndUnlink_EmitsRemoveEdgeDisconnectsAndAllowsRelink()
+        {
+            // Arrange
+            string pipeName = $"athena-smb-test-{Guid.NewGuid():N}";
+            string parentUuid = Guid.NewGuid().ToString();
+            string initialChildUuid = Guid.NewGuid().ToString();
+            string callbackChildUuid = Guid.NewGuid().ToString();
+            string activeChildUuid = initialChildUuid;
+
+            var disconnectedSignal = new SemaphoreSlim(0);
+            var serverReceivedChunk = new SemaphoreSlim(0);
+            await using var server = new PipeServer<SmbMessage>(pipeName);
+            server.ClientConnected += async (_, _) =>
+            {
+                await server.WriteAsync(new SmbMessage
+                {
+                    guid = Guid.NewGuid().ToString(),
+                    message_type = "success",
+                    delegate_message = string.Empty,
+                    agent_guid = activeChildUuid,
+                    final = true,
+                });
+            };
+            server.ClientDisconnected += (_, _) => disconnectedSignal.Release();
+            server.MessageReceived += async (_, args) =>
+            {
+                if (args.Message is null || args.Message.message_type == "success")
+                {
+                    return;
+                }
+
+                serverReceivedChunk.Release();
+                await server.WriteAsync(new SmbMessage
+                {
+                    guid = Guid.NewGuid().ToString(),
+                    message_type = "success",
+                    delegate_message = string.Empty,
+                    agent_guid = activeChildUuid,
+                    final = true,
+                });
+            };
+            await server.StartAsync();
+
+            var mm = new TestMessageManager();
+            var cfg = new TestAgentConfig { uuid = parentUuid };
+            IPlugin? loaded = new PluginLoader(mm, cfg).LoadPluginFromDisk("smb");
+            Assert.IsNotNull(loaded, "Failed to load smb plugin.");
+            var forwarder = (IForwarderPlugin)loaded;
+
+            // Act 1 — Link
+            using var linkJob = MakeJob("smb", new Dictionary<string, string>
+            {
+                ["action"] = "link",
+                ["hostname"] = ".",
+                ["pipename"] = pipeName,
+            }, taskId: "smb-link-1");
+            await forwarder.Execute(linkJob);
+
+            EdgeResponse? linkResp = JsonSerializer.Deserialize<EdgeResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(linkResp);
+            Assert.IsTrue(linkResp.completed);
+            Assert.AreEqual(1, linkResp.edges.Count);
+            Assert.AreEqual("add", linkResp.edges[0].action);
+            Assert.AreEqual(parentUuid, linkResp.edges[0].source);
+            Assert.AreEqual(initialChildUuid, linkResp.edges[0].destination);
+            Assert.AreEqual("smb", linkResp.edges[0].c2_profile);
+
+            // Act 2 — Simulate checkin UUID swap from Mythic via ForwardDelegate
+            activeChildUuid = callbackChildUuid;
+            await forwarder.ForwardDelegate(new DelegateMessage
+            {
+                uuid = initialChildUuid,
+                new_uuid = callbackChildUuid,
+                c2_profile = "smb",
+                message = "checkin-reply-payload",
+            });
+            Assert.IsTrue(await serverReceivedChunk.WaitAsync(TimeSpan.FromSeconds(5)), "Child pipe server did not receive forwarded delegate message.");
+
+            // Act 3 — Mismatched explicit filter must NOT unlink the single active connection
+            using var wrongUnlinkJob = MakeJob("smb", new Dictionary<string, string>
+            {
+                ["action"] = "unlink",
+                ["hostname"] = "wrong-host",
+            }, taskId: "smb-unlink-wrong");
+            await forwarder.Execute(wrongUnlinkJob);
+
+            TaskResponse? wrongUnlinkResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(wrongUnlinkResp);
+            Assert.AreEqual("error", wrongUnlinkResp.status);
+            Assert.AreEqual("Failed to unlink.", wrongUnlinkResp.user_output);
+
+            // Act 4 — Unlink using the pre-checkin UUID shown in `smb link` output
+            using var unlinkJob = MakeJob("smb", new Dictionary<string, string>
+            {
+                ["action"] = "unlink",
+                ["hostname"] = initialChildUuid,
+            }, taskId: "smb-unlink-1");
+            await forwarder.Execute(unlinkJob);
+
+            EdgeResponse? unlinkResp = JsonSerializer.Deserialize<EdgeResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(unlinkResp);
+            Assert.IsTrue(unlinkResp.completed);
+            Assert.AreEqual(string.Empty, unlinkResp.status);
+            StringAssert.Contains(unlinkResp.user_output, "Link removed.");
+            Assert.IsNotNull(unlinkResp.edges);
+            Assert.AreEqual(1, unlinkResp.edges.Count);
+            Assert.AreEqual("remove", unlinkResp.edges[0].action);
+            Assert.AreEqual(parentUuid, unlinkResp.edges[0].source);
+            Assert.AreEqual(callbackChildUuid, unlinkResp.edges[0].destination);
+            Assert.AreEqual("smb", unlinkResp.edges[0].c2_profile);
+
+            Assert.IsTrue(await disconnectedSignal.WaitAsync(TimeSpan.FromSeconds(5)), "Server did not observe client disconnect on unlink.");
+
+            // Verify forwarder list is now empty
+            using var listJob = MakeJob("smb", new Dictionary<string, string> { ["action"] = "list" }, taskId: "smb-list-after");
+            await forwarder.Execute(listJob);
+            TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(listResp);
+            Assert.AreEqual("{}", listResp.user_output);
+
+            // Act 5 — Relink to the same pipe and unlink by callback UUID via link_id
+            using var relinkJob = MakeJob("smb", new Dictionary<string, string>
+            {
+                ["action"] = "link",
+                ["hostname"] = ".",
+                ["pipename"] = pipeName,
+            }, taskId: "smb-relink-1");
+            await forwarder.Execute(relinkJob);
+
+            EdgeResponse? relinkResp = JsonSerializer.Deserialize<EdgeResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(relinkResp);
+            Assert.AreEqual(1, relinkResp.edges.Count);
+            Assert.AreEqual("add", relinkResp.edges[0].action);
+            Assert.AreEqual(callbackChildUuid, relinkResp.edges[0].destination);
+
+            using var unlinkByIdJob = MakeJob("smb", new Dictionary<string, string>
+            {
+                ["action"] = "unlink",
+                ["link_id"] = callbackChildUuid,
+            }, taskId: "smb-unlink-2");
+            await forwarder.Execute(unlinkByIdJob);
+
+            EdgeResponse? unlinkByIdResp = JsonSerializer.Deserialize<EdgeResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(unlinkByIdResp);
+            Assert.AreEqual(string.Empty, unlinkByIdResp.status);
+            Assert.AreEqual(1, unlinkByIdResp.edges.Count);
+            Assert.AreEqual("remove", unlinkByIdResp.edges[0].action);
+            Assert.AreEqual(callbackChildUuid, unlinkByIdResp.edges[0].destination);
+            Assert.IsTrue(await disconnectedSignal.WaitAsync(TimeSpan.FromSeconds(5)), "Server did not observe second disconnect on unlink.");
         }
     }
 }

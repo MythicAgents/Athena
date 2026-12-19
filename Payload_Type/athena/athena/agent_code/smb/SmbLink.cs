@@ -5,21 +5,28 @@ using H.Pipes;
 using H.Pipes.Args;
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
     public class SmbLink
     {
-        private PipeClient<SmbMessage> clientPipe { get; set; }
+        private const int PIPE_OPERATION_TIMEOUT_MS = 30_000;
+
+        private PipeClient<SmbMessage>? clientPipe;
         public bool connected { get; set; }
         private string task_id { get; set; }
         private SmbLinkArgs args { get; set; }
         private string agent_id { get; set; }
-        public string linked_agent_id { get; set; }
+        public string linked_agent_id { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string InitialLinkedAgentId { get; private set; } = string.Empty;
         public string Hostname => args?.hostname ?? string.Empty;
         public string Pipename => args?.pipename ?? string.Empty;
-        private AutoResetEvent messageSuccess = new AutoResetEvent(false);
-        private ConcurrentDictionary<string, StringBuilder> partialMessages = new ConcurrentDictionary<string, StringBuilder>();
+        private readonly AutoResetEvent messageSuccess = new AutoResetEvent(false);
+        private readonly CancellationTokenSource unlinkCts = new CancellationTokenSource();
+        private readonly ConcurrentDictionary<string, StringBuilder> partialMessages = new ConcurrentDictionary<string, StringBuilder>();
+        private volatile bool unlinked;
         IMessageManager messageManager { get; set; }
         ILogger logger { get; set; }
 
@@ -38,27 +45,36 @@ namespace Agent
             {
                 if (this.clientPipe == null || !this.connected)
                 {
-                    // Initialize and configure the client pipe
-                    this.clientPipe = new PipeClient<SmbMessage>(args.pipename, args.hostname);
-                    this.clientPipe.MessageReceived += async (o, args) => await OnMessageReceive(args);
-                    this.clientPipe.Connected += (o, _) => this.connected = true;
-                    this.clientPipe.Disconnected += (o, _) => this.connected = false;
+                    var pipe = new PipeClient<SmbMessage>(args.pipename, args.hostname)
+                    {
+                        AutoReconnect = false,
+                    };
+                    pipe.MessageReceived += HandleMessageReceived;
+                    pipe.Connected += HandleConnected;
+                    pipe.Disconnected += HandleDisconnected;
+                    this.clientPipe = pipe;
 
-                    await clientPipe.ConnectAsync();
+                    using var connectTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(this.unlinkCts.Token);
+                    connectTimeoutCts.CancelAfter(PIPE_OPERATION_TIMEOUT_MS);
+                    await pipe.ConnectAsync(connectTimeoutCts.Token);
 
-                    if (clientPipe.IsConnected)
+                    if (pipe.IsConnected && !this.unlinked)
                     {
                         this.connected = true;
 
                         // Wait for the agent to provide its UUID
-                        messageSuccess.WaitOne();
+                        int signaled = WaitHandle.WaitAny(
+                            new[] { messageSuccess, this.unlinkCts.Token.WaitHandle },
+                            PIPE_OPERATION_TIMEOUT_MS);
 
-                        return new EdgeResponse
+                        if (signaled == 0 && !this.unlinked && !string.IsNullOrEmpty(this.linked_agent_id))
                         {
-                            task_id = task_id,
-                            user_output = $"Established link with pipe.\r\n{this.agent_id} -> {this.linked_agent_id}",
-                            completed = true,
-                            edges = new List<Edge>
+                            return new EdgeResponse
+                            {
+                                task_id = task_id,
+                                user_output = $"Established link with pipe.\r\n{this.agent_id} -> {this.linked_agent_id}",
+                                completed = true,
+                                edges = new List<Edge>
                                 {
                                     new Edge
                                     {
@@ -69,19 +85,23 @@ namespace Agent
                                         metadata = string.Empty
                                     }
                                 }
-                        };
+                            };
+                        }
+
+                        await CleanupPipeAsync();
                     }
                 }
             }
             catch (Exception e)
             {
-                // Log the exception and return the error response
-                Console.Error.WriteLine($"Error in Link: {e}");
+                await CleanupPipeAsync();
+                logger.Debug($"[smb] Error in Link: {e.Message}");
 
                 return new EdgeResponse
                 {
                     task_id = task_id,
                     user_output = e.ToString(),
+                    status = "error",
                     completed = true,
                     edges = new List<Edge>()
                 };
@@ -92,19 +112,48 @@ namespace Agent
             {
                 task_id = task_id,
                 user_output = "Failed to establish link with pipe",
+                status = "error",
                 completed = true,
                 edges = new List<Edge>()
             };
         }
 
-        private async Task OnMessageReceive(ConnectionMessageEventArgs<SmbMessage> args)
+        private async void HandleMessageReceived(object? sender, ConnectionMessageEventArgs<SmbMessage?> args)
         {
+            await OnMessageReceive(args);
+        }
+
+        private void HandleConnected(object? sender, ConnectionEventArgs<SmbMessage> args)
+        {
+            if (!this.unlinked)
+            {
+                this.connected = true;
+            }
+        }
+
+        private void HandleDisconnected(object? sender, ConnectionEventArgs<SmbMessage> args)
+        {
+            this.connected = false;
+            SignalCancellation();
+        }
+
+        private Task OnMessageReceive(ConnectionMessageEventArgs<SmbMessage?> args)
+        {
+            if (this.unlinked || args?.Message is null)
+            {
+                return Task.CompletedTask;
+            }
+
             try
             {
                 // Ensure `linked_agent_id` is initialized
-                if (string.IsNullOrEmpty(linked_agent_id))
+                if (string.IsNullOrEmpty(linked_agent_id) && !string.IsNullOrEmpty(args.Message.agent_guid))
                 {
                     linked_agent_id = args.Message.agent_guid;
+                    if (string.IsNullOrEmpty(InitialLinkedAgentId))
+                    {
+                        InitialLinkedAgentId = args.Message.agent_guid;
+                    }
                 }
 
                 switch (args.Message.message_type)
@@ -136,44 +185,88 @@ namespace Agent
             }
             catch (Exception ex)
             {
+                logger.Debug($"[smb] OnMessageReceive error: {ex.Message}");
             }
+
+            return Task.CompletedTask;
         }
 
-        //Unlink from the named pipe
+        // Unlink from the named pipe
         public async Task<bool> Unlink()
+        {
+            this.unlinked = true;
+            SignalCancellation();
+            await CleanupPipeAsync();
+            return true;
+        }
+
+        private void SignalCancellation()
         {
             try
             {
-                if (this.clientPipe != null)
+                if (!this.unlinkCts.IsCancellationRequested)
                 {
-                    await this.clientPipe.DisconnectAsync();
-                    await this.clientPipe.DisposeAsync();
+                    this.unlinkCts.Cancel();
                 }
-
-                this.connected = false;
-                this.partialMessages.Clear();
-
-                return true;
             }
-            catch (Exception ex)
+            catch (ObjectDisposedException)
             {
-                // Optionally log the error for debugging
-                return false;
+            }
+        }
+
+        private async Task CleanupPipeAsync()
+        {
+            this.connected = false;
+            var pipe = Interlocked.Exchange(ref this.clientPipe, null);
+            try
+            {
+                if (pipe is not null)
+                {
+                    pipe.MessageReceived -= HandleMessageReceived;
+                    pipe.Connected -= HandleConnected;
+                    pipe.Disconnected -= HandleDisconnected;
+                    pipe.AutoReconnect = false;
+
+                    try
+                    {
+                        await pipe.DisconnectAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Debug($"[smb] DisconnectAsync error: {ex.Message}");
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            await pipe.DisposeAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.Debug($"[smb] DisposeAsync error: {ex.Message}");
+                        }
+                    }
+                }
             }
             finally
             {
-                // Ensure resources are cleared even if an exception occurs
                 this.connected = false;
                 this.partialMessages.Clear();
             }
         }
+
         public async Task<bool> ForwardDelegateMessage(DelegateMessage dm)
         {
+            var pipe = this.clientPipe;
+            if (this.unlinked || !this.connected || pipe is null)
+            {
+                return false;
+            }
+
             try
             {
-                // Precompute parts and the last part for efficiency
+                // Precompute parts for efficiency
                 var parts = dm.message.SplitByLength(4000).ToList();
-                var lastPart = parts.Last();
 
                 // Create the base SmbMessage with common fields
                 var baseMessage = new SmbMessage
@@ -183,29 +276,40 @@ namespace Agent
                     agent_guid = agent_id
                 };
 
-                foreach (var part in parts)
+                for (int i = 0; i < parts.Count; i++)
                 {
+                    if (this.unlinked || !this.connected)
+                    {
+                        return false;
+                    }
+
                     // Clone the base message and update unique fields
                     var sm = new SmbMessage
                     {
                         guid = baseMessage.guid,
                         message_type = baseMessage.message_type,
                         agent_guid = baseMessage.agent_guid,
-                        delegate_message = part,
-                        final = part == lastPart
+                        delegate_message = parts[i],
+                        final = i == parts.Count - 1
                     };
 
-                    await this.clientPipe.WriteAsync(sm);
+                    await pipe.WriteAsync(sm, this.unlinkCts.Token);
 
                     // Ensure the message was successfully processed
-                    messageSuccess.WaitOne();
+                    int signaled = WaitHandle.WaitAny(
+                        new[] { messageSuccess, this.unlinkCts.Token.WaitHandle },
+                        PIPE_OPERATION_TIMEOUT_MS);
+                    if (signaled != 0)
+                    {
+                        return false;
+                    }
                 }
 
                 return true;
             }
             catch (Exception e)
             {
-                // Optionally log the error here
+                logger.Debug($"[smb] ForwardDelegateMessage error: {e.Message}");
                 return false;
             }
         }

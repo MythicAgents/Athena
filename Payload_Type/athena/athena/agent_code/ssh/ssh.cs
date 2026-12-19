@@ -1,29 +1,125 @@
-﻿using Renci.SshNet;
-using Agent.Interfaces;
+﻿using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
+using Renci.SshNet;
 using System.Collections.Concurrent;
-using System.Text.Json;
+using System.Text;
 
 namespace Agent
 {
+    internal interface ISshSession : IDisposable
+    {
+        bool IsConnected { get; }
+        event Action<byte[]>? DataReceived;
+        event Action<Exception>? ErrorOccurred;
+        void Connect();
+        void OpenShell();
+        void Write(string text);
+        void WriteByte(byte value);
+    }
+
+    internal sealed class SshClientSession : ISshSession
+    {
+        private const uint DefaultColumns = 80;
+        private const uint DefaultRows = 30;
+
+        private readonly SshClient _client;
+        private readonly PrivateKeyFile? _keyFile;
+        private ShellStream? _stream;
+
+        public SshClientSession(ConnectionInfo connectionInfo, PrivateKeyFile? keyFile)
+        {
+            _client = new SshClient(connectionInfo);
+            _client.HostKeyReceived += (_, e) => e.CanTrust = true;
+            _keyFile = keyFile;
+        }
+
+        public bool IsConnected => _client.IsConnected;
+        public event Action<byte[]>? DataReceived;
+        public event Action<Exception>? ErrorOccurred;
+
+        public void Connect() => _client.Connect();
+
+        public void OpenShell()
+        {
+            _stream = _client.CreateShellStream(string.Empty, DefaultColumns, DefaultRows, 0, 0, 0);
+            _stream.DataReceived += (_, e) => DataReceived?.Invoke(e.Data);
+            _stream.ErrorOccurred += (_, e) => ErrorOccurred?.Invoke(e.Exception);
+        }
+
+        public void Write(string text) => _stream?.Write(text);
+
+        public void WriteByte(byte value) => _stream?.WriteByte(value);
+
+        public void Dispose()
+        {
+            try { _stream?.Close(); } catch { }
+            try { _stream?.Dispose(); } catch { }
+            try
+            {
+                if (_client.IsConnected)
+                {
+                    _client.Disconnect();
+                }
+            }
+            catch { }
+            try { _client.Dispose(); } catch { }
+            try { _keyFile?.Dispose(); } catch { }
+        }
+    }
+
     public class Plugin : IInteractivePlugin
     {
         private const int DefaultSshPort = 22;
         private const int MinPort = 1;
         private const int MaxPort = 65535;
-        private const byte EscapeKeyByte = 0x1B;
+
+        private static readonly Dictionary<InteractiveMessageType, byte> ControlKeyBytes = new()
+        {
+            [InteractiveMessageType.Escape] = 0x1B,
+            [InteractiveMessageType.CtrlA] = 0x01,
+            [InteractiveMessageType.CtrlB] = 0x02,
+            [InteractiveMessageType.CtrlC] = 0x03,
+            [InteractiveMessageType.CtrlD] = 0x04,
+            [InteractiveMessageType.CtrlE] = 0x05,
+            [InteractiveMessageType.CtrlF] = 0x06,
+            [InteractiveMessageType.CtrlG] = 0x07,
+            [InteractiveMessageType.Backspace] = 0x08,
+            [InteractiveMessageType.Tab] = 0x09,
+            [InteractiveMessageType.CtrlK] = 0x0B,
+            [InteractiveMessageType.CtrlL] = 0x0C,
+            [InteractiveMessageType.CtrlN] = 0x0E,
+            [InteractiveMessageType.CtrlP] = 0x10,
+            [InteractiveMessageType.CtrlQ] = 0x11,
+            [InteractiveMessageType.CtrlR] = 0x12,
+            [InteractiveMessageType.CtrlS] = 0x13,
+            [InteractiveMessageType.CtrlU] = 0x15,
+            [InteractiveMessageType.CtrlW] = 0x17,
+            [InteractiveMessageType.CtrlY] = 0x19,
+            [InteractiveMessageType.CtrlZ] = 0x1A,
+        };
+
+        private readonly Func<ConnectionInfo, PrivateKeyFile?, ISshSession> _sessionFactory;
+        private readonly ConcurrentDictionary<string, ISshSession> sessions = new();
 
         public string Name => "ssh";
-        private readonly ConcurrentDictionary<string, (SshClient Client, ShellStream Stream, PrivateKeyFile? KeyFile)> sessions = new();
-        private IMessageManager messageManager { get; set; }
-        private ILogger logger { get; set; }
+        private IMessageManager messageManager { get; }
+        private ILogger? logger { get; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : this(messageManager, (ci, keyFile) => new SshClientSession(ci, keyFile))
         {
-            this.messageManager = messageManager;
             this.logger = logger;
         }
+
+        internal Plugin(IMessageManager messageManager, Func<ConnectionInfo, PrivateKeyFile?, ISshSession> sessionFactory)
+        {
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(sessionFactory);
+            this.messageManager = messageManager;
+            this._sessionFactory = sessionFactory;
+        }
+
         public async Task Execute(ServerJob job)
         {
             SshArgs? args;
@@ -46,8 +142,9 @@ namespace Agent
                 return;
             }
 
-            await this.Connect(args, job.task.id);
+            await Connect(args, job.task.id);
         }
+
         private Task Connect(SshArgs args, string task_id)
         {
             var (host, port) = ParseHostAndPort(args.hostname);
@@ -58,11 +155,11 @@ namespace Agent
             {
                 if (!string.IsNullOrEmpty(args.keypath))
                 {
-                    (ci, keyFile) = this.ConnectWithKey(host, port, args);
+                    (ci, keyFile) = ConnectWithKey(host, port, args);
                 }
                 else
                 {
-                    ci = this.ConnectWithUsernamePass(host, port, args);
+                    ci = ConnectWithUsernamePass(host, port, args);
                 }
             }
             catch (Exception ex)
@@ -72,64 +169,56 @@ namespace Agent
                 return Task.CompletedTask;
             }
 
-            SshClient sshClient = new SshClient(ci);
-            sshClient.HostKeyReceived += (sender, e) =>
-            {
-                e.CanTrust = true;
-            };
-
+            ISshSession session = _sessionFactory(ci, keyFile);
             try
             {
-                sshClient.Connect();
+                session.Connect();
             }
             catch (Exception e)
             {
-                sshClient.Dispose();
-                keyFile?.Dispose();
+                session.Dispose();
                 SendErrorResponse(task_id, e.ToString());
                 return Task.CompletedTask;
             }
 
-            if (!sshClient.IsConnected)
+            if (!session.IsConnected)
             {
-                sshClient.Dispose();
-                keyFile?.Dispose();
+                session.Dispose();
                 SendErrorResponse(task_id, "Failed to connect to host.");
                 return Task.CompletedTask;
             }
 
             try
             {
-                var stream = sshClient.CreateShellStream("", 80, 30, 0, 0, 0);
-                stream.DataReceived += (sender, e) =>
+                session.DataReceived += data =>
                 {
-                    messageManager.AddInteractMessage(new InteractMessage()
+                    messageManager.AddInteractMessage(new InteractMessage
                     {
-                        data = Misc.Base64Encode(System.Text.Encoding.ASCII.GetString(e.Data)),
+                        data = Misc.Base64Encode(Encoding.ASCII.GetString(data)),
                         task_id = task_id,
-                        message_type = InteractiveMessageType.Output
+                        message_type = InteractiveMessageType.Output,
                     });
                 };
-                stream.ErrorOccurred += (sender, e) =>
+                session.ErrorOccurred += ex =>
                 {
-                    messageManager.AddInteractMessage(new InteractMessage()
+                    messageManager.AddInteractMessage(new InteractMessage
                     {
-                        data = Misc.Base64Encode(e.Exception.ToString()),
+                        data = Misc.Base64Encode(ex.ToString()),
                         task_id = task_id,
-                        message_type = InteractiveMessageType.Error
+                        message_type = InteractiveMessageType.Error,
                     });
                 };
+                session.OpenShell();
 
-                if (!sessions.TryAdd(task_id, (sshClient, stream, keyFile)))
+                if (!sessions.TryAdd(task_id, session))
                 {
-                    DisposeSession(sshClient, stream, keyFile);
+                    session.Dispose();
                     SendErrorResponse(task_id, "Session already exists for this task.");
                 }
             }
             catch (Exception e)
             {
-                sshClient.Dispose();
-                keyFile?.Dispose();
+                session.Dispose();
                 SendErrorResponse(task_id, e.ToString());
             }
 
@@ -138,7 +227,7 @@ namespace Agent
 
         private void SendErrorResponse(string task_id, string message)
         {
-            this.messageManager.AddTaskResponse(new TaskResponse
+            messageManager.AddTaskResponse(new TaskResponse
             {
                 task_id = task_id,
                 user_output = message,
@@ -147,10 +236,30 @@ namespace Agent
             });
         }
 
-        private static (string Host, int Port) ParseHostAndPort(string host)
+        internal static (string Host, int Port) ParseHostAndPort(string host)
         {
+            if (host.StartsWith('['))
+            {
+                int closeBracket = host.IndexOf(']');
+                if (closeBracket > 1)
+                {
+                    string ipv6Host = host.Substring(1, closeBracket - 1);
+                    if (closeBracket + 2 < host.Length &&
+                        host[closeBracket + 1] == ':' &&
+                        int.TryParse(host.Substring(closeBracket + 2), out int bracketPort) &&
+                        bracketPort >= MinPort &&
+                        bracketPort <= MaxPort)
+                    {
+                        return (ipv6Host, bracketPort);
+                    }
+
+                    return (ipv6Host, DefaultSshPort);
+                }
+            }
+
             int colonIndex = host.LastIndexOf(':');
             if (colonIndex > 0 &&
+                host.IndexOf(':') == colonIndex &&
                 colonIndex < host.Length - 1 &&
                 int.TryParse(host.Substring(colonIndex + 1), out int parsedPort) &&
                 parsedPort >= MinPort &&
@@ -162,42 +271,27 @@ namespace Agent
             return (host, DefaultSshPort);
         }
 
-        private (ConnectionInfo Info, PrivateKeyFile KeyFile) ConnectWithKey(string host, int port, SshArgs args)
+        private static (ConnectionInfo Info, PrivateKeyFile KeyFile) ConnectWithKey(string host, int port, SshArgs args)
         {
             PrivateKeyFile pk = !string.IsNullOrEmpty(args.password)
                 ? new PrivateKeyFile(args.keypath, args.password)
                 : new PrivateKeyFile(args.keypath);
 
-            AuthenticationMethod am = new PrivateKeyAuthenticationMethod(args.username, new PrivateKeyFile[] { pk });
+            AuthenticationMethod am = new PrivateKeyAuthenticationMethod(args.username, new[] { pk });
             return (new ConnectionInfo(host, port, args.username, am), pk);
         }
-        private ConnectionInfo ConnectWithUsernamePass(string host, int port, SshArgs args)
-        {
-            PasswordAuthenticationMethod authenticationMethod = new PasswordAuthenticationMethod(args.username, args.password);
-            return new ConnectionInfo(host, port, args.username, authenticationMethod);
-        }
 
-        private static void DisposeSession(SshClient client, ShellStream stream, PrivateKeyFile? keyFile)
+        private static ConnectionInfo ConnectWithUsernamePass(string host, int port, SshArgs args)
         {
-            try { stream.Close(); } catch { }
-            try { stream.Dispose(); } catch { }
-            try
-            {
-                if (client.IsConnected)
-                {
-                    client.Disconnect();
-                }
-            }
-            catch { }
-            try { client.Dispose(); } catch { }
-            try { keyFile?.Dispose(); } catch { }
+            var authenticationMethod = new PasswordAuthenticationMethod(args.username, args.password);
+            return new ConnectionInfo(host, port, args.username, authenticationMethod);
         }
 
         public void Interact(InteractMessage message)
         {
-            if (!this.sessions.TryGetValue(message.task_id, out var session))
+            if (!sessions.TryGetValue(message.task_id, out var session))
             {
-                this.messageManager.AddInteractMessage(new InteractMessage()
+                messageManager.AddInteractMessage(new InteractMessage
                 {
                     task_id = message.task_id,
                     data = Misc.Base64Encode("Session exited."),
@@ -205,88 +299,27 @@ namespace Agent
                 });
                 return;
             }
+
             try
             {
-                switch (message.message_type)
+                if (message.message_type == InteractiveMessageType.Input)
                 {
-                    case InteractiveMessageType.Input:
-                        session.Stream.Write(Misc.Base64Decode(message.data));
-                        break;
-                    case InteractiveMessageType.Output:
-                        break;
-                    case InteractiveMessageType.Error:
-                        break;
-                    case InteractiveMessageType.Exit:
-                        if (this.sessions.TryRemove(message.task_id, out var exitingSession))
-                        {
-                            DisposeSession(exitingSession.Client, exitingSession.Stream, exitingSession.KeyFile);
-                        }
-                        break;
-                    case InteractiveMessageType.Escape:
-                        session.Stream.WriteByte(EscapeKeyByte);
-                        break;
-                    case InteractiveMessageType.CtrlA:
-                        session.Stream.WriteByte(0x01);
-                        break;
-                    case InteractiveMessageType.CtrlB:
-                        session.Stream.WriteByte(0x02);
-                        break;
-                    case InteractiveMessageType.CtrlC:
-                        session.Stream.WriteByte(0x03);
-                        break;
-                    case InteractiveMessageType.CtrlD:
-                        session.Stream.WriteByte(0x04);
-                        break;
-                    case InteractiveMessageType.CtrlE:
-                        session.Stream.WriteByte(0x05);
-                        break;
-                    case InteractiveMessageType.CtrlF:
-                        session.Stream.WriteByte(0x06);
-                        break;
-                    case InteractiveMessageType.CtrlG:
-                        session.Stream.WriteByte(0x07);
-                        break;
-                    case InteractiveMessageType.Backspace:
-                        session.Stream.WriteByte(0x08);
-                        break;
-                    case InteractiveMessageType.Tab:
-                        session.Stream.WriteByte(0x09);
-                        break;
-                    case InteractiveMessageType.CtrlK:
-                        session.Stream.WriteByte(0x0B);
-                        break;
-                    case InteractiveMessageType.CtrlL:
-                        session.Stream.WriteByte(0x0C);
-                        break;
-                    case InteractiveMessageType.CtrlN:
-                        session.Stream.WriteByte(0x0E);
-                        break;
-                    case InteractiveMessageType.CtrlP:
-                        session.Stream.WriteByte(0x10);
-                        break;
-                    case InteractiveMessageType.CtrlQ:
-                        session.Stream.WriteByte(0x11);
-                        break;
-                    case InteractiveMessageType.CtrlR:
-                        session.Stream.WriteByte(0x12);
-                        break;
-                    case InteractiveMessageType.CtrlS:
-                        session.Stream.WriteByte(0x13);
-                        break;
-                    case InteractiveMessageType.CtrlU:
-                        session.Stream.WriteByte(0x15);
-                        break;
-                    case InteractiveMessageType.CtrlW:
-                        session.Stream.WriteByte(0x17);
-                        break;
-                    case InteractiveMessageType.CtrlY:
-                        session.Stream.WriteByte(0x19);
-                        break;
-                    case InteractiveMessageType.CtrlZ:
-                        session.Stream.WriteByte(0x1A);
-                        break;
-                    default:
-                        break;
+                    session.Write(Misc.Base64Decode(message.data));
+                    return;
+                }
+
+                if (message.message_type == InteractiveMessageType.Exit)
+                {
+                    if (sessions.TryRemove(message.task_id, out var exitingSession))
+                    {
+                        exitingSession.Dispose();
+                    }
+                    return;
+                }
+
+                if (ControlKeyBytes.TryGetValue(message.message_type, out byte controlByte))
+                {
+                    session.WriteByte(controlByte);
                 }
             }
             catch
@@ -295,5 +328,3 @@ namespace Agent
         }
     }
 }
-
-
