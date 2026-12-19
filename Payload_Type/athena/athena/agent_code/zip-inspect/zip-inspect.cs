@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Agent.Interfaces;
 using Agent.Models;
+using Agent.Utilities;
 using zip_inspect;
 
 namespace Agent
@@ -18,26 +19,36 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            StringBuilder output = new StringBuilder();
-            ZipInspectArgs args = WireJson.Deserialize<ZipInspectArgs>(job.task.parameters);
-            if (args is null){
+            ZipInspectArgs? args = WireJson.Deserialize<ZipInspectArgs>(job.task.parameters);
+            if (args is null)
+            {
+                messageManager.Write("Invalid parameters.", job.task.id, true, "error");
                 return;
             }
-            FileInfo fInfo = new FileInfo(args.path);
+
+            string cleanPath = PathHelper.ExpandPath(args.path);
+            if (string.IsNullOrEmpty(cleanPath))
+            {
+                messageManager.Write("Missing path parameter.", job.task.id, true, "error");
+                return;
+            }
+
+            FileInfo fInfo = new FileInfo(cleanPath);
             if (!fInfo.Exists)
             {
                 messageManager.AddTaskResponse(new TaskResponse
                 {
                     completed = true,
-                    user_output = $"Zipfile does not exist: {args.path}",
+                    user_output = $"Zipfile does not exist: {cleanPath}",
                     task_id = job.task.id,
+                    status = "error",
                 });
                 return;
             }
 
-            if(args.path.EndsWith("zip", StringComparison.InvariantCultureIgnoreCase))
+            if (cleanPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
-                extractZip(args.path, job.task.id);
+                extractZip(cleanPath, job.task.id);
             }
             else
             {

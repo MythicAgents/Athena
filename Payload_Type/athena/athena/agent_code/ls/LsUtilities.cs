@@ -72,19 +72,24 @@ namespace Agent
                 return 0;
             }
         }
-        internal static string GetParentDirectory(DirectoryInfo file)
+        internal static string FormatDirectoryPath(DirectoryInfo? dir)
         {
-            if (file.Parent is null)
+            if (dir is null)
             {
                 return "";
             }
 
             if (OperatingSystem.IsWindows())
             {
-                return file.Parent.FullName.TrimEnd(Path.DirectorySeparatorChar);
+                return dir.FullName.TrimEnd(Path.DirectorySeparatorChar);
             }
 
-            return file.Parent.FullName;
+            return dir.FullName;
+        }
+
+        internal static string GetParentDirectory(DirectoryInfo file)
+        {
+            return FormatDirectoryPath(file.Parent);
         }
     }
 }

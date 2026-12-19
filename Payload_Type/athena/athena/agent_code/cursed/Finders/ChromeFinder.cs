@@ -21,15 +21,15 @@ namespace Agent
             {
                 searchPaths = new List<string>()
                 {
-                    Path.Combine("Applications","Google Chrome.app","Contents","MacOS","Google Chrome")
+                    Path.Combine("/", "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome")
                 };
             }
             else if (OperatingSystem.IsLinux())
             {
                 searchPaths = new List<string>()
                 {
-                    Path.Combine("opt","google","chrome","google-chrome"),
-                    Path.Combine("usr","bin","google-chrome")
+                    Path.Combine("/", "opt", "google", "chrome", "google-chrome"),
+                    Path.Combine("/", "usr", "bin", "google-chrome")
                 };
             }
             else

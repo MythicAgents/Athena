@@ -29,11 +29,11 @@ namespace Agent
                 FileAttributes attr = File.GetAttributes(args.path);
                 if (attr.HasFlag(FileAttributes.Directory))
                 {
-                    Directory.Delete(args.path.Replace("\"", ""), true);
+                    Directory.Delete(args.path, true);
                 }
                 else
                 {
-                    File.Delete(args.path.Replace("\"", ""));
+                    File.Delete(args.path);
                 }
                 messageManager.Write($"{args.path} removed.", job.task.id, true);
 

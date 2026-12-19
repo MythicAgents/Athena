@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using Agent.Utilities;
 
 namespace ls
 {
@@ -13,6 +9,7 @@ namespace ls
         public string host { get; set; } = string.Empty;
         public bool Validate()
         {
+            this.path = PathHelper.ExpandPath(this.path);
             if (string.IsNullOrEmpty(this.path))
             {
                 this.path = Directory.GetCurrentDirectory();

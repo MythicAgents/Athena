@@ -1,5 +1,8 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+
 
 class ZipArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,54 +10,51 @@ class ZipArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="source",
+                cli_name="source",
+                display_name="Source",
                 type=ParameterType.String,
-                description="Source file to copy.",
-                parameter_group_info=[ParameterGroupInfo(ui_position=0)],
+                description="Source directory to compress into a zip archive",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=0, group_name="Default")],
             ),
             CommandParameter(
                 name="destination",
+                cli_name="destination",
+                display_name="Destination",
                 type=ParameterType.String,
-                description="Source will copy to this location",
-                parameter_group_info=[ParameterGroupInfo(ui_position=1)],
+                description="Destination zip file path",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=1, group_name="Default")],
             ),
         ]
 
     async def parse_arguments(self):
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-        else:
-            cmds = self.split_commandline()
-            if len(cmds) != 2:
-                raise Exception(
-                    "Invalid number of arguments given. Expected two, but received: {}\n\tUsage: {}".format(
-                        cmds, ZipCommand.help_cmd
-                    )
-                )
-            self.add_arg("source", cmds[0])
-            self.add_arg("destination", cmds[1])
+        parse_cli_arguments(
+            self,
+            ("source", "destination"),
+            require_args=True,
+            usage=ZipCommand.help_cmd,
+        )
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class ZipCommand(CommandBase):
     cmd = "zip"
     needs_admin = False
-    help_cmd = "zip <source> <destination>"
-    description = "Copy a file from one location to another."
+    help_cmd = "zip <source_dir> <destination.zip>"
+    description = "Compress a directory into a zip archive."
     version = 1
     author = "@checkymander"
     argument_class = ZipArguments
-    attackmapping = ["T1570"]
-    attributes = CommandAttributes(
-    )
+    attackmapping = ["T1560.001"]
+    attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=f"-Source {taskData.args.get_arg('source')} -Destination {taskData.args.get_arg('destination')}",
         )
-        response.DisplayParams = "-Source {} -Destination {}".format(
-            taskData.args.get_arg("source"), taskData.args.get_arg("destination")
-        )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

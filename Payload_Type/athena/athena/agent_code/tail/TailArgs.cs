@@ -1,4 +1,5 @@
 ﻿using Agent.Interfaces;
+using Agent.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -16,6 +17,7 @@ namespace tail
         public bool Validate(out string message)
         {
             message = string.Empty;
+            this.path = PathHelper.ExpandPath(this.path);
             if (string.IsNullOrEmpty(this.path))
             {
                 message = "Please specify a path!";

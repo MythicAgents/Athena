@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net;
-using System.Text;
-using System.Threading.Tasks;
+﻿using Agent.Utilities;
 
 namespace rm
 {
@@ -17,33 +12,26 @@ namespace rm
         {
             message = string.Empty;
 
-            //If we didn't get a path, then return an error
-            if (string.IsNullOrEmpty(path))
+            this.path = PathHelper.ExpandPath(this.path);
+            if (string.IsNullOrEmpty(this.path))
             {
                 message = "Missing path parameter";
                 return false;
             }
 
-            //If we get to this point we either have a full path, or we're using the file browser and have all three
-            //If we have a file combine it with the existing path
-            if (!string.IsNullOrEmpty(file))
+            if (!string.IsNullOrEmpty(this.file))
             {
                 this.path = Path.Combine(this.path, this.file);
             }
 
-            //If we have a host, append it to the beginning of the path
-            if (!string.IsNullOrEmpty(host))
+            if (PathHelper.IsRemoteWindowsHost(this.host))
             {
-                if (!host.Equals(Dns.GetHostName(), StringComparison.OrdinalIgnoreCase))
-                {
-                    host = "\\\\" + host;
-                    this.path = Path.Combine(this.host, this.path);
-                }
+                this.path = PathHelper.ResolveRemoteUncPath(this.path, this.host);
             }
 
             if (!File.Exists(this.path) && !Directory.Exists(this.path))
             {
-                message = $"Path doesn't exist: {path}";
+                message = $"Path doesn't exist: {this.path}";
                 return false;
             }
 

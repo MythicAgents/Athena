@@ -1,4 +1,6 @@
-﻿namespace Agent
+﻿using Agent.Utilities;
+
+namespace Agent
 {
     public class ZipDlArgs
     {
@@ -9,6 +11,8 @@
         public bool force { get; set; } = false;    
         public bool Validate()
         {
+            this.source = PathHelper.ExpandPath(this.source);
+            this.destination = PathHelper.ExpandPath(this.destination);
             if (this.write)
             {
                 if (string.IsNullOrEmpty(destination))
@@ -17,7 +21,7 @@
                 }
             }
 
-            return true;
+            return !string.IsNullOrEmpty(this.source);
         }
     }
 }

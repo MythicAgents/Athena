@@ -15,25 +15,23 @@ namespace Agent
 
             try
             {
-                DirectoryInfo baseFileInfo = new DirectoryInfo(path);
-
-                if (!baseFileInfo.Exists)
-                {
-                    return new FileBrowserTaskResponse()
-                    {
-                        user_output = "Path doesn't exist!",
-                        status = "error",
-                        completed = true,
-                        task_id = task_id
-                    };
-                }
-
-                if (baseFileInfo.Attributes.HasFlag(FileAttributes.Directory))
+                if (Directory.Exists(path))
                 {
                     return GetLocalDirectoryListing(path, task_id);
                 }
 
-                return GetSingleFileLocalListingResult(path, task_id);
+                if (File.Exists(path))
+                {
+                    return GetSingleFileLocalListingResult(path, task_id);
+                }
+
+                return new FileBrowserTaskResponse()
+                {
+                    user_output = "Path doesn't exist!",
+                    status = "error",
+                    completed = true,
+                    task_id = task_id
+                };
             }
             catch (Exception e)
             {
@@ -49,8 +47,7 @@ namespace Agent
 
         internal static FileBrowserTaskResponse GetSingleFileLocalListingResult(string path, string task_id)
         {
-            DirectoryInfo file = new DirectoryInfo(path);
-            var files = new List<FileBrowserFile> { LsUtilities.GetFile(path) };
+            FileInfo file = new FileInfo(path);
             var result = new FileBrowserTaskResponse()
             {
                 task_id = task_id,
@@ -58,16 +55,16 @@ namespace Agent
                 file_browser = new FileBrowser
                 {
                     host = Dns.GetHostName(),
-                    is_file = false,
+                    is_file = true,
                     permissions = new Dictionary<string, string>(),
                     name = file.Name,
-                    parent_path = LsUtilities.GetParentDirectory(file).TrimEnd(Path.DirectorySeparatorChar),
+                    parent_path = LsUtilities.FormatDirectoryPath(file.Directory),
                     success = true,
                     update_deleted = false,
                     access_time = LsUtilities.GetTimeStamp(new DateTimeOffset(file.LastAccessTime).ToUnixTimeMilliseconds()),
                     modify_time = LsUtilities.GetTimeStamp(new DateTimeOffset(file.LastWriteTime).ToUnixTimeMilliseconds()),
-                    size = 0,
-                    files = files,
+                    size = file.Exists ? file.Length : 0,
+                    files = new List<FileBrowserFile>(),
                 },
             };
 
@@ -97,7 +94,7 @@ namespace Agent
                     is_file = false,
                     permissions = new Dictionary<string, string>(),
                     name = file.Name,
-                    parent_path = LsUtilities.GetParentDirectory(file).TrimEnd(Path.DirectorySeparatorChar),
+                    parent_path = LsUtilities.GetParentDirectory(file),
                     success = true,
                     update_deleted = true,
                     access_time = LsUtilities.GetTimeStamp(new DateTimeOffset(file.LastAccessTime).ToUnixTimeMilliseconds()),

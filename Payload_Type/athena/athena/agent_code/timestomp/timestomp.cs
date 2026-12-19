@@ -25,6 +25,7 @@ namespace Agent
             if(!args.Validate(out response))
             {
                 messageManager.Write(response, job.task.id, true, "error");
+                return;
             }
 
             //StringBuilder sb = new StringBuilder();

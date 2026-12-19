@@ -12,7 +12,7 @@ namespace Agent
 
         internal UNCPathParser(string uncPath)
         {
-            this.FullPath = (uncPath ?? string.Empty).TrimEnd('\\');
+            this.FullPath = (uncPath ?? string.Empty).Replace('/', '\\').TrimEnd('\\');
         }
 
         internal bool TryGetParentPath(out string parentPath, bool includeServer = false)

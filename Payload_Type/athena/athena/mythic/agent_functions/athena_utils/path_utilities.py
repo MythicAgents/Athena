@@ -1,15 +1,21 @@
 from pathlib import PurePosixPath, PureWindowsPath
 
 
-def _strip_matching_quotes(raw: str) -> str:
+def strip_matching_quotes(raw: str) -> str:
     text = raw.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
         return text[1:-1].strip()
     return text
 
 
-def _is_windows_drive(path: str) -> bool:
-    return len(path) >= 2 and path[0].isalpha() and path[1] == ":"
+def _is_windows_drive(path: str, *, strict: bool = True) -> bool:
+    if len(path) < 2 or not path[0].isalpha() or path[1] != ":":
+        return False
+    if not strict:
+        return True
+    # Avoid misclassifying POSIX filenames like "a:b" as Windows drive paths:
+    # require bare "C:" or a path separator ("C:\\..." or "C:/...").
+    return len(path) == 2 or path[2] in ("\\", "/")
 
 
 def _is_windows_style(segment: str | None) -> bool:
@@ -66,23 +72,34 @@ def _parse_posix_path(cleaned: str) -> tuple[str | None, str | None, str | None]
     return (None, parent_str, posix_path.name)
 
 
-def parse_file_path(path: str | None) -> tuple[str | None, str | None, str | None]:
+def parse_file_path(
+    path: str | None,
+    *,
+    is_windows: bool | None = None,
+) -> tuple[str | None, str | None, str | None]:
     """Parse a Windows, UNC, or POSIX path into ``(host, folder_path, file_name)``.
 
     UNC paths omit the leading backslash on ``folder_path`` (e.g. ``C$\\Users``)
-    so C# ``Path.Combine("\\\\" + host, path)`` joins host and share cleanly.
+    so C# ``Path.Join("\\\\" + host, path)`` joins host and share cleanly.
     """
     if not path:
         return (None, None, None)
 
-    cleaned = _strip_matching_quotes(path)
+    cleaned = strip_matching_quotes(path)
     if not cleaned:
         return (None, None, None)
+
+    if is_windows is False:
+        return _parse_posix_path(cleaned)
 
     if cleaned.startswith("\\\\"):
         return _parse_unc_path(cleaned)
 
-    if _is_windows_drive(cleaned) or "\\" in cleaned:
+    # Leading '/' is always POSIX unless explicitly forced to Windows.
+    if is_windows is None and cleaned.startswith("/"):
+        return _parse_posix_path(cleaned)
+
+    if is_windows is True or _is_windows_drive(cleaned) or "\\" in cleaned:
         return _parse_windows_path(cleaned)
 
     return _parse_posix_path(cleaned)
@@ -124,3 +141,34 @@ def build_file_path(
     if clean_folder == ".":
         return f".{sep}{clean_file}"
     return str(path_cls(clean_folder) / clean_file)
+
+
+def load_file_browser_dictionary(task_args, dictionary: dict) -> None:
+    """Populate ``path``, ``host``, and optional ``file`` from Mythic modal/file-browser JSON.
+
+    Preserves Mythic's ``file`` field (which ``load_args_from_dictionary`` would drop
+    when ``file`` isn't a declared ``CommandParameter``) and falls back to ``full_path``
+    when ``path`` is empty.
+    """
+    raw_path = dictionary.get("path")
+    if raw_path is None:
+        raw_path = dictionary.get("Path")
+    raw_host = dictionary.get("host")
+    if raw_host is None:
+        raw_host = dictionary.get("Host")
+    raw_file = dictionary.get("file")
+    full_path = dictionary.get("full_path")
+
+    path_str = strip_matching_quotes(str(raw_path)) if raw_path else ""
+    host_str = str(raw_host).strip() if raw_host else ""
+    file_str = str(raw_file) if raw_file else ""
+
+    if not path_str and full_path:
+        path_str = strip_matching_quotes(str(full_path))
+        file_str = ""
+
+    task_args.add_arg("path", path_str)
+    if host_str:
+        task_args.add_arg("host", host_str)
+    if file_str:
+        task_args.add_arg("file", file_str)

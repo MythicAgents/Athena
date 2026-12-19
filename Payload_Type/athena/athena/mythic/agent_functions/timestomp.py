@@ -1,5 +1,8 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+
 
 class TimestompArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,27 +10,32 @@ class TimestompArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="source",
+                cli_name="source",
+                display_name="Source",
                 type=ParameterType.String,
-                description="Source file to get timestamp information from",
-                parameter_group_info=[ParameterGroupInfo(ui_position=0)],
+                description="Source file to copy timestamp information from",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=0, group_name="Default")],
             ),
             CommandParameter(
                 name="destination",
+                cli_name="destination",
+                display_name="Destination",
                 type=ParameterType.String,
-                description="Destination file to apply the timestamp to",
-                parameter_group_info=[ParameterGroupInfo(ui_position=1)],
+                description="Destination file to apply timestamps to",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=1, group_name="Default")],
             ),
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("source", self.command_line.split()[0])
-                self.add_arg("destination", self.command_line.split()[1])
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("source", "destination"),
+            require_args=True,
+            usage=TimestompCommand.help_cmd,
+        )
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class TimestompCommand(CommandBase):
@@ -39,15 +47,14 @@ class TimestompCommand(CommandBase):
     author = "@checkymander"
     argument_class = TimestompArguments
     attackmapping = ["T1070.006"]
-    attributes = CommandAttributes(
-    )
+    attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=f"{taskData.args.get_arg('source')} -> {taskData.args.get_arg('destination')}",
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -32,7 +32,7 @@ namespace Agent
                     return;
                 }
 
-                string cleanPath = rawPath.Replace("\"", string.Empty);
+                string cleanPath = PathHelper.ExpandPath(rawPath);
 
                 if (!File.Exists(cleanPath))
                 {

@@ -76,7 +76,7 @@ namespace Agent.Models
             this.complete = job.complete;
             this.cancellationtokensource = job.cancellationtokensource ?? new CancellationTokenSource();
             this.chunk_num = 0;
-            this.path = path.Replace("\"", string.Empty);
+            this.path = Agent.Utilities.PathHelper.StripEnclosingQuotes(path);
         }
     }
     

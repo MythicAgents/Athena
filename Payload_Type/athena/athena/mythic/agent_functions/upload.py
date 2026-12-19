@@ -1,34 +1,41 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.mythicrpc_utilities import *
+
+from .athena_utils.mythicrpc_utilities import get_mythic_file_name
+from .athena_utils.path_utilities import strip_matching_quotes
+
 
 class UploadArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
         self.args = [
             CommandParameter(
-                name="file", cli_name="new-file", display_name="File to upload", type=ParameterType.File, description="Select new file to upload",
+                name="file",
+                cli_name="new-file",
+                display_name="File to upload",
+                type=ParameterType.File,
+                description="Select new file to upload",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position=0
+                        ui_position=0,
                     )
-                ]
+                ],
             ),
             CommandParameter(
                 name="path",
                 cli_name="path",
                 display_name="Upload directory",
                 type=ParameterType.String,
-                description="Provide the path where the file will go",
+                description="Provide the directory where the file will be written",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position=1
+                        ui_position=1,
                     )
-                ]
+                ],
             ),
             CommandParameter(
                 name="filename",
@@ -40,36 +47,39 @@ class UploadArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position=2
+                        ui_position=2,
                     )
-                ]
+                ],
             ),
         ]
 
-    async def parse_arguments(self):
-        if len(self.command_line) == 0:
-            raise Exception("Require arguments.")
-        if self.command_line[0] != "{": # This should never hit since we're not using the CLI
-            raise Exception("Require JSON blob, but got raw command line.")
-        self.load_args_from_json_string(self.command_line)
+    def _clean_args(self) -> None:
         remote_path = self.get_arg("path")
-        if remote_path != "" and remote_path != None:
-            remote_path = remote_path.strip()
-            if remote_path[0] == '"' and remote_path[-1] == '"':
-                remote_path = remote_path[1:-1]
-            elif remote_path[0] == "'" and remote_path[-1] == "'":
-                remote_path = remote_path[1:-1]
-            self.add_arg("path", remote_path)
-        pass
+        if remote_path is not None:
+            self.add_arg("path", strip_matching_quotes(str(remote_path)))
+        filename = self.get_arg("filename")
+        if filename is not None:
+            self.add_arg("filename", strip_matching_quotes(str(filename)))
+
+    async def parse_arguments(self):
+        raw = (self.command_line or "").strip()
+        if not raw:
+            raise ValueError("Require arguments.")
+        if not raw.startswith("{"):
+            raise ValueError("Require JSON blob, but got raw command line.")
+        self.load_args_from_json_string(raw)
+        self._clean_args()
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
+        self._clean_args()
 
 
 class UploadCommand(CommandBase):
     cmd = "upload"
     needs_admin = False
     help_cmd = "upload"
-    description = (
-        "Upload a file to the target machine by selecting a file from your computer. "
-    )
+    description = "Upload a file to the target machine by selecting a file from your computer."
     version = 1
     supported_ui_features = ["file_browser:upload"]
     author = "@checkymander"
@@ -77,7 +87,7 @@ class UploadCommand(CommandBase):
     argument_class = UploadArguments
     attributes = CommandAttributes(
         load_only=False,
-        builtin=False
+        builtin=False,
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
@@ -86,8 +96,9 @@ class UploadCommand(CommandBase):
             Success=True,
         )
         original_file_name = await get_mythic_file_name(taskData.args.get_arg("file"))
-        path = taskData.args.get_arg("path")
-        response.DisplayParams = "Uploading {} to {}".format(original_file_name, path)
+        path = taskData.args.get_arg("path") or "."
+        filename = taskData.args.get_arg("filename") or original_file_name
+        response.DisplayParams = f"Uploading {original_file_name} to {path} as {filename}"
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

@@ -36,13 +36,14 @@ namespace Agent
                 return;
             }
 
-            if (string.IsNullOrEmpty(args.host) || args.host.Equals(Dns.GetHostName(), StringComparison.OrdinalIgnoreCase))
+            if (!PathHelper.IsRemoteWindowsHost(args.host))
             {
                 messageManager.AddTaskResponse(LocalListing.GetLocalListing(args.path, job.task.id));
             }
             else
             {
-                messageManager.AddTaskResponse(RemoteListing.GetRemoteListing(Path.Join("\\\\" + args.host, args.path), args.host, job.task.id));
+                string uncPath = PathHelper.ResolveRemoteUncPath(args.path, args.host);
+                messageManager.AddTaskResponse(RemoteListing.GetRemoteListing(uncPath, args.host, job.task.id));
             }
         }
     }

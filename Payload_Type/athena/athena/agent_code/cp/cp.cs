@@ -29,8 +29,8 @@ namespace Agent
                 }   
 
 
-                string source = args.source.Replace("\"", "");
-                string destination = args.destination.Replace("\"", "");
+                string source = PathHelper.ExpandPath(args.source);
+                string destination = PathHelper.ExpandPath(args.destination);
 
                 FileAttributes attr = File.GetAttributes(source);
 
@@ -41,10 +41,16 @@ namespace Agent
                     if (!CopyDirectory(source, destination, true))
                     {
                         messageManager.Write($"Failed to copy {source} to {destination}", job.task.id, true, "error");
+                        return;
                     }
                 }
                 else
                 {
+                    if (Directory.Exists(destination))
+                    {
+                        destination = Path.Combine(destination, Path.GetFileName(source));
+                    }
+
                     // Copy file
                     File.Copy(source, destination);
                 }

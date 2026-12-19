@@ -1,16 +1,19 @@
-﻿using System.Net.Http.Headers;
+﻿using Agent.Utilities;
 
 namespace Agent
 {
     public class TimeStompArgs
     {
-        public string source { get; set; }
-        public string destination { get; set; }
+        public string source { get; set; } = string.Empty;
+        public string destination { get; set; } = string.Empty;
 
         public bool Validate(out string message)
         {
             message = String.Empty;
-            if (string.IsNullOrEmpty(source))
+            this.source = PathHelper.ExpandPath(this.source);
+            this.destination = PathHelper.ExpandPath(this.destination);
+
+            if (string.IsNullOrEmpty(this.source))
             {
                 message = "Missing source file!";
                 return false;

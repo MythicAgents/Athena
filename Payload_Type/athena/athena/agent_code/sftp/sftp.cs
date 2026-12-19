@@ -534,7 +534,8 @@ namespace sftp
         private void CreateDirectory(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length < 2 || parts[1] == ".")
+            string targetDir = parts.Length >= 2 ? PathHelper.StripEnclosingQuotes(parts[1]) : string.Empty;
+            if (string.IsNullOrEmpty(targetDir) || targetDir == ".")
             {
                 ReturnOutput("Please specify a valid directory", task_id);
                 return;
@@ -548,7 +549,7 @@ namespace sftp
 
             try
             {
-                client.CreateDirectory(parts[1]);
+                client.CreateDirectory(targetDir);
                 ReturnOutput("Successfully created directory", task_id);
             }
             catch (Exception e)
@@ -568,9 +569,10 @@ namespace sftp
                 AuthenticationMethod authMethod;
                 if (!string.IsNullOrEmpty(args.keypath))
                 {
+                    string expandedKeyPath = PathHelper.ExpandPath(args.keypath);
                     pkf = string.IsNullOrEmpty(args.password)
-                        ? new PrivateKeyFile(args.keypath)
-                        : new PrivateKeyFile(args.keypath, args.password);
+                        ? new PrivateKeyFile(expandedKeyPath)
+                        : new PrivateKeyFile(expandedKeyPath, args.password);
                     authMethod = new PrivateKeyAuthenticationMethod(args.username, [pkf]);
                 }
                 else
@@ -623,9 +625,10 @@ namespace sftp
             var parts = Misc.SplitCommandLine(args);
             try
             {
-                string path = (parts.Length < 2 || parts[1] == ".")
+                string rawArg = parts.Length >= 2 ? PathHelper.StripEnclosingQuotes(parts[1]) : string.Empty;
+                string path = (string.IsNullOrEmpty(rawArg) || rawArg == ".")
                     ? client.WorkingDirectory
-                    : parts[1];
+                    : rawArg;
 
                 var files = client.ListDirectory(path);
                 StringBuilder sb = new(path + Environment.NewLine);
@@ -645,7 +648,8 @@ namespace sftp
         private void ChangeDirectory(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length < 2 || parts[1] == ".")
+            string targetDir = parts.Length >= 2 ? PathHelper.StripEnclosingQuotes(parts[1]) : string.Empty;
+            if (string.IsNullOrEmpty(targetDir) || targetDir == ".")
             {
                 ReturnOutput("Please specify a valid directory", task_id);
                 return;
@@ -659,7 +663,7 @@ namespace sftp
 
             try
             {
-                client.ChangeDirectory(parts[1]);
+                client.ChangeDirectory(targetDir);
                 ReturnOutput($"Successfully changed directory to: {client.WorkingDirectory}", task_id);
             }
             catch (Exception e)
@@ -671,7 +675,8 @@ namespace sftp
         private void DeleteObject(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length < 2 || parts[1] == ".")
+            string targetPath = parts.Length >= 2 ? PathHelper.StripEnclosingQuotes(parts[1]) : string.Empty;
+            if (string.IsNullOrEmpty(targetPath) || targetPath == ".")
             {
                 ReturnOutput("Please specify a valid file/directory", task_id);
                 return;
@@ -685,8 +690,8 @@ namespace sftp
 
             try
             {
-                client.Delete(parts[1]);
-                ReturnOutput($"Successfully deleted {parts[1]}", task_id);
+                client.Delete(targetPath);
+                ReturnOutput($"Successfully deleted {targetPath}", task_id);
             }
             catch (Exception e)
             {
@@ -714,7 +719,8 @@ namespace sftp
         private void CatFile(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length < 2 || parts[1] == ".")
+            string targetFile = parts.Length >= 2 ? PathHelper.StripEnclosingQuotes(parts[1]) : string.Empty;
+            if (string.IsNullOrEmpty(targetFile) || targetFile == ".")
             {
                 ReturnOutput("Please specify a valid file", task_id);
                 return;
@@ -728,7 +734,7 @@ namespace sftp
 
             try
             {
-                using var remoteFileStream = client.OpenRead(parts[1]);
+                using var remoteFileStream = client.OpenRead(targetFile);
                 using var textReader = new StreamReader(remoteFileStream);
                 ReturnOutput(textReader.ReadToEnd(), task_id);
             }
@@ -741,7 +747,8 @@ namespace sftp
         private void StartDownload(string task_id, string args)
         {
             var parts = Misc.SplitCommandLine(args);
-            if (parts.Length < 2 || parts[1] == ".")
+            string remoteFile = parts.Length >= 2 ? PathHelper.StripEnclosingQuotes(parts[1]) : string.Empty;
+            if (string.IsNullOrEmpty(remoteFile) || remoteFile == ".")
             {
                 ReturnOutput("Please specify a valid file", task_id);
                 return;
@@ -756,8 +763,8 @@ namespace sftp
             Stream? stream = null;
             try
             {
-                stream = client.OpenRead(parts[1]);
-                SftpFileJob job = new(task_id, stream, parts[1], agentConfig.chunk_size);
+                stream = client.OpenRead(remoteFile);
+                SftpFileJob job = new(task_id, stream, remoteFile, agentConfig.chunk_size);
                 if (!job.SetTotalChunks(stream.Length))
                 {
                     stream.Dispose();
@@ -778,7 +785,7 @@ namespace sftp
                     download = new DownloadTaskResponseData
                     {
                         total_chunks = job.total_chunks,
-                        full_path = parts[1],
+                        full_path = remoteFile,
                         chunk_num = 0,
                         chunk_data = string.Empty,
                         is_screenshot = false,
@@ -806,6 +813,14 @@ namespace sftp
                 return;
             }
 
+            string fileId = PathHelper.StripEnclosingQuotes(parts[1]);
+            string remotePath = PathHelper.StripEnclosingQuotes(parts[2]);
+            if (string.IsNullOrEmpty(fileId) || string.IsNullOrEmpty(remotePath))
+            {
+                ReturnOutput("Please specify a valid file_id and remote path.", task_id);
+                return;
+            }
+
             if (!sessions.TryGetValue(task_id, out var client))
             {
                 ReturnOutput("Session not found.", task_id);
@@ -815,10 +830,10 @@ namespace sftp
             Stream? stream = null;
             try
             {
-                stream = client.OpenWrite(parts[2]);
-                SftpFileJob job = new(task_id, stream, parts[2], agentConfig.chunk_size)
+                stream = client.OpenWrite(remotePath);
+                SftpFileJob job = new(task_id, stream, remotePath, agentConfig.chunk_size)
                 {
-                    file_id = parts[1],
+                    file_id = fileId,
                     chunk_num = 1,
                 };
 
@@ -836,8 +851,8 @@ namespace sftp
                     {
                         chunk_size = job.chunk_size,
                         chunk_num = job.chunk_num,
-                        file_id = parts[1],
-                        full_path = parts[2],
+                        file_id = fileId,
+                        full_path = remotePath,
                     },
                 }.ToJson());
                 ReturnOutput("Put started.", task_id);

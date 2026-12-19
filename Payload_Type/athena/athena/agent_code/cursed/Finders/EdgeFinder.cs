@@ -24,7 +24,7 @@ namespace cursed.Finders
             {
                 searchPaths = new List<string>()
                 {
-                    Path.Combine("Applications","Microsoft Edge.app","Contents","MacOS","Microsoft Edge")
+                    Path.Combine("/", "Applications", "Microsoft Edge.app", "Contents", "MacOS", "Microsoft Edge")
                 };
             }
             else if (OperatingSystem.IsLinux())

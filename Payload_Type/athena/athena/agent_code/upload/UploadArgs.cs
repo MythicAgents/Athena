@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net;
-using System.Text;
-using System.Threading.Tasks;
+﻿using Agent.Utilities;
 
 namespace upload
 {
@@ -12,29 +7,39 @@ namespace upload
         public string path { get; set; } = string.Empty;
         public string filename { get; set; } = string.Empty;
         public string file { get; set; } = string.Empty;
+
         public bool Validate(out string message)
         {
             message = string.Empty;
 
-            //If we didn't get a path set it to the current directory
-            if (string.IsNullOrEmpty(path) || path == ".")
+            this.path = PathHelper.ExpandPath(this.path);
+            if (string.IsNullOrEmpty(this.path) || this.path == ".")
             {
-                path = Directory.GetCurrentDirectory();
+                this.path = Directory.GetCurrentDirectory();
             }
 
-            if(!Directory.Exists(path))
+            if (!Directory.Exists(this.path))
             {
-                message = $"Directory doesn't exist: {path}";
+                message = $"Directory doesn't exist: {this.path}";
                 return false;
             }
 
-            if (string.IsNullOrEmpty(filename))
+            this.filename = PathHelper.StripEnclosingQuotes(this.filename);
+            if (string.IsNullOrEmpty(this.filename))
             {
                 message = "No filename specified";
                 return false;
             }
 
-            path = Path.Combine(path, filename);    
+            if (Path.IsPathRooted(this.filename) ||
+                this.filename.Contains('/') ||
+                this.filename.Contains('\\'))
+            {
+                message = $"Invalid filename (must not contain path separators): {this.filename}";
+                return false;
+            }
+
+            this.path = Path.Combine(this.path, this.filename);
             return true;
         }
     }

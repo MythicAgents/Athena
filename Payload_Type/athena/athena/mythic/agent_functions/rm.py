@@ -1,8 +1,14 @@
-
 import json
+
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.path_utilities import build_file_path, parse_file_path
+
+from .athena_utils.path_utilities import (
+    build_file_path,
+    load_file_browser_dictionary,
+    parse_file_path,
+)
+
 
 class RmArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -16,9 +22,10 @@ class RmArguments(TaskArguments):
                 description="The full path of the file to remove on the specified host",
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=False,
+                        required=True,
                     ),
-                ]),       
+                ],
+            ),
             CommandParameter(
                 name="host",
                 cli_name="Host",
@@ -29,35 +36,39 @@ class RmArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=False,
                     ),
-                ]),
+                ],
+            ),
         ]
 
     async def parse_arguments(self):
-        if len(self.raw_command_line) > 0:
-            if self.raw_command_line[0] == "{":
-                temp_json = json.loads(self.raw_command_line)
-                self.add_arg("path", temp_json.get("path", ""))
-                self.add_arg("host", temp_json.get("host", ""))
-                if "file" in temp_json:  # This means it likely came from the file browser
-                    self.add_arg("file", temp_json["file"])
-            else:
-                host, folder_path, file_name = parse_file_path(self.raw_command_line)
-                combined_path = build_file_path(None, folder_path, file_name)
-                self.add_arg("path", combined_path)
-                self.add_arg("host", host)
+        source = (self.command_line or self.raw_command_line or "").strip()
+        if not source:
+            raise ValueError(f"Missing path parameter.\nUsage: {RmCommand.help_cmd}")
+        if source.startswith("{"):
+            load_file_browser_dictionary(self, json.loads(source))
+            return
+
+        host, folder_path, file_name = parse_file_path(source)
+        combined_path = build_file_path(None, folder_path, file_name, is_windows=True if host else None)
+        self.add_arg("path", combined_path)
+        if host:
+            self.add_arg("host", host)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        load_file_browser_dictionary(self, dictionary_arguments)
+
 
 class RmCommand(CommandBase):
     cmd = "rm"
     needs_admin = False
     help_cmd = "rm [path]"
-    description = "Remove a file"
+    description = "Remove a file or directory"
     version = 1
     supported_ui_features = ["file_browser:remove"]
     author = "@checkymander"
     attackmapping = ["T1070.004", "T1565"]
     argument_class = RmArguments
-    attributes = CommandAttributes(
-    )
+    attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         response = PTTaskCreateTaskingMessageResponse(
@@ -65,9 +76,12 @@ class RmCommand(CommandBase):
             Success=True,
         )
         host = taskData.args.get_arg("host")
-        response.DisplayParams = "-Path {}".format(taskData.args.get_arg("path"))
+        path = taskData.args.get_arg("path") or ""
+        file_name = taskData.args.get_arg("file") or ""
+        display_path = build_file_path(None, path, file_name) if file_name else path
+        response.DisplayParams = f"-Path {display_path}"
         if host:
-            response.DisplayParams += " -Host {}".format(host)
+            response.DisplayParams += f" -Host {host}"
         else:
             taskData.args.remove_arg("host")
         return response

@@ -1,5 +1,8 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.path_utilities import strip_matching_quotes
+
 
 class ZipInspectArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,38 +10,48 @@ class ZipInspectArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="path",
+                cli_name="path",
+                display_name="Archive Path",
                 type=ParameterType.String,
-                description="Source zip to inspect.",
-                parameter_group_info=[ParameterGroupInfo(ui_position=0)],
+                description="Path to the zip archive to inspect",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=0, group_name="Default")],
             )
         ]
 
     async def parse_arguments(self):
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-        else:
-            self.add_arg("path", self.command_line)
+        raw = (self.command_line or "").strip()
+        if not raw:
+            raise ValueError(f"Missing zip path.\nUsage: {ZipInspectCommand.help_cmd}")
+        if raw.startswith("{"):
+            self.load_args_from_json_string(raw)
+            if self.get_arg("path") is not None:
+                self.add_arg("path", strip_matching_quotes(str(self.get_arg("path"))))
+            return
+        self.add_arg("path", strip_matching_quotes(raw))
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
+        if self.get_arg("path") is not None:
+            self.add_arg("path", strip_matching_quotes(str(self.get_arg("path"))))
 
 
 class ZipInspectCommand(CommandBase):
     cmd = "zip-inspect"
     needs_admin = False
-    help_cmd = "cp <source> <destination>"
-    description = "Copy a file from one location to another."
+    help_cmd = "zip-inspect <path/to/archive.zip>"
+    description = "List the entries and sizes inside a zip archive."
     version = 1
     author = "@checkymander"
     argument_class = ZipInspectArguments
-    attackmapping = ["T1570"]
-    attributes = CommandAttributes(
-    )
+    attackmapping = ["T1083"]
+    attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=taskData.args.get_arg("path") or "",
         )
-        response.DisplayParams = taskData.args.get_arg("path")
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

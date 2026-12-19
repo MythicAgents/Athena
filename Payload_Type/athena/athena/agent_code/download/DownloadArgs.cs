@@ -1,52 +1,37 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net;
-using System.Text;
-using System.Threading.Tasks;
-using System.Xml;
+﻿using Agent.Utilities;
 
 namespace Agent
 {
     public class DownloadArgs
     {
-        public string path { get; set; }
-        public string file { get; set; }
-        public string host { get; set; }
+        public string path { get; set; } = string.Empty;
+        public string file { get; set; } = string.Empty;
+        public string host { get; set; } = string.Empty;
 
         public bool Validate(out string message)
         {
             message = string.Empty;
 
-            //If we didn't get a path, then return an error
-            if (string.IsNullOrEmpty(path))
+            this.path = PathHelper.ExpandPath(this.path);
+            if (string.IsNullOrEmpty(this.path))
             {
                 message = "Missing path parameter";
                 return false;
             }
 
-            //If we get to this point we either have a full path, or we're using the file browser and have all three
-            //If we have a file combine it with the existing path
-            if (!string.IsNullOrEmpty(file))
+            if (!string.IsNullOrEmpty(this.file))
             {
                 this.path = Path.Combine(this.path, this.file);
             }
 
-            //If we have a host, append it to the beginning of the path
-            if (!string.IsNullOrEmpty(host))
+            if (PathHelper.IsRemoteWindowsHost(this.host))
             {
-                if(!host.Equals(Dns.GetHostName(), StringComparison.OrdinalIgnoreCase))
-                {
-                    host = "\\\\" + host;
-
-                    this.path = Path.Combine(this.host, this.path);
-                }
+                this.path = PathHelper.ResolveRemoteUncPath(this.path, this.host);
             }
-
 
             if (!File.Exists(this.path))
             {
-                message = $"File doesn't exist: {path}";
+                message = $"File doesn't exist: {this.path}";
                 return false;
             }
 

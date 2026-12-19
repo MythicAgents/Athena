@@ -23,7 +23,8 @@ namespace Agent
             {
                 if (args.ContainsKey("path"))
                 {
-                    DirectoryInfo dir = Directory.CreateDirectory(args["path"].Replace("\"", ""));
+                    string dirPath = PathHelper.ExpandPath(args["path"]);
+                    DirectoryInfo dir = Directory.CreateDirectory(dirPath);
 
                     messageManager.AddTaskResponse(new TaskResponse
                     {

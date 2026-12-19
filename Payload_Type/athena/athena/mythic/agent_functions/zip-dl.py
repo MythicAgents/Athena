@@ -1,5 +1,8 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+
 
 class ZipDlArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,77 +10,77 @@ class ZipDlArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="source",
+                cli_name="source",
+                display_name="Source Directory",
                 type=ParameterType.String,
-                description="Source file to copy.",
-                parameter_group_info=[ParameterGroupInfo(ui_position=0)],
+                description="Source directory to zip and download",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=0, group_name="Default")],
             ),
             CommandParameter(
                 name="destination",
+                cli_name="destination",
+                display_name="Destination Path",
                 type=ParameterType.String,
-                description="Source will copy to this location",
-                parameter_group_info=[ParameterGroupInfo(ui_position=1)],
+                description="(Optional) Disk staging path; if provided, zip is written to disk before download",
+                default_value="",
+                parameter_group_info=[ParameterGroupInfo(required=False, ui_position=1, group_name="Default")],
             ),
-            # CommandParameter(
-            #     name="write",
-            #     type=ParameterType.Boolean,
-            #     description="Write file to disk before downloading",
-            #     parameter_group_info=[ParameterGroupInfo(ui_position=2)],
-            # ),
             CommandParameter(
                 name="force",
+                cli_name="force",
+                display_name="Force In-Memory",
                 type=ParameterType.Boolean,
-                description="Force in memory storage of large zip files",
-                parameter_group_info=[ParameterGroupInfo(ui_position=2)],
+                description="Force in-memory storage of zip files larger than 1 GB",
+                default_value=False,
+                parameter_group_info=[ParameterGroupInfo(required=False, ui_position=2, group_name="Default")],
             ),
         ]
 
-    def check_string_array(self, array: list[str], substring: str):
-        for string in array:
-            if substring in string.lower():
-                return True
-        return False
-    
     async def parse_arguments(self):
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-        else:
-            cmds = self.split_commandline()
-            if len(cmds) > 1:
-                if not self.check_string_array(cmds, "-force"):
-                    self.add_arg("write", True)
-            #This probably breaks in an event where -force is specified. Need to check
-            self.add_arg("source", cmds[0])
-            self.add_arg("destination", cmds[1])
+        parse_cli_arguments(
+            self,
+            ("source", "destination"),
+            require_args=True,
+            usage=ZipDlCommand.help_cmd,
+        )
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class ZipDlCommand(CommandBase):
     cmd = "zip-dl"
     needs_admin = False
     help_cmd = """
-Download a directory as a zip file in memory that's less than 1GB:
-zip-dl C:\\Users\\checkymander\\secretstuff
+Download a directory as a zip file in memory (under 1 GB):
+zip-dl /path/to/folder
 
-Download a large directory as a zip file writing to disk first:
-zip-dl C:\\Users\\checkymander\\secretstuff\\ C:\\Temp\\stage.zip
+Download a large directory by staging to disk first:
+zip-dl /path/to/folder /tmp/stage.zip
 
-Download a directory as a zip file in memory that's larger than 1GB:
-zip-dl C:\\Users\\checkymander\\secretstuff\\ -force=true
-
+Force in-memory zipping over 1 GB:
+zip-dl /path/to/folder -force true
 """
     description = "Zip a directory and download it to Mythic"
     version = 1
     author = "@checkymander"
     argument_class = ZipDlArguments
-    attackmapping = ["T1570"]
-    attributes = CommandAttributes(
-    )
+    attackmapping = ["T1560.001", "T1041"]
+    attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        source = taskData.args.get_arg("source") or ""
+        destination = (taskData.args.get_arg("destination") or "").strip()
+        if destination:
+            taskData.args.add_arg("write", True, type=ParameterType.Boolean)
+            display = f"{source} (staged at {destination})"
+        else:
+            display = source
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=display,
         )
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

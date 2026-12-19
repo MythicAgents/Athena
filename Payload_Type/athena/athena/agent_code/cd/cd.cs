@@ -20,7 +20,7 @@ namespace Agent
             {
                 if (args.ContainsKey("path") && !string.IsNullOrEmpty(args["path"]))
                 {
-                    string path = (args["path"]).Replace("\"", "");
+                    string path = PathHelper.ExpandPath(args["path"]);
 
                     Directory.SetCurrentDirectory(path);
 

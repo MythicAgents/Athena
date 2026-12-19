@@ -23,22 +23,29 @@ namespace Agent
             {
                 try
                 {
-                    FileAttributes attr = File.GetAttributes((args["source"]).Replace("\"", ""));
+                    string source = PathHelper.ExpandPath(args["source"]);
+                    string destination = PathHelper.ExpandPath(args["destination"]);
+                    FileAttributes attr = File.GetAttributes(source);
 
                     // Check if Directory
                     if (attr.HasFlag(FileAttributes.Directory))
                     {
-                        Directory.Move((args["source"]).Replace("\"", ""), (args["destination"]).Replace("\"", ""));
+                        Directory.Move(source, destination);
                     }
                     else
                     {
-                        File.Move((args["source"]).Replace("\"", ""), (args["destination"]).Replace("\"", ""));
+                        if (Directory.Exists(destination))
+                        {
+                            destination = Path.Combine(destination, Path.GetFileName(source));
+                        }
+
+                        File.Move(source, destination);
                     }
 
                     messageManager.AddTaskResponse(new TaskResponse
                     {
                         completed = true,
-                        user_output = $"Moved {(args["source"]).Replace("\"", "")} to {(args["destination"]).Replace("\"", "")}",
+                        user_output = $"Moved {source} to {destination}",
                         task_id = job.task.id,
                     });
                 }

@@ -1,5 +1,8 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+
 
 class MvArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,77 +10,51 @@ class MvArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="source",
+                cli_name="source",
+                display_name="Source",
                 type=ParameterType.String,
-                description="Source file to move.",
-                parameter_group_info=[ParameterGroupInfo(ui_position=0)],
+                description="Source file or directory to move",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=0, group_name="Default")],
             ),
             CommandParameter(
                 name="destination",
+                cli_name="destination",
+                display_name="Destination",
                 type=ParameterType.String,
-                description="Source will move to this location",
-                parameter_group_info=[ParameterGroupInfo(ui_position=1)],
+                description="Destination path to move to",
+                parameter_group_info=[ParameterGroupInfo(required=True, ui_position=1, group_name="Default")],
             ),
         ]
 
-    def split_commandline(self):
-        if self.command_line[0] == "{":
-            raise Exception("split_commandline expected string, but got JSON object: " + self.command_line)
-        inQuotes = False
-        curCommand = ""
-        cmds = []
-        for x in range(len(self.command_line)):
-            c = self.command_line[x]
-            if c == '"' or c == "'":
-                inQuotes = not inQuotes
-            if (not inQuotes and c == ' '):
-                cmds.append(curCommand)
-                curCommand = ""
-            else:
-                curCommand += c
-        
-        if curCommand != "":
-            cmds.append(curCommand)
-        
-        for x in range(len(cmds)):
-            if cmds[x][0] == '"' and cmds[x][-1] == '"':
-                cmds[x] = cmds[x][1:-1]
-            elif cmds[x][0] == "'" and cmds[x][-1] == "'":
-                cmds[x] = cmds[x][1:-1]
-
-        return cmds
-
-    errorMsg = "Missing required argument: {}"
     async def parse_arguments(self):
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-        else:
-            cmds = self.split_commandline()
-            if len(cmds) != 2:
-                raise Exception("Expected two arguments to mv, but got: {}\n\tUsage: {}".format(cmds, MvCommand.help_cmd))
-            self.add_arg("source", cmds[0])
-            self.add_arg("destination", cmds[1])
+        parse_cli_arguments(
+            self,
+            ("source", "destination"),
+            require_args=True,
+            usage=MvCommand.help_cmd,
+        )
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class MvCommand(CommandBase):
     cmd = "mv"
     needs_admin = False
-    help_cmd = "mv"
-    description = "Move a file from one location to another."
+    help_cmd = "mv <source> <destination>"
+    description = "Move a file or directory from one location to another."
     version = 1
     author = "@checkymander"
     argument_class = MvArguments
     attackmapping = ["T1106"]
-    attributes = CommandAttributes(
-    )
-    
+    attributes = CommandAttributes()
+
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=f"-Path {taskData.args.get_arg('source')} -Destination {taskData.args.get_arg('destination')}",
         )
-        response.DisplayParams = "-Path {} -Destination {}".format(taskData.args.get_arg("source"), taskData.args.get_arg("destination"))
-        return response
-
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -11,25 +11,23 @@ namespace Agent
             try
             {
                 UNCPathParser parser = new UNCPathParser(path);
-                DirectoryInfo baseFileInfo = new DirectoryInfo(parser.FullPath);
-
-                if (!baseFileInfo.Exists)
-                {
-                    return new FileBrowserTaskResponse()
-                    {
-                        user_output = "Path doesn't exist!",
-                        status = "error",
-                        completed = true,
-                        task_id = task_id
-                    };
-                }
-
-                if (baseFileInfo.Attributes.HasFlag(FileAttributes.Directory))
+                if (Directory.Exists(parser.FullPath))
                 {
                     return GetRemoteDirectory(parser, task_id, host);
                 }
 
-                return GetRemoteSingleFile(parser, host, task_id);
+                if (File.Exists(parser.FullPath))
+                {
+                    return GetRemoteSingleFile(parser, host, task_id);
+                }
+
+                return new FileBrowserTaskResponse()
+                {
+                    user_output = "Path doesn't exist!",
+                    status = "error",
+                    completed = true,
+                    task_id = task_id
+                };
             }
             catch (Exception e)
             {
@@ -44,8 +42,7 @@ namespace Agent
         }
         internal static FileBrowserTaskResponse GetRemoteSingleFile(UNCPathParser parser, string host, string task_id)
         {
-            DirectoryInfo file = new DirectoryInfo(parser.FullPath);
-            var files = new List<FileBrowserFile> { LsUtilities.GetFile(parser.FullPath) };
+            FileInfo file = new FileInfo(parser.FullPath);
             var result = new FileBrowserTaskResponse()
             {
                 task_id = task_id,
@@ -53,7 +50,7 @@ namespace Agent
                 file_browser = new FileBrowser
                 {
                     host = host,
-                    is_file = false,
+                    is_file = true,
                     permissions = new Dictionary<string, string>(),
                     name = parser.GetFileName(),
                     parent_path = parser.GetParentPath(true),
@@ -61,8 +58,8 @@ namespace Agent
                     update_deleted = false,
                     access_time = LsUtilities.GetTimeStamp(new DateTimeOffset(file.LastAccessTime).ToUnixTimeMilliseconds()),
                     modify_time = LsUtilities.GetTimeStamp(new DateTimeOffset(file.LastWriteTime).ToUnixTimeMilliseconds()),
-                    size = 0,
-                    files = files,
+                    size = file.Exists ? file.Length : 0,
+                    files = new List<FileBrowserFile>(),
                 },
             };
 

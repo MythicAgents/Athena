@@ -75,8 +75,8 @@ namespace Agent.Utilities
                     current.Clear();
                 }
 
-                if (str[ndx] == '"') insideDoubleQuote = !insideDoubleQuote;
-                if (str[ndx] == '\'') insideSingleQuote = !insideSingleQuote;
+                if (str[ndx] == '"' && !insideSingleQuote) insideDoubleQuote = !insideDoubleQuote;
+                if (str[ndx] == '\'' && !insideDoubleQuote) insideSingleQuote = !insideSingleQuote;
                 current.Append(str[ndx]);
             }
 

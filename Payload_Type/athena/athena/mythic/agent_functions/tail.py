@@ -1,5 +1,11 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.path_utilities import strip_matching_quotes
+
+_TAIL_FLAGS = ("-lines", "--lines", "-watch", "--watch", "-path", "--path")
+
 
 class TailArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,79 +13,95 @@ class TailArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="path",
+                cli_name="path",
+                display_name="Path",
                 type=ParameterType.String,
-                description="path to file (no quotes required)",
+                description="Path to file (quote if combining spaces with -lines/-watch flags)",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position=0
+                        ui_position=0,
                     )
-                ]
+                ],
             ),
             CommandParameter(
-                name = "lines",
-                type = ParameterType.Number,
-                description = "Number of lines to tail",
+                name="lines",
+                cli_name="lines",
+                display_name="Lines",
+                type=ParameterType.Number,
+                description="Number of lines to tail",
                 default_value=5,
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position=1
+                        ui_position=1,
                     )
-                ]
+                ],
             ),
             CommandParameter(
-                name = "watch",
-                type = ParameterType.Boolean,
-                description = "Whether to watch the file for changes",
+                name="watch",
+                cli_name="watch",
+                display_name="Watch",
+                type=ParameterType.Boolean,
+                description="Whether to watch the file for changes",
                 default_value=False,
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
                         group_name="Default",
-                        ui_position=2
+                        ui_position=2,
                     )
-                ]
-            )
+                ],
+            ),
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) == 0:
-            raise Exception("Require file path to retrieve contents for.\n\tUsage: {}".format(TailCommand.help_cmd))
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
+        raw = (self.command_line or "").strip()
+        if not raw:
+            raise ValueError(f"Require file path to retrieve contents for.\n\tUsage: {TailCommand.help_cmd}")
+        if raw.startswith("{"):
+            self.load_args_from_json_string(raw)
+            return
+
+        lowered = raw.lower()
+        has_flag = any(
+            flag in lowered.split() or f"{flag}=" in lowered
+            for flag in _TAIL_FLAGS
+        )
+        if has_flag:
+            parse_cli_arguments(self, ("path",), require_args=True, usage=TailCommand.help_cmd)
         else:
-            if self.command_line[0] == '"' and self.command_line[-1] == '"':
-                self.command_line = self.command_line[1:-1]
-            elif self.command_line[0] == "'" and self.command_line[-1] == "'":
-                self.command_line = self.command_line[1:-1]
-            self.add_arg("path", self.command_line)
+            self.add_arg("path", strip_matching_quotes(raw))
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
+        if self.get_arg("path") is not None:
+            self.add_arg("path", strip_matching_quotes(str(self.get_arg("path"))))
 
 
 class TailCommand(CommandBase):
     cmd = "tail"
     needs_admin = False
-    help_cmd = """tail /path/to/file [-lines 10] [-watch=true]"""
+    help_cmd = "tail /path/to/file [-lines 10] [-watch true]"
     description = "Read the end n lines of a file and display to the user."
     version = 1
     author = "@checkymander"
     argument_class = TailArguments
     attackmapping = ["T1005", "T1039", "T1025"]
-    attributes = CommandAttributes(
-    )
+    attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        response = PTTaskCreateTaskingMessageResponse(
+        if taskData.args.get_arg("watch"):
+            display = f"to watch {taskData.args.get_arg('path')}"
+        else:
+            display = f"{taskData.args.get_arg('lines')} lines of {taskData.args.get_arg('path')}"
+        return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
+            DisplayParams=display,
         )
-        if taskData.args.get_arg("watch"):
-            response.DisplayParams=f"to watch {taskData.args.get_arg('path')}"
-        else:
-            response.DisplayParams = f"{taskData.args.get_arg('lines')} lines of {taskData.args.get_arg('path')}"
-        return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -273,9 +273,10 @@ namespace Agent
 
         private static (ConnectionInfo Info, PrivateKeyFile KeyFile) ConnectWithKey(string host, int port, SshArgs args)
         {
+            string expandedKeyPath = PathHelper.ExpandPath(args.keypath);
             PrivateKeyFile pk = !string.IsNullOrEmpty(args.password)
-                ? new PrivateKeyFile(args.keypath, args.password)
-                : new PrivateKeyFile(args.keypath);
+                ? new PrivateKeyFile(expandedKeyPath, args.password)
+                : new PrivateKeyFile(expandedKeyPath);
 
             AuthenticationMethod am = new PrivateKeyAuthenticationMethod(args.username, new[] { pk });
             return (new ConnectionInfo(host, port, args.username, am), pk);
