@@ -1,79 +1,88 @@
-﻿using System.Diagnostics;
-using System.IO.Compression;
-using System.Text;
-using System.Text.Json;
+﻿using System.IO.Compression;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 
 namespace Agent
 {
+    internal sealed class ZipOutput
+    {
+        [JsonPropertyName("source")]
+        public string Source { get; set; } = string.Empty;
+
+        [JsonPropertyName("destination")]
+        public string Destination { get; set; } = string.Empty;
+
+        [JsonPropertyName("created")]
+        public bool Created { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ZipOutput))]
+    internal partial class ZipJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "zip";
-        private IMessageManager messageManager { get; set; }
-        private IAgentConfig agentConfig { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.agentConfig = config;
+            _messageManager = messageManager;
         }
-        void DebugWriteLine(string message, string task_id)
-        {
-            if (agentConfig.debug)
-            {
-                messageManager.WriteLine(message, task_id, false);
-            }
-        }
-        public async Task Execute(ServerJob job)
-        {
-            ZipArgs args = WireJson.Deserialize<ZipArgs>(job.task.parameters);
-            // Open a memory stream to write our zip into
 
-            if(args == null || !args.Validate())
+        public Task Execute(ServerJob job)
+        {
+            ZipArgs? args;
+            try
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Failed to validate arguments",
-                    completed = true,
-                    status = "error"
-                });
-                return;
+                args = WireJson.Deserialize<ZipArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
+            if (args is null || !args.Validate())
+            {
+                _messageManager.WriteError(job.task.id, "Failed to validate arguments", "invalid_arguments");
+                return Task.CompletedTask;
             }
 
             if (!Directory.Exists(args.source))
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Source folder doesn't exist",
-                    completed = true,
-                    status="error"
-                });
-                return;
+                _messageManager.WriteError(job.task.id, "Source folder doesn't exist", "not_found");
+                return Task.CompletedTask;
             }
 
             if (File.Exists(args.destination))
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Destination already exists",
-                    completed = true,
-                    status = "error",
-                });
-                return;
+                _messageManager.WriteError(job.task.id, "Destination already exists", "already_exists");
+                return Task.CompletedTask;
             }
-            ZipFile.CreateFromDirectory(args.source, args.destination, CompressionLevel.SmallestSize, false);
-            messageManager.AddTaskResponse(new TaskResponse()
-            {
-                task_id = job.task.id,
-                user_output = $"Zip written to {args.destination}.",
-                completed = true
-            });
 
-            // If we have nothing to write, let's bounce
-            return;
+            try
+            {
+                ZipFile.CreateFromDirectory(args.source, args.destination, CompressionLevel.SmallestSize, false);
+
+                var output = new ZipOutput
+                {
+                    Source = args.source,
+                    Destination = args.destination,
+                    Created = true,
+                };
+
+                _messageManager.WriteJson(job.task.id, output, ZipJsonContext.Default.ZipOutput);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(job.task.id, e.Message, "zip_error");
+            }
+
+            return Task.CompletedTask;
         }
     }
 }

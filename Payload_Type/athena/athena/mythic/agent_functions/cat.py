@@ -51,6 +51,7 @@ class CatCommand(CommandBase):
     author = "@checkymander"
     argument_class = CatArguments
     attackmapping = ["T1005", "T1039", "T1025"]
+    browser_script = BrowserScript(script_name="cat", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

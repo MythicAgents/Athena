@@ -54,13 +54,7 @@ namespace Agent.Managers
         {
             if (buf is null || buf.Length == 0)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    task_id = task_id,
-                    completed = true,
-                    user_output = "Assembly buffer is empty.",
-                    status = "error",
-                });
+                messageManager.WriteError(task_id, "Assembly buffer is empty.", "empty_buffer");
                 return false;
             }
 
@@ -74,23 +68,15 @@ namespace Agent.Managers
                 using var ms = new MemoryStream(buf);
                 this.loadContext.LoadFromStream(ms);
 
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    task_id = task_id,
-                    user_output = "Loaded.",
-                    completed = true
-                });
+                messageManager.WriteJson(
+                    task_id,
+                    new LoadAssemblyResultOutput { Loaded = true },
+                    StructuredOutputJsonContext.Default.LoadAssemblyResultOutput);
                 return true;
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    task_id = task_id,
-                    completed = true,
-                    user_output = e.ToString(),
-                    status = "error",
-                });
+                messageManager.WriteError(task_id, e.ToString(), "load_error");
             }
 
             return false;
@@ -98,34 +84,50 @@ namespace Agent.Managers
 
         public bool LoadPluginAsync(string task_id, string pluginName, byte[] buf)
         {
+            return LoadPluginAsync(task_id, pluginName, buf, out _);
+        }
+
+        public bool LoadPluginAsync(string task_id, string pluginName, byte[] buf, out string? error)
+        {
+            error = null;
             if (string.IsNullOrEmpty(pluginName) || buf is null || buf.Length == 0)
             {
                 this.logger?.Debug($"Invalid plugin load request for '{pluginName}'.");
+                error = $"Invalid plugin load request for '{pluginName}'.";
                 return false;
             }
 
             if (this.loadedPlugins.ContainsKey(pluginName))
             {
                 this.logger?.Debug($"Plugin '{pluginName}' is already loaded.");
-                this.messageManager.WriteLine("Plugin already loaded.", task_id, false, "error");
+                error = "Plugin already loaded.";
                 return false;
             }
 
             try
             {
-                if (this.RejectIncompatibleAssembly(buf, task_id, requireContract: true, completeTask: false))
+                string? problem = AgentBuildSeed.CompatibilityProblem(buf, requireContract: true);
+                if (problem is not null)
                 {
+                    this.logger?.Debug($"Rejected incompatible assembly: {problem}");
+                    error = problem;
                     return false;
                 }
 
                 using var ms = new MemoryStream(buf);
                 Assembly loadedAssembly = this.loadContext.LoadFromStream(ms);
-                return this.ParseAssemblyForPlugin(loadedAssembly);
+                if (this.ParseAssemblyForPlugin(loadedAssembly))
+                {
+                    return true;
+                }
+
+                error = $"No valid plugin implementation found in assembly for '{pluginName}'.";
+                return false;
             }
             catch (Exception e)
             {
                 this.logger?.Debug($"Failed to load plugin '{pluginName}': {e}");
-                this.messageManager.WriteLine(e.Message, task_id, false, "error");
+                error = e.Message;
             }
 
             return false;
@@ -145,7 +147,7 @@ namespace Agent.Managers
             }
 
             this.logger?.Debug($"Rejected incompatible assembly: {problem}");
-            this.messageManager.WriteLine(problem, task_id, completeTask, "error");
+            this.messageManager.WriteError(task_id, problem, "incompatible_assembly", completed: completeTask);
             return true;
         }
 

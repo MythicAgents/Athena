@@ -1,7 +1,5 @@
-﻿using System.Diagnostics;
-using System.IO.Compression;
-using System.Text;
-using System.Text.Json;
+﻿using System.IO.Compression;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
@@ -9,168 +7,131 @@ using zip_inspect;
 
 namespace Agent
 {
+    internal sealed class ZipInspectEntry
+    {
+        [JsonPropertyName("full_name")]
+        public string FullName { get; set; } = string.Empty;
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("length")]
+        public long Length { get; set; }
+
+        [JsonPropertyName("compressed_length")]
+        public long CompressedLength { get; set; }
+
+        [JsonPropertyName("last_write_time")]
+        public string LastWriteTime { get; set; } = string.Empty;
+
+        [JsonPropertyName("is_directory")]
+        public bool IsDirectory { get; set; }
+    }
+
+    internal sealed class ZipInspectOutput
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("entries")]
+        public List<ZipInspectEntry> Entries { get; set; } = new();
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ZipInspectOutput))]
+    [JsonSerializable(typeof(ZipInspectEntry))]
+    internal partial class ZipInspectJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "zip-inspect";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            _messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
-            ZipInspectArgs? args = WireJson.Deserialize<ZipInspectArgs>(job.task.parameters);
+            ZipInspectArgs? args;
+            try
+            {
+                args = WireJson.Deserialize<ZipInspectArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
             if (args is null)
             {
-                messageManager.Write("Invalid parameters.", job.task.id, true, "error");
-                return;
+                _messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_arguments");
+                return Task.CompletedTask;
             }
 
             string cleanPath = PathHelper.ExpandPath(args.path);
             if (string.IsNullOrEmpty(cleanPath))
             {
-                messageManager.Write("Missing path parameter.", job.task.id, true, "error");
-                return;
+                _messageManager.WriteError(job.task.id, "Missing path parameter.", "invalid_arguments");
+                return Task.CompletedTask;
             }
 
-            FileInfo fInfo = new FileInfo(cleanPath);
-            if (!fInfo.Exists)
+            if (!File.Exists(cleanPath))
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = $"Zipfile does not exist: {cleanPath}",
-                    task_id = job.task.id,
-                    status = "error",
-                });
-                return;
+                _messageManager.WriteError(job.task.id, $"Zipfile does not exist: {cleanPath}", "not_found");
+                return Task.CompletedTask;
             }
 
-            if (cleanPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            if (!cleanPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
-                extractZip(cleanPath, job.task.id);
+                _messageManager.WriteError(job.task.id, "Only zip supported right now.", "unsupported_format");
+                return Task.CompletedTask;
             }
-            else
-            {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = $"Only zip supported right now.",
-                    task_id = job.task.id,
-                });
-            }
-            //else if(args.path.EndsWith("gz", StringComparison.InvariantCultureIgnoreCase))
-            //{
-            //    //extractGzip(args.path, job.task.id);
-            //}
 
+            ExtractZip(cleanPath, job.task.id);
+            return Task.CompletedTask;
         }
-        //void extractGzip(string path, string task_id)
-        //{
-        //    StringBuilder output = new StringBuilder();
-        //    try
-        //    {
-        //        using (ZipArchive archive = ZipFile.OpenRead(path))
-        //        {
-        //            foreach (ZipArchiveEntry entry in archive.Entries)
-        //            {
-        //                output.AppendLine($"{entry.Length}\t {entry.FullName}");
-        //            }
-        //        }
-        //    }
-        //    catch (Exception e)
-        //    {
-        //        messageManager.AddTaskResponse(new TaskResponse
-        //        {
-        //            completed = true,
-        //            user_output = e.ToString(),
-        //            task_id = task_id,
-        //            status = "error"
-        //        });
-        //        return;
-        //    }
 
-        //    messageManager.AddTaskResponse(new TaskResponse
-        //    {
-        //        completed = true,
-        //        user_output = FormatFileData(output.ToString()),
-        //        task_id = task_id,
-        //    });
-        //}
-        void extractZip(string path, string task_id)
+        private void ExtractZip(string path, string taskId)
         {
-            StringBuilder output = new StringBuilder();
             try
             {
+                var entries = new List<ZipInspectEntry>();
                 using (ZipArchive archive = ZipFile.OpenRead(path))
                 {
                     foreach (ZipArchiveEntry entry in archive.Entries)
                     {
-                        output.AppendLine($"{entry.Length}\t {entry.FullName}");
+                        bool isDirectory = string.IsNullOrEmpty(entry.Name) &&
+                            (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'));
+
+                        entries.Add(new ZipInspectEntry
+                        {
+                            FullName = entry.FullName,
+                            Name = entry.Name,
+                            Length = entry.Length,
+                            CompressedLength = entry.CompressedLength,
+                            LastWriteTime = entry.LastWriteTime.ToUniversalTime().ToString("O"),
+                            IsDirectory = isDirectory,
+                        });
                     }
                 }
+
+                var output = new ZipInspectOutput
+                {
+                    Path = path,
+                    Entries = entries,
+                };
+
+                _messageManager.WriteJson(taskId, output, ZipInspectJsonContext.Default.ZipInspectOutput);
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = e.ToString(),
-                    task_id = task_id,
-                    status = "error"
-                });
-                return;
+                _messageManager.WriteError(taskId, e.Message, "zip_inspect_error");
             }
-
-            messageManager.AddTaskResponse(new TaskResponse
-            {
-                completed = true,
-                user_output = FormatFileData(output.ToString()),
-                task_id = task_id,
-            });
-        }
-        private string FormatFileData(string data)
-        {
-            // Split the data into lines
-            string[] lines = data.Trim().Split('\n');
-            var structuredData = new List<(int Size, string Path)>();
-
-            // Parse each line
-            foreach (var line in lines)
-            {
-                // Split the line into size and path
-                int firstSpaceIndex = line.IndexOf('\t');
-                if (firstSpaceIndex == -1) continue;
-
-                string sizePart = line.Substring(0, firstSpaceIndex).Trim();
-                string pathPart = line.Substring(firstSpaceIndex).Trim();
-
-                if (int.TryParse(sizePart, out int size))
-                {
-                    structuredData.Add((size, pathPart));
-                }
-            }
-
-            // Determine column widths
-            int maxSizeWidth = structuredData.Count > 0 ? structuredData.Max(entry => entry.Size.ToString().Length) : 0;
-            int maxPathWidth = structuredData.Count > 0 ? structuredData.Max(entry => entry.Path.Length) : 0;
-
-            // Create the formatted table
-            var table = new List<string>
-        {
-            $"{"Size".PadLeft(maxSizeWidth)}  {"Path".PadRight(maxPathWidth)}",
-            new string('-', maxSizeWidth + 2 + maxPathWidth)
-        };
-
-            foreach (var entry in structuredData)
-            {
-                string size = entry.Size.ToString().PadLeft(maxSizeWidth);
-                string path = entry.Path.PadRight(maxPathWidth);
-                table.Add($"{size}  {path}");
-            }
-
-            // Return the formatted table as a single string
-            return string.Join(Environment.NewLine, table);
         }
     }
 }

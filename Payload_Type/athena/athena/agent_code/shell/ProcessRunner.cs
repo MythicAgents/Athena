@@ -2,22 +2,47 @@
 using Agent.Models;
 using Agent.Utilities;
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace Agent
 {
+    internal sealed class ShellExitOutput
+    {
+        [JsonPropertyName("shell")]
+        public string Shell { get; set; } = string.Empty;
+
+        [JsonPropertyName("exited")]
+        public bool Exited { get; set; }
+
+        [JsonPropertyName("exit_code")]
+        public int ExitCode { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ShellExitOutput))]
+    internal partial class ShellJsonContext : JsonSerializerContext
+    {
+    }
+
     public class ProcessRunner
     {
-        private Process process;
-        private string task_id;
-        private IMessageManager messageManager;
-        public ProcessRunner(string command, string task_id, IMessageManager messageManager) {
+        private readonly Process process;
+        private readonly string command;
+        private readonly string task_id;
+        private readonly IMessageManager messageManager;
+        private readonly Action<string>? onExit;
+        private int _exitedEmitted;
+        private int _stopping;
+        private int _disposed;
+
+        public ProcessRunner(string command, string task_id, IMessageManager messageManager, Action<string>? onExit = null)
+        {
+            this.command = command;
             this.messageManager = messageManager;
             this.task_id = task_id;
+            this.onExit = onExit;
             process = new Process
             {
                 StartInfo = new ProcessStartInfo
@@ -32,6 +57,7 @@ namespace Agent
                 }
             };
         }
+
         public bool Start()
         {
             try
@@ -60,6 +86,7 @@ namespace Agent
                 this.process.Exited += Process_Exited;
                 if (!this.process.Start())
                 {
+                    messageManager.WriteError(this.task_id, $"Failed to start shell '{this.command}'.", "shell_start_error");
                     this.process.Dispose();
                     return false;
                 }
@@ -69,13 +96,7 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    user_output = $"Failed to start shell: {e.Message}",
-                    task_id = this.task_id,
-                    completed = true,
-                    status = "error"
-                });
+                messageManager.WriteError(this.task_id, $"Failed to start shell: {e.Message}", "shell_start_error");
                 this.process.Dispose();
                 return false;
             }
@@ -83,11 +104,19 @@ namespace Agent
 
         public void Stop()
         {
+            Interlocked.Exchange(ref _stopping, 1);
+            int exitCode = 0;
             try
             {
                 if (!this.process.HasExited)
                 {
                     this.process.Kill(true);
+                }
+
+                this.process.WaitForExit(1000);
+                if (this.process.HasExited)
+                {
+                    exitCode = this.process.ExitCode;
                 }
             }
             catch
@@ -95,30 +124,68 @@ namespace Agent
             }
             finally
             {
-                this.process.Dispose();
+                EmitExit(exitCode);
+                DisposeProcess();
             }
         }
 
         private void Process_Exited(object? sender, EventArgs e)
         {
+            bool isStopping = Volatile.Read(ref _stopping) != 0;
             int exitCode = 0;
             try
             {
+                if (!isStopping)
+                {
+                    this.process.WaitForExit();
+                }
+
                 exitCode = this.process.ExitCode;
             }
             catch
             {
             }
 
-            this.messageManager.AddTaskResponse(new TaskResponse()
+            EmitExit(exitCode);
+            if (Volatile.Read(ref _stopping) == 0)
             {
-                user_output = Environment.NewLine + "Process Finished.",
-                task_id = this.task_id,
-                completed = true,
-                status = exitCode == 0 ? "success" : "error"
-            });
+                DisposeProcess();
+            }
+        }
 
-            this.process.Dispose();
+        private void EmitExit(int exitCode)
+        {
+            if (Interlocked.Exchange(ref _exitedEmitted, 1) != 0)
+            {
+                return;
+            }
+
+            this.onExit?.Invoke(this.task_id);
+            this.messageManager.WriteJson(
+                this.task_id,
+                new ShellExitOutput
+                {
+                    Shell = this.command,
+                    Exited = true,
+                    ExitCode = exitCode,
+                },
+                ShellJsonContext.Default.ShellExitOutput,
+                completed: true,
+                status: exitCode == 0 ? "success" : "error");
+        }
+
+        private void DisposeProcess()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                try
+                {
+                    this.process.Dispose();
+                }
+                catch
+                {
+                }
+            }
         }
 
         public void Write(byte[] input)

@@ -146,7 +146,7 @@ class InjectAssemblyCommand(SubtaskCommandBase):
     author = ""
     argument_class = InjectAssemblyArguments
     attackmapping = ["T1055", "T1564.010", "T1134.004"]
-    browser_script = None
+    browser_script = BrowserScript(script_name="inject-shellcode", author="@checkymander")
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
         builtin=False

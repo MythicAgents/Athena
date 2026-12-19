@@ -26,6 +26,7 @@ class SmbListCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SmbListArguments
+    browser_script = BrowserScript(script_name="smb", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=True,

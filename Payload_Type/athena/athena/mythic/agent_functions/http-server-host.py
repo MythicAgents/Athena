@@ -62,6 +62,7 @@ class HttpServerHostCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = HttpServerHostArguments
+    browser_script = BrowserScript(script_name="http-server", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=True,

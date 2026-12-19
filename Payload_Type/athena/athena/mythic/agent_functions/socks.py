@@ -33,6 +33,7 @@ class SocksCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SocksArguments
+    browser_script = BrowserScript(script_name="socks", author="@checkymander")
     attackmapping = ["T1090"]
     attributes = CommandAttributes(
         load_only=False,

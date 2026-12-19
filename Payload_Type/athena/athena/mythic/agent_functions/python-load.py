@@ -30,6 +30,7 @@ class PyLoadCommand(CommandBase):
     argument_class = PyLoadArguments
     #attackmapping = ["T1005", "T1552.001"]
     attackmapping = []
+    browser_script = BrowserScript(script_name="python-load", author="@checkymander")
     attributes = CommandAttributes(
     )
 

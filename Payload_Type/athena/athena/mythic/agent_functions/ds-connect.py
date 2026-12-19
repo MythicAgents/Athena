@@ -118,6 +118,7 @@ class DsConnectCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = DsConnectArguments
+    browser_script = BrowserScript(script_name="ds", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=True,

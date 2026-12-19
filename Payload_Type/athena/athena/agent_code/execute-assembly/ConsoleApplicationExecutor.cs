@@ -40,14 +40,14 @@ public class ConsoleApplicationExecutor
                     Assembly assembly = alc.LoadFromStream(ms);
                     if (assembly is null)
                     {
-                        messageManager.WriteLine("Failed to find assembly.", this.task_id, true, "error");
+                        messageManager.WriteError(this.task_id, "Failed to find assembly.", "assembly_load_failed");
                         completedSent = true;
                         return;
                     }
 
                     if (assembly.EntryPoint is null)
                     {
-                        messageManager.WriteLine("Failed to find entrypoint.", this.task_id, true, "error");
+                        messageManager.WriteError(this.task_id, "Failed to find entrypoint.", "entrypoint_not_found");
                         completedSent = true;
                         return;
                     }
@@ -58,7 +58,7 @@ public class ConsoleApplicationExecutor
                 }
                 catch (Exception e)
                 {
-                    messageManager.WriteLine(e.ToString(), this.task_id, true, "error");
+                    messageManager.WriteError(this.task_id, e.ToString(), "execution_error");
                     completedSent = true;
                 }
                 finally
@@ -70,14 +70,14 @@ public class ConsoleApplicationExecutor
 
             if (!completedSent)
             {
-                messageManager.Write(string.Empty, this.task_id, true);
+                messageManager.WriteComplete(this.task_id);
             }
         }
         catch (Exception e)
         {
             if (!completedSent)
             {
-                messageManager.WriteLine(e.ToString(), this.task_id, true, "error");
+                messageManager.WriteError(this.task_id, e.ToString(), "execution_error");
             }
         }
         finally
@@ -95,19 +95,36 @@ public class ConsoleApplicationExecutor
 
     private void consoleWriter_WriteLineEvent(object? sender, ConsoleWriterEventArgs e)
     {
-        if(messageManager is null){
+        if (messageManager is null)
+        {
             return;
         }
 
-        messageManager.WriteLine(e.Value, this.task_id, false);
+        messageManager.WriteNdJson(
+            this.task_id,
+            new StreamOutputChunk
+            {
+                Stream = "stdout",
+                Text = (e.Value ?? string.Empty) + Environment.NewLine,
+            },
+            StructuredOutputJsonContext.Default.StreamOutputChunk);
     }
 
     private void consoleWriter_WriteEvent(object? sender, ConsoleWriterEventArgs e)
     {
-        if(messageManager is null){
+        if (messageManager is null)
+        {
             return;
         }
-        messageManager.Write(e.Value, this.task_id, false);
+
+        messageManager.WriteNdJson(
+            this.task_id,
+            new StreamOutputChunk
+            {
+                Stream = "stdout",
+                Text = e.Value ?? string.Empty,
+            },
+            StructuredOutputJsonContext.Default.StreamOutputChunk);
     }
 
     public bool IsRunning()

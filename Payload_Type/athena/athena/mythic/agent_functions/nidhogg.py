@@ -108,6 +108,7 @@ class NidhoggCommand(CommandBase):
     author = "@checkymander"
     attackmapping = []
     argument_class = NidhoggArguments
+    browser_script = BrowserScript(script_name="nidhogg", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

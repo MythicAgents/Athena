@@ -124,12 +124,13 @@ namespace Agent.Tests.PluginTests
         {
             // Arrange
             const int chunkSize = 32 * 1024;
+            const int fileSize = 16 * 1024;
             var (plugin, mm, _) = CreateHarness(chunkSize);
             string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ul_single_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempDir);
             string sourcePath = Path.Combine(tempDir, "source.txt");
             string destPath = Path.Combine(tempDir, "uploaded.txt");
-            Utilities.CreateTemporaryFileWithText(sourcePath, 16 * 1024);
+            Utilities.CreateTemporaryFileWithText(sourcePath, fileSize);
 
             try
             {
@@ -157,7 +158,16 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(final?.upload);
                 Assert.IsTrue(final.completed);
                 Assert.AreEqual(destPath, final.upload.full_path);
+                Assert.AreEqual("file-single", final.upload.file_id);
                 Assert.AreEqual(ComputeSha256Hex(sourcePath), ComputeSha256Hex(destPath));
+
+                using JsonDocument doc = JsonDocument.Parse(final.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(destPath, root.GetProperty("path").GetString());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(root.GetProperty("host").GetString()));
+                Assert.AreEqual("file-single", root.GetProperty("file_id").GetString());
+                Assert.AreEqual((long)fileSize, root.GetProperty("bytes_written").GetInt64());
+                Assert.IsTrue(root.GetProperty("uploaded").GetBoolean());
             }
             finally
             {
@@ -224,6 +234,14 @@ namespace Agent.Tests.PluginTests
                 Assert.IsTrue(last.completed);
                 Assert.AreEqual(totalSize, new FileInfo(destPath).Length);
                 Assert.AreEqual(ComputeSha256Hex(sourcePath), ComputeSha256Hex(destPath));
+
+                using JsonDocument doc = JsonDocument.Parse(last.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(destPath, root.GetProperty("path").GetString());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(root.GetProperty("host").GetString()));
+                Assert.AreEqual("file-multi", root.GetProperty("file_id").GetString());
+                Assert.AreEqual((long)totalSize, root.GetProperty("bytes_written").GetInt64());
+                Assert.IsTrue(root.GetProperty("uploaded").GetBoolean());
             }
             finally
             {
@@ -261,11 +279,19 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(res1);
             Assert.AreEqual("error", res1.status);
-            StringAssert.Contains(res1.user_output, "Directory doesn't exist");
+            using (JsonDocument doc1 = JsonDocument.Parse(res1.user_output))
+            {
+                StringAssert.Contains(doc1.RootElement.GetProperty("error").GetString(), "Directory doesn't exist");
+                Assert.AreEqual("not_found", doc1.RootElement.GetProperty("code").GetString());
+            }
 
             Assert.IsNotNull(res2);
             Assert.AreEqual("error", res2.status);
-            Assert.AreEqual("No filename specified", res2.user_output);
+            using (JsonDocument doc2 = JsonDocument.Parse(res2.user_output))
+            {
+                Assert.AreEqual("No filename specified", doc2.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("invalid_arguments", doc2.RootElement.GetProperty("code").GetString());
+            }
         }
 
         [TestMethod]
@@ -283,7 +309,11 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? unknownRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(unknownRes);
                 Assert.AreEqual("error", unknownRes.status);
-                Assert.AreEqual("Failed to get job", unknownRes.user_output);
+                using (JsonDocument unknownDoc = JsonDocument.Parse(unknownRes.user_output))
+                {
+                    Assert.AreEqual("Failed to get job", unknownDoc.RootElement.GetProperty("error").GetString());
+                    Assert.AreEqual("not_found", unknownDoc.RootElement.GetProperty("code").GetString());
+                }
 
                 // Empty chunk data on active job
                 using var job = MakeUploadJob(new Dictionary<string, string>
@@ -304,7 +334,11 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? emptyChunkRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(emptyChunkRes);
                 Assert.AreEqual("error", emptyChunkRes.status);
-                Assert.AreEqual("chunk data was empty.", emptyChunkRes.user_output);
+                using (JsonDocument emptyDoc = JsonDocument.Parse(emptyChunkRes.user_output))
+                {
+                    Assert.AreEqual("chunk data was empty.", emptyDoc.RootElement.GetProperty("error").GetString());
+                    Assert.AreEqual("upload_error", emptyDoc.RootElement.GetProperty("code").GetString());
+                }
             }
             finally
             {

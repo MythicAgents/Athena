@@ -76,6 +76,7 @@ class RegDeleteCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = RegDeleteArguments
+    browser_script = BrowserScript(script_name="reg", author="@checkymander")
     attackmapping = ["T1112"]
     attributes = CommandAttributes(
         load_only=True,

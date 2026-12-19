@@ -47,6 +47,7 @@ class TokenStealCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = TokenStealArguments
+    browser_script = BrowserScript(script_name="token", author="@checkymander")
     attackmapping = ["T1134.001"]
     attributes = CommandAttributes(
         load_only=True,

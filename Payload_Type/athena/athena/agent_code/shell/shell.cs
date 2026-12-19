@@ -25,10 +25,15 @@ namespace Agent
                 ? requestedShell
                 : GetDefaultShell();
 
-            ProcessRunner runner = new ProcessRunner(shell, job.task.id, messageManager);
-            if (runner.Start())
+            ProcessRunner runner = new ProcessRunner(
+                shell,
+                job.task.id,
+                messageManager,
+                exitedTaskId => runningProcs.TryRemove(exitedTaskId, out _));
+            runningProcs[job.task.id] = runner;
+            if (!runner.Start())
             {
-                runningProcs[job.task.id] = runner;
+                runningProcs.TryRemove(job.task.id, out _);
             }
             return Task.CompletedTask;
         }

@@ -87,6 +87,7 @@ class SmbUnlinkCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SmbUnlinkArguments
+    browser_script = BrowserScript(script_name="smb", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=True,

@@ -1,26 +1,141 @@
 ﻿using Agent.Interfaces;
 using System.Collections.Concurrent;
-using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agent.Models;
 using http_server;
 using System.Net;
 using Agent.Utilities;
 using System.Text;
-using System.Security.Cryptography.X509Certificates;
-using System.Security.Cryptography;
+
+namespace http_server
+{
+    internal interface IHttpServerListener : IDisposable
+    {
+        bool IsListening { get; }
+        void AddPrefix(string uriPrefix);
+        void Start();
+        void Stop();
+        Task<HttpListenerContext> GetContextAsync();
+    }
+
+    internal sealed class SystemHttpServerListener : IHttpServerListener
+    {
+        private readonly HttpListener _listener = new();
+
+        public bool IsListening => _listener.IsListening;
+        public void AddPrefix(string uriPrefix) => _listener.Prefixes.Add(uriPrefix);
+        public void Start() => _listener.Start();
+        public void Stop() => _listener.Stop();
+        public Task<HttpListenerContext> GetContextAsync() => _listener.GetContextAsync();
+        public void Dispose() => ((IDisposable)_listener).Dispose();
+    }
+}
 
 namespace Agent
 {
+    internal sealed class HttpServerEventOutput
+    {
+        [JsonPropertyName("event")]
+        public string Event { get; set; } = string.Empty;
+
+        [JsonPropertyName("port")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Port { get; set; }
+
+        [JsonPropertyName("timestamp")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Timestamp { get; set; }
+
+        [JsonPropertyName("method")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Method { get; set; }
+
+        [JsonPropertyName("path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Path { get; set; }
+
+        [JsonPropertyName("remote_ip")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? RemoteIp { get; set; }
+
+        [JsonPropertyName("status_code")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? StatusCode { get; set; }
+
+        [JsonPropertyName("body")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Body { get; set; }
+
+        [JsonPropertyName("error")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Error { get; set; }
+    }
+
+    internal sealed class HttpServerActionOutput
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Path { get; set; }
+
+        [JsonPropertyName("file_name")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? FileName { get; set; }
+
+        [JsonPropertyName("size")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Size { get; set; }
+
+        [JsonPropertyName("hosted")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Hosted { get; set; }
+
+        [JsonPropertyName("stopped")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Stopped { get; set; }
+    }
+
+    internal sealed class HttpServerHostedFileOutput
+    {
+        [JsonPropertyName("file_name")]
+        public string FileName { get; set; } = string.Empty;
+
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("size")]
+        public int Size { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(HttpServerEventOutput))]
+    [JsonSerializable(typeof(HttpServerActionOutput))]
+    [JsonSerializable(typeof(List<HttpServerHostedFileOutput>))]
+    internal partial class HttpServerJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "http-server";
+        private readonly Func<IHttpServerListener> _listenerFactory;
         private IMessageManager messageManager { get; set; }
         private ConcurrentDictionary<string, byte[]> availableFiles;
         private string start_task = String.Empty;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : this(messageManager, () => new SystemHttpServerListener())
         {
+        }
+
+        internal Plugin(IMessageManager messageManager, Func<IHttpServerListener> listenerFactory)
+        {
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(listenerFactory);
             this.messageManager = messageManager;
+            this._listenerFactory = listenerFactory;
             this.availableFiles = new ConcurrentDictionary<string, byte[]>();
         }
 
@@ -33,17 +148,17 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                messageManager.WriteLine($"Failed to parse parameters: {ex.Message}", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_parameters");
                 return;
             }
 
             if (args is null || !args.Validate())
             {
-                messageManager.WriteLine("Failed to validate params", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, "Failed to validate params", "invalid_parameters");
                 return;
             }
 
-            switch (args.action.ToLower())
+            switch (args.action.ToLowerInvariant())
             {
                 case "start":
                     await Start(args.port, job.cancellationtokensource, job.task.id, false);
@@ -55,104 +170,193 @@ namespace Agent
                     await Stop(job.task.id);
                     break;
                 case "list":
-                    StringBuilder sb = new StringBuilder();
-                    foreach (var file in availableFiles)
-                    {
-                        sb.AppendLine(file.Key);
-                    }
-                    messageManager.WriteLine(sb.ToString(), job.task.id, true);
+                    ListFiles(job.task.id);
                     break;
                 default:
+                    messageManager.WriteError(job.task.id, $"Unknown action: {args.action}", "invalid_action");
                     break;
             }
         }
+
+        private void ListFiles(string taskId)
+        {
+            List<HttpServerHostedFileOutput> entries = availableFiles
+                .OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kvp => new HttpServerHostedFileOutput
+                {
+                    FileName = kvp.Key,
+                    Path = $"/{kvp.Key.TrimStart('/')}",
+                    Size = kvp.Value?.Length ?? 0,
+                })
+                .ToList();
+
+            messageManager.WriteJson(taskId, entries, HttpServerJsonContext.Default.ListHttpServerHostedFileOutput);
+        }
+
         private async Task Start(int port, CancellationTokenSource cts, string task_id, bool ssl)
         {
-            availableFiles = new ConcurrentDictionary<string, byte[]>();
-            using (HttpListener listener = new HttpListener())
+            if (Interlocked.CompareExchange(ref start_task, task_id, string.Empty) != string.Empty)
             {
-                listener.Prefixes.Add($"http://localhost:{port}/");
-                if (ssl)
-                {
-                    listener.Prefixes.Add($"https://localhost:{port}/");
-                }
+                messageManager.WriteError(task_id, "HTTP server is already running.", "already_running");
+                return;
+            }
 
-                try
+            bool started = false;
+            try
+            {
+                availableFiles = new ConcurrentDictionary<string, byte[]>();
+                using (IHttpServerListener listener = _listenerFactory())
                 {
-                    listener.Start();
-                }
-                catch (Exception e)
-                {
-                    messageManager.WriteLine(e.ToString(), task_id, true, "error");
-                    return;
-                }
+                    listener.AddPrefix($"http://localhost:{port}/");
+                    if (ssl)
+                    {
+                        listener.AddPrefix($"https://localhost:{port}/");
+                    }
 
-                using var reg = cts.Token.Register(() =>
-                {
                     try
                     {
-                        listener.Stop();
+                        listener.Start();
                     }
-                    catch
+                    catch (Exception e)
                     {
+                        messageManager.WriteError(task_id, e.Message, "http_server_start_error");
+                        return;
                     }
-                });
 
-                this.start_task = task_id;
-                messageManager.WriteLine("Started on port " + port, task_id, false);
+                    started = true;
+                    using var reg = cts.Token.Register(() =>
+                    {
+                        try
+                        {
+                            listener.Stop();
+                        }
+                        catch
+                        {
+                        }
+                    });
 
-                while (!cts.IsCancellationRequested)
-                {
-                    try
+                    messageManager.WriteNdJson(
+                        task_id,
+                        new HttpServerEventOutput
+                        {
+                            Event = "started",
+                            Port = port,
+                            Timestamp = DateTime.UtcNow.ToString("O"),
+                        },
+                        HttpServerJsonContext.Default.HttpServerEventOutput);
+
+                    while (!cts.IsCancellationRequested)
                     {
-                        HttpListenerContext context = await listener.GetContextAsync();
-                        _ = HandleRequestAsync(context);
-                    }
-                    catch (Exception ex) when (!cts.IsCancellationRequested)
-                    {
-                        messageManager.Write(ex.ToString(), task_id, false, "error");
-                    }
-                    catch (Exception)
-                    {
-                        break;
+                        try
+                        {
+                            HttpListenerContext context = await listener.GetContextAsync();
+                            _ = HandleRequestAsync(context, task_id);
+                        }
+                        catch (Exception ex) when (!cts.IsCancellationRequested)
+                        {
+                            messageManager.WriteNdJson(
+                                task_id,
+                                new HttpServerEventOutput
+                                {
+                                    Event = "error",
+                                    Port = port,
+                                    Timestamp = DateTime.UtcNow.ToString("O"),
+                                    Error = ex.Message,
+                                },
+                                HttpServerJsonContext.Default.HttpServerEventOutput);
+
+                            if (!listener.IsListening || ex is ObjectDisposedException)
+                            {
+                                break;
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            break;
+                        }
                     }
                 }
             }
-            messageManager.WriteLine("Server exit.", task_id, true);
-            start_task = String.Empty;
+            finally
+            {
+                Interlocked.CompareExchange(ref start_task, string.Empty, task_id);
+                if (started)
+                {
+                    messageManager.WriteNdJson(
+                        task_id,
+                        new HttpServerEventOutput
+                        {
+                            Event = "stopped",
+                            Port = port,
+                            Timestamp = DateTime.UtcNow.ToString("O"),
+                        },
+                        HttpServerJsonContext.Default.HttpServerEventOutput);
+                    messageManager.WriteComplete(task_id);
+                }
+            }
         }
-        private async Task HandleRequestAsync(HttpListenerContext context)
+
+        private async Task HandleRequestAsync(HttpListenerContext context, string taskId)
         {
             if (context is null || context.Request is null || context.Request.Url is null)
             {
                 return;
             }
 
+            string timestamp = DateTime.UtcNow.ToString("O");
+            string method = context.Request.HttpMethod ?? string.Empty;
+            string localPath = context.Request.Url.LocalPath ?? "/";
+            string remoteIp = context.Request.RemoteEndPoint?.ToString() ?? string.Empty;
+            string requestUrl = localPath.TrimStart('/');
+
             try
             {
-                messageManager.WriteLine($"[{DateTime.Now}] Request for {context.Request.Url} from {context.Request.RemoteEndPoint}", start_task, false);
-                string requestUrl = context.Request.Url.LocalPath.TrimStart('/');
-
-                if (string.Equals(context.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
                 {
                     string responseContent = "{}";
                     context.Response.StatusCode = (int)HttpStatusCode.OK;
                     byte[] responseBytes = Encoding.ASCII.GetBytes(responseContent);
                     await context.Response.OutputStream.WriteAsync(responseBytes, 0, responseBytes.Length);
+
+                    string? postBody = null;
                     if (context.Request.ContentLength64 > 0)
                     {
                         using var stream = new MemoryStream();
                         await context.Request.InputStream.CopyToAsync(stream);
-                        string postBody = Encoding.UTF8.GetString(stream.ToArray());
-                        //Future TODO: Change this to upload a file rather than print to console
-                        messageManager.WriteLine(postBody, start_task, false);
+                        postBody = Encoding.UTF8.GetString(stream.ToArray());
                     }
+
+                    messageManager.WriteNdJson(
+                        taskId,
+                        new HttpServerEventOutput
+                        {
+                            Event = "request",
+                            Timestamp = timestamp,
+                            Method = method,
+                            Path = localPath,
+                            RemoteIp = remoteIp,
+                            StatusCode = (int)HttpStatusCode.OK,
+                            Body = postBody,
+                        },
+                        HttpServerJsonContext.Default.HttpServerEventOutput);
                     return;
                 }
 
                 if (!availableFiles.TryGetValue(requestUrl, out byte[]? fileContent))
                 {
                     context.Response.StatusCode = (int)HttpStatusCode.NotFound;
+                    messageManager.WriteNdJson(
+                        taskId,
+                        new HttpServerEventOutput
+                        {
+                            Event = "request",
+                            Timestamp = timestamp,
+                            Method = method,
+                            Path = localPath,
+                            RemoteIp = remoteIp,
+                            StatusCode = (int)HttpStatusCode.NotFound,
+                        },
+                        HttpServerJsonContext.Default.HttpServerEventOutput);
                     return;
                 }
 
@@ -161,10 +365,33 @@ namespace Agent
                 context.Response.ContentLength64 = fileContent.Length;
 
                 await context.Response.OutputStream.WriteAsync(fileContent, 0, fileContent.Length);
+                messageManager.WriteNdJson(
+                    taskId,
+                    new HttpServerEventOutput
+                    {
+                        Event = "request",
+                        Timestamp = timestamp,
+                        Method = method,
+                        Path = localPath,
+                        RemoteIp = remoteIp,
+                        StatusCode = (int)HttpStatusCode.OK,
+                    },
+                    HttpServerJsonContext.Default.HttpServerEventOutput);
             }
             catch (Exception ex)
             {
-                messageManager.WriteLine(ex.ToString(), start_task, false, "error");
+                messageManager.WriteNdJson(
+                    taskId,
+                    new HttpServerEventOutput
+                    {
+                        Event = "error",
+                        Timestamp = timestamp,
+                        Method = method,
+                        Path = localPath,
+                        RemoteIp = remoteIp,
+                        Error = ex.Message,
+                    },
+                    HttpServerJsonContext.Default.HttpServerEventOutput);
             }
             finally
             {
@@ -177,37 +404,57 @@ namespace Agent
                 }
             }
         }
+
         private Task AddFile(string fileName, string fileContents, string task_id)
         {
             try
             {
-                byte[] fileContent = Misc.Base64DecodeToByteArray(fileContents);
+                byte[] fileContent = Convert.FromBase64String(fileContents);
                 availableFiles[fileName] = fileContent;
-                messageManager.Write($"{fileName} available at /{fileName}", task_id, true);
+                messageManager.WriteJson(
+                    task_id,
+                    new HttpServerActionOutput
+                    {
+                        Action = "host",
+                        FileName = fileName,
+                        Path = $"/{fileName.TrimStart('/')}",
+                        Size = fileContent.Length,
+                        Hosted = true,
+                    },
+                    HttpServerJsonContext.Default.HttpServerActionOutput);
             }
             catch (Exception ex)
             {
-                messageManager.WriteLine($"Failed to decode file contents: {ex.Message}", task_id, true, "error");
+                messageManager.WriteError(task_id, $"Failed to decode file contents: {ex.Message}", "invalid_file_contents");
             }
 
             return Task.CompletedTask;
         }
+
         private Task Stop(string task_id)
         {
-            if (string.IsNullOrEmpty(start_task))
+            string activeTaskId = Volatile.Read(ref start_task);
+            if (string.IsNullOrEmpty(activeTaskId))
             {
-                messageManager.WriteLine("No task_id specified, is the server running?", task_id, true, "error");
+                messageManager.WriteError(task_id, "No task_id specified, is the server running?", "server_not_running");
                 return Task.CompletedTask;
             }
 
-            if (!messageManager.TryGetJob(start_task, out var job))
+            if (!messageManager.TryGetJob(activeTaskId, out var job))
             {
-                messageManager.WriteLine("Couldn't find job.", task_id, true, "error");
+                messageManager.WriteError(task_id, "Couldn't find job.", "job_not_found");
                 return Task.CompletedTask;
             }
 
             job.cancellationtokensource.Cancel();
-            messageManager.WriteLine("Server tasked to exit.", task_id, true);
+            messageManager.WriteJson(
+                task_id,
+                new HttpServerActionOutput
+                {
+                    Action = "stop",
+                    Stopped = true,
+                },
+                HttpServerJsonContext.Default.HttpServerActionOutput);
             return Task.CompletedTask;
         }
     }

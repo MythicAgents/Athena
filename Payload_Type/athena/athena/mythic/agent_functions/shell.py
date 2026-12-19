@@ -40,6 +40,7 @@ class ShellCommand(CommandBase):
     author = "@checkymander"
     argument_class = ShellArguments
     attackmapping = ["T1059", "T1059.004"]
+    browser_script = BrowserScript(script_name="shell", author="@checkymander")
     attributes = CommandAttributes(
         builtin=False
     )

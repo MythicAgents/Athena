@@ -34,25 +34,25 @@ namespace Agent.Managers
                         LoadCommand? loadCommand = JsonSerializer.Deserialize(job.task.parameters, LoadCommandJsonContext.Default.LoadCommand);
                         if (loadCommand is null || string.IsNullOrEmpty(loadCommand.asm))
                         {
-                            this.messageManager.WriteLine("Invalid load parameters.", job.task.id, true, "error");
-                            this.messageManager.CompleteJob(job.task.id);
+                            this.messageManager.WriteError(job.task.id, "Invalid load parameters.", "invalid_params");
                             break;
                         }
 
                         byte[] buf = Misc.Base64DecodeToByteArray(loadCommand.asm);
                         if (buf.Length == 0)
                         {
-                            this.messageManager.WriteLine("Empty or invalid plugin payload.", job.task.id, true, "error");
-                            this.messageManager.CompleteJob(job.task.id);
+                            this.messageManager.WriteError(job.task.id, "Empty or invalid plugin payload.", "invalid_payload");
                             break;
                         }
 
-                        if (this.assemblyManager.LoadPluginAsync(job.task.id, loadCommand.command, buf))
+                        if (this.assemblyManager.LoadPluginAsync(job.task.id, loadCommand.command, buf, out string? loadError))
                         {
                             LoadTaskResponse cr = new LoadTaskResponse()
                             {
                                 completed = true,
-                                user_output = $"Loaded plugin {loadCommand.command}",
+                                user_output = JsonSerializer.Serialize(
+                                    new LoadResultOutput { Command = loadCommand.command, Loaded = true },
+                                    StructuredOutputJsonContext.Default.LoadResultOutput),
                                 task_id = job.task.id,
                                 commands = new List<CommandsResponse>()
                                 {
@@ -63,7 +63,7 @@ namespace Agent.Managers
                                     }
                                 }
                             };
-                            this.messageManager.AddTaskResponse(cr.ToJson());
+                            this.messageManager.AddTaskResponse(cr);
                         }
                         else
                         {
@@ -71,16 +71,25 @@ namespace Agent.Managers
                             {
                                 completed = true,
                                 status = "error",
-                                user_output = $"Failed to load plugin {loadCommand.command}",
+                                user_output = JsonSerializer.Serialize(
+                                    new LoadResultOutput
+                                    {
+                                        Command = loadCommand.command,
+                                        Loaded = false,
+                                        Error = string.IsNullOrWhiteSpace(loadError)
+                                            ? $"Failed to load plugin {loadCommand.command}"
+                                            : loadError,
+                                    },
+                                    StructuredOutputJsonContext.Default.LoadResultOutput),
                                 task_id = job.task.id,
                                 commands = new List<CommandsResponse>()
                             };
-                            this.messageManager.AddTaskResponse(cr.ToJson());
+                            this.messageManager.AddTaskResponse(cr);
                         }
                     }
                     catch (Exception e)
                     {
-                        this.messageManager.WriteLine($"Error loading plugin: {e.Message}", job.task.id, true, "error");
+                        this.messageManager.WriteError(job.task.id, $"Error loading plugin: {e.Message}", "load_error");
                     }
                     finally
                     {
@@ -93,14 +102,14 @@ namespace Agent.Managers
                         LoadCommand? command = JsonSerializer.Deserialize(job.task.parameters, LoadCommandJsonContext.Default.LoadCommand);
                         if (command is null || string.IsNullOrEmpty(command.asm))
                         {
-                            this.messageManager.WriteLine("Invalid load-assembly parameters.", job.task.id, true, "error");
+                            this.messageManager.WriteError(job.task.id, "Invalid load-assembly parameters.", "invalid_params");
                             break;
                         }
 
                         byte[] buf = Misc.Base64DecodeToByteArray(command.asm);
                         if (buf.Length == 0)
                         {
-                            this.messageManager.WriteLine("Empty or invalid assembly payload.", job.task.id, true, "error");
+                            this.messageManager.WriteError(job.task.id, "Empty or invalid assembly payload.", "invalid_payload");
                             break;
                         }
 
@@ -108,7 +117,7 @@ namespace Agent.Managers
                     }
                     catch (Exception e)
                     {
-                        this.messageManager.WriteLine($"Error loading assembly: {e.Message}", job.task.id, true, "error");
+                        this.messageManager.WriteError(job.task.id, $"Error loading assembly: {e.Message}", "load_error");
                     }
                     finally
                     {
@@ -120,13 +129,7 @@ namespace Agent.Managers
                     {
                         if (!this.assemblyManager.TryGetPlugin(job.task.command, out IPlugin? plug) || plug is null)
                         {
-                            this.messageManager.AddTaskResponse(new TaskResponse()
-                            {
-                                task_id = job.task.id,
-                                user_output = "Plugin not found. Please load it.",
-                                status = "error",
-                                completed = true,
-                            });
+                            this.messageManager.WriteError(job.task.id, "Plugin not found. Please load it.", "plugin_not_found");
                             return;
                         }
 
@@ -138,13 +141,7 @@ namespace Agent.Managers
                             }
                             catch (Exception e)
                             {
-                                this.messageManager.AddTaskResponse(new TaskResponse()
-                                {
-                                    task_id = job.task.id,
-                                    user_output = e.ToString(),
-                                    status = "error",
-                                    completed = true,
-                                });
+                                this.messageManager.WriteError(job.task.id, e.ToString(), "execution_error");
                             }
                             return;
                         }
@@ -155,13 +152,7 @@ namespace Agent.Managers
                         }
                         catch (Exception e)
                         {
-                            this.messageManager.AddTaskResponse(new TaskResponse()
-                            {
-                                task_id = job.task.id,
-                                user_output = e.ToString(),
-                                status = "error",
-                                completed = true,
-                            });
+                            this.messageManager.WriteError(job.task.id, e.ToString(), "impersonation_error");
                         }
                     });
                     break;
@@ -195,7 +186,7 @@ namespace Agent.Managers
                         }
                         catch (Exception e)
                         {
-                            messageManager.WriteLine(e.ToString(), response.task_id, true, "error");
+                            messageManager.WriteError(response.task_id, e.ToString(), "file_plugin_error");
                         }
                     }));
                     continue;
@@ -209,7 +200,7 @@ namespace Agent.Managers
                     }
                     catch (Exception e)
                     {
-                        messageManager.WriteLine(e.ToString(), response.task_id, true, "error");
+                        messageManager.WriteError(response.task_id, e.ToString(), "file_plugin_error");
                     }
                 }));
             }

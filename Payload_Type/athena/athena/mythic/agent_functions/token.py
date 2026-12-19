@@ -149,6 +149,7 @@ class TokenCommand(CommandBase):
     supported_ui_features = []
     author = "@checkymander"
     argument_class = TokenArguments
+    browser_script = BrowserScript(script_name="token", author="@checkymander")
     attackmapping = ["T1134.001", "T1134.003"]
     attributes = CommandAttributes(
         builtin=False,

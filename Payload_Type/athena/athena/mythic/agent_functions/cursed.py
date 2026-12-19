@@ -96,6 +96,7 @@ class CursedCommand(CommandBase):
     supported_ui_features = ["task_response:interactive"]
     argument_class = CursedArguments
     attackmapping = ["T1185", "T1564.010", "T1539", "T1134.004"]
+    browser_script = BrowserScript(script_name="cursed", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False

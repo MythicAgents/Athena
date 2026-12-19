@@ -203,7 +203,11 @@ namespace Agent.Tests.AgentTests
             LoadTaskResponse? parsed = JsonSerializer.Deserialize<LoadTaskResponse>(responses[0]);
             Assert.IsNotNull(parsed);
             Assert.IsTrue(parsed.completed);
-            Assert.AreEqual("Loaded plugin cat", parsed.user_output);
+            using (JsonDocument outputDoc = JsonDocument.Parse(parsed.user_output))
+            {
+                Assert.AreEqual("cat", outputDoc.RootElement.GetProperty("command").GetString());
+                Assert.IsTrue(outputDoc.RootElement.GetProperty("loaded").GetBoolean());
+            }
             Assert.AreEqual(1, parsed.commands.Count);
             Assert.AreEqual("add", parsed.commands[0].action);
             Assert.AreEqual("cat", parsed.commands[0].cmd);
@@ -238,7 +242,12 @@ namespace Agent.Tests.AgentTests
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
             Assert.IsTrue(parsed.completed);
-            Assert.AreEqual("Failed to load plugin broken", parsed.user_output);
+            using (JsonDocument outputDoc = JsonDocument.Parse(parsed.user_output))
+            {
+                Assert.AreEqual("broken", outputDoc.RootElement.GetProperty("command").GetString());
+                Assert.IsFalse(outputDoc.RootElement.GetProperty("loaded").GetBoolean());
+                StringAssert.Contains(outputDoc.RootElement.GetProperty("error").GetString(), "Failed to load plugin broken");
+            }
             Assert.AreEqual(0, parsed.commands.Count);
         }
 
@@ -265,7 +274,43 @@ namespace Agent.Tests.AgentTests
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
             Assert.IsTrue(parsed.completed);
-            StringAssert.Contains(parsed.user_output, expectedSubstring);
+            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
+            StringAssert.Contains(errDoc.RootElement.GetProperty("error").GetString(), expectedSubstring);
+        }
+
+        [TestMethod]
+        public async Task StartTaskAsync_DuplicatePluginLoad_EmitsSingleLoadErrorResponseWithSpecificReason()
+        {
+            // Arrange
+            var logger = new TestLogger();
+            var mm = new MessageManager(logger);
+            var asm = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), new PythonManager());
+            var tm = new TaskManager(logger, asm, mm, new FakeTokenManager());
+            byte[] catBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cat.dll"));
+            string loadParams = JsonSerializer.Serialize(new LoadCommand
+            {
+                command = "cat",
+                asm = Misc.Base64Encode(catBytes),
+            });
+
+            // Act
+            await tm.StartTaskAsync(new ServerJob(new ServerTask { id = "load-cat-1", command = "load", parameters = loadParams }));
+            _ = mm.GetTaskResponses();
+            await tm.StartTaskAsync(new ServerJob(new ServerTask { id = "load-cat-2", command = "load", parameters = loadParams }));
+
+            // Assert
+            Assert.IsFalse(mm.TryGetJob("load-cat-2", out _));
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            LoadTaskResponse? parsed = JsonSerializer.Deserialize<LoadTaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual("error", parsed.status);
+            Assert.IsTrue(parsed.completed);
+            Assert.AreEqual(0, parsed.commands.Count);
+            using JsonDocument outputDoc = JsonDocument.Parse(parsed.user_output);
+            Assert.AreEqual("cat", outputDoc.RootElement.GetProperty("command").GetString());
+            Assert.IsFalse(outputDoc.RootElement.GetProperty("loaded").GetBoolean());
+            Assert.AreEqual("Plugin already loaded.", outputDoc.RootElement.GetProperty("error").GetString());
         }
 
         [TestMethod]
@@ -315,7 +360,10 @@ namespace Agent.Tests.AgentTests
             TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
-            StringAssert.Contains(parsed.user_output, "Empty or invalid assembly payload.");
+            Assert.IsTrue(parsed.completed);
+            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
+            Assert.AreEqual("Empty or invalid assembly payload.", errDoc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("invalid_payload", errDoc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -337,7 +385,8 @@ namespace Agent.Tests.AgentTests
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
             Assert.IsTrue(parsed.completed);
-            Assert.AreEqual("Plugin not found. Please load it.", parsed.user_output);
+            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
+            Assert.AreEqual("Plugin not found. Please load it.", errDoc.RootElement.GetProperty("error").GetString());
         }
 
         [TestMethod]
@@ -360,7 +409,9 @@ namespace Agent.Tests.AgentTests
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
             Assert.IsTrue(parsed.completed);
-            StringAssert.Contains(parsed.user_output, "Exploded");
+            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
+            StringAssert.Contains(errDoc.RootElement.GetProperty("error").GetString(), "Exploded");
+            Assert.AreEqual("execution_error", errDoc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]

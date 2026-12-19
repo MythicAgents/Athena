@@ -21,6 +21,7 @@ class ExitCommand(CommandBase):
     author = "@checkymander"
     attackmapping = []
     argument_class = ExitArguments
+    browser_script = BrowserScript(script_name="exit", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False

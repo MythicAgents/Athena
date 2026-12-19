@@ -7,9 +7,32 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
+    internal sealed class ExecuteModuleOutput
+    {
+        [JsonPropertyName("module")]
+        public string Module { get; set; } = string.Empty;
+
+        [JsonPropertyName("entrypoint")]
+        public string Entrypoint { get; set; } = string.Empty;
+
+        [JsonPropertyName("executed")]
+        public bool Executed { get; set; }
+
+        [JsonPropertyName("error")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ExecuteModuleOutput))]
+    internal partial class ExecuteModuleJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IFilePlugin
     {
         public string Name => "execute-module";
@@ -20,6 +43,7 @@ namespace Agent
         //Name, Module
         private ConcurrentDictionary<string, ExecModuleArgs> module_tasks = new ConcurrentDictionary<string, ExecModuleArgs>();
         private ConcurrentDictionary<string, AthenaModule> modules = new ConcurrentDictionary<string, AthenaModule>();
+        private ConcurrentDictionary<string, List<byte>> uploadBuffers = new ConcurrentDictionary<string, List<byte>>();
         private ConcurrentDictionary<string, ServerUploadJob> uploadJobs { get; set; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
@@ -39,25 +63,13 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    user_output = $"Failed to parse args: {e.Message}",
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
+                messageManager.WriteError(job.task.id, $"Failed to parse args: {e.Message}", "invalid_arguments");
                 return;
             }
 
             if (args is null || string.IsNullOrEmpty(args.name))
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    user_output = "failed to parse args.",
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
+                messageManager.WriteError(job.task.id, "Failed to parse args.", "invalid_arguments");
                 return;
             }
 
@@ -65,44 +77,39 @@ namespace Agent
             if (string.IsNullOrEmpty(args.file))
             {
                 this.module_tasks[job.task.id] = args;
-                if (!this.modules.ContainsKey(args.name))
+                if (!this.modules.TryGetValue(args.name, out var loadedMod) || loadedMod is null)
                 {
                     this.module_tasks.TryRemove(job.task.id, out _);
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        status = "error",
-                        user_output = "Module not loaded.",
-                        completed = true,
-                        task_id = job.task.id
-                    }.ToJson());
+                    messageManager.WriteError(job.task.id, "Module not loaded.", "module_not_loaded");
                     return;
                 }
 
-                if (!await this.ExecuteModule(args.name, job.task.id))
-                {
-                    this.module_tasks.TryRemove(job.task.id, out _);
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        status = "error",
-                        user_output = "Failed to execute module.",
-                        completed = true,
-                        task_id = job.task.id
-                    }.ToJson());
-                    return;
-                }
+                string entrypoint = string.IsNullOrEmpty(args.entrypoint)
+                    ? loadedMod.entrypoint
+                    : args.entrypoint;
 
+                var (executed, error) = this.ExecuteModule(args.name, entrypoint, job.task.id);
                 this.module_tasks.TryRemove(job.task.id, out _);
+
+                if (!executed)
+                {
+                    messageManager.WriteError(job.task.id, error ?? "Failed to execute module.", "execution_error");
+                    return;
+                }
+
+                messageManager.WriteJson(
+                    job.task.id,
+                    new ExecuteModuleOutput
+                    {
+                        Module = args.name,
+                        Entrypoint = entrypoint,
+                        Executed = true,
+                    },
+                    ExecuteModuleJsonContext.Default.ExecuteModuleOutput);
             }
             //Start new module loading process
             else
             {
-                AthenaModule mod = new AthenaModule()
-                {
-                    name = args.name,
-                    entrypoint = args.entrypoint,
-                };
-
-                this.modules[args.name] = mod;
                 this.module_tasks[job.task.id] = args;
 
                 ServerUploadJob uploadJob = new ServerUploadJob(job, config.chunk_size);
@@ -112,15 +119,11 @@ namespace Agent
                 if (!uploadJobs.TryAdd(job.task.id, uploadJob))
                 {
                     this.module_tasks.TryRemove(job.task.id, out _);
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        status = "error",
-                        user_output = "failed to add job to tracker",
-                        completed = true,
-                        task_id = job.task.id
-                    }.ToJson());
+                    messageManager.WriteError(job.task.id, "Failed to add job to tracker", "tracker_error");
                     return;
                 }
+
+                this.uploadBuffers[job.task.id] = new List<byte>();
 
                 messageManager.AddTaskResponse(new UploadTaskResponse
                 {
@@ -139,31 +142,19 @@ namespace Agent
 
         public async Task HandleNextMessage(ServerTaskingResponse response)
         {
-            ServerUploadJob uploadJob = this.GetJob(response.task_id);
+            ServerUploadJob? uploadJob = this.GetJob(response.task_id);
 
             //Did we get an upload job
             if (uploadJob is null)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Failed to get job",
-                }.ToJson());
+                messageManager.WriteError(response.task_id, "Failed to get job", "job_not_found");
                 return;
             }
 
             //Did user request cancellation of the job?
             if (uploadJob.cancellationtokensource.IsCancellationRequested)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Cancellation Requested",
-                }.ToJson());
+                messageManager.WriteError(response.task_id, "Cancellation Requested", "cancelled");
                 this.CompleteUploadJob(response.task_id);
                 return;
             }
@@ -173,13 +164,8 @@ namespace Agent
             {
                 if (response.total_chunks == 0)
                 {
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        status = "error",
-                        completed = true,
-                        task_id = response.task_id,
-                        user_output = "Failed to get number of chunks",
-                    }.ToJson());
+                    this.CompleteUploadJob(response.task_id);
+                    messageManager.WriteError(response.task_id, "Failed to get number of chunks", "invalid_chunks");
                     return;
                 }
 
@@ -189,43 +175,36 @@ namespace Agent
             //Did we get chunk data?
             if (String.IsNullOrEmpty(response.chunk_data)) //Handle our current chunk
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "No chunk data received.",
-
-                }.ToJson());
+                this.CompleteUploadJob(response.task_id);
+                messageManager.WriteError(response.task_id, "No chunk data received.", "missing_chunk_data");
                 return;
             }
 
             if (!this.module_tasks.TryGetValue(uploadJob.task.id, out var moduleArgs))
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Failed to find module task metadata.",
-                }.ToJson());
+                messageManager.WriteError(response.task_id, "Failed to find module task metadata.", "missing_metadata");
                 this.CompleteUploadJob(response.task_id);
                 return;
             }
 
             string module_name = moduleArgs.name;
 
-            //Write the chunk data to our stream
-            byte[] decodedChunk = Misc.Base64DecodeToByteArray(response.chunk_data);
-            if (decodedChunk.Length == 0 || !this.HandleNextChunk(decodedChunk, module_name))
+            //Write the chunk data to our per-task upload buffer
+            byte[] decodedChunk;
+            try
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Failed to process message.",
-                }.ToJson());
+                decodedChunk = Convert.FromBase64String(response.chunk_data);
+            }
+            catch (FormatException ex)
+            {
+                messageManager.WriteError(response.task_id, $"Failed to decode chunk data: {ex.Message}", "invalid_base64");
+                this.CompleteUploadJob(response.task_id);
+                return;
+            }
+
+            if (decodedChunk.Length == 0 || !this.HandleNextChunk(decodedChunk, response.task_id))
+            {
+                messageManager.WriteError(response.task_id, "Failed to process message.", "chunk_processing_failed");
                 this.CompleteUploadJob(response.task_id);
                 return;
             }
@@ -250,6 +229,35 @@ namespace Agent
             //Check if we're done
             if (response.chunk_num == uploadJob.total_chunks)
             {
+                byte[] moduleBytes = Array.Empty<byte>();
+                if (this.uploadBuffers.TryRemove(response.task_id, out var buffer))
+                {
+                    lock (buffer)
+                    {
+                        moduleBytes = buffer.ToArray();
+                    }
+                }
+
+                string entrypoint = moduleArgs.entrypoint ?? string.Empty;
+                AthenaModule mod = new AthenaModule()
+                {
+                    name = module_name,
+                    entrypoint = entrypoint,
+                    fContent = new List<byte>(moduleBytes),
+                };
+                this.modules[module_name] = mod;
+
+                var (executed, error) = this.ExecuteModule(module_name, entrypoint, response.task_id);
+                string statusJson = JsonSerializer.Serialize(
+                    new ExecuteModuleOutput
+                    {
+                        Module = module_name,
+                        Entrypoint = entrypoint,
+                        Executed = executed,
+                        Error = executed ? null : (error ?? "Failed to execute module."),
+                    },
+                    ExecuteModuleJsonContext.Default.ExecuteModuleOutput);
+
                 ur = new UploadTaskResponse()
                 {
                     task_id = response.task_id,
@@ -258,24 +266,25 @@ namespace Agent
                         file_id = uploadJob.file_id,
                         full_path = uploadJob.path,
                     },
+                    user_output = statusJson,
+                    status = executed ? string.Empty : "error",
                     completed = true
                 };
-                await this.ExecuteModule(module_name, response.task_id);
                 this.CompleteUploadJob(response.task_id);
             }
 
             //Return response
             messageManager.AddTaskResponse(ur.ToJson());
         }
-        private bool HandleNextChunk(byte[] bytes, string module_name)
+        private bool HandleNextChunk(byte[] bytes, string task_id)
         {
-            if (!this.modules.TryGetValue(module_name, out var mod) || mod is null)
+            if (!this.uploadBuffers.TryGetValue(task_id, out var buffer) || buffer is null)
             {
                 return false;
             }
-            lock (mod.fContent)
+            lock (buffer)
             {
-                mod.fContent.AddRange(bytes);
+                buffer.AddRange(bytes);
             }
             return true;
         }
@@ -285,11 +294,11 @@ namespace Agent
             return this.uploadJobs.TryGetValue(task_id, out var job) ? job : null;
         }
 
-        private Task<bool> ExecuteModule(string module_name, string task_id)
+        private (bool Executed, string? Error) ExecuteModule(string module_name, string entrypoint, string task_id)
         {
             if (!this.modules.TryGetValue(module_name, out var mod) || mod is null)
             {
-                return Task.FromResult(false);
+                return (false, "Module not loaded.");
             }
 
             try
@@ -301,7 +310,7 @@ namespace Agent
                     {
                         if (mod.fContent.Count == 0)
                         {
-                            return Task.FromResult(false);
+                            return (false, "Module content is empty.");
                         }
                         contentBytes = mod.fContent.ToArray();
                     }
@@ -309,27 +318,25 @@ namespace Agent
                     mod.asm = assemblyLoadContext.LoadFromStream(ms);
                 }
 
-                MethodInfo? method = FindMethodInNamespace(mod.asm, mod.entrypoint);
+                MethodInfo? method = FindMethodInNamespace(mod.asm, entrypoint);
 
                 if (method is null)
                 {
-                    return Task.FromResult(false);
+                    return (false, $"Entrypoint '{entrypoint}' not found.");
                 }
 
                 if (!module_tasks.TryGetValue(task_id, out var taskArgs))
                 {
-                    return Task.FromResult(false);
+                    return (false, "Module task metadata not found.");
                 }
 
                 method.Invoke(null, new object[] { task_id, taskArgs.GetArgs(), messageManager });
-                return Task.FromResult(true);
+                return (true, null);
             }
             catch (Exception e)
             {
-                messageManager.WriteLine(e.ToString(), task_id, true, "error");
+                return (false, e.ToString());
             }
-
-            return Task.FromResult(false);
         }
 
         /// <summary>
@@ -339,6 +346,7 @@ namespace Agent
         private void CompleteUploadJob(string task_id)
         {
             uploadJobs.TryRemove(task_id, out _);
+            uploadBuffers.TryRemove(task_id, out _);
             module_tasks.TryRemove(task_id, out _);
             this.messageManager.CompleteJob(task_id);
         }

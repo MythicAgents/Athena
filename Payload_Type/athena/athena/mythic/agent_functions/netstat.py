@@ -19,6 +19,7 @@ class NetstatCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1049", "T1082"]
     argument_class = NetstatArguments
+    browser_script = BrowserScript(script_name="netstat", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False

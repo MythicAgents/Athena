@@ -34,6 +34,18 @@ namespace Agent
 
             try
             {
+                if (message.message_type == InteractiveMessageType.Exit)
+                {
+                    messageManager.AddInteractMessage(new InteractMessage()
+                    {
+                        task_id = message.task_id,
+                        data = Misc.Base64Encode("Exited."),
+                        message_type = InteractiveMessageType.Exit,
+                    });
+                    messageManager.WriteComplete(message.task_id);
+                    return;
+                }
+
                 messageManager.AddInteractMessage(new InteractMessage()
                 {
                     task_id = message.task_id,

@@ -47,6 +47,7 @@ class CpCommand(CommandBase):
     author = "@checkymander"
     argument_class = CpArguments
     attackmapping = ["T1570"]
+    browser_script = BrowserScript(script_name="cp", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

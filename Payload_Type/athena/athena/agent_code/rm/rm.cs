@@ -1,28 +1,63 @@
-﻿using Agent.Interfaces;
+﻿using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
 using rm;
-using System.Net;
 
 namespace Agent
 {
+    internal sealed class RmOutput
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("host")]
+        public string Host { get; set; } = string.Empty;
+
+        [JsonPropertyName("removed")]
+        public bool Removed { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(RmOutput))]
+    internal partial class RmJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "rm";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            _messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
-            RmArgs? args = WireJson.Deserialize<RmArgs>(job.task.parameters);
+            RmArgs? args;
+            try
+            {
+                args = WireJson.Deserialize<RmArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return Task.CompletedTask;
+            }
 
             string message = string.Empty;
             if (args is null || !args.Validate(out message))
             {
-                messageManager.Write(string.IsNullOrEmpty(message) ? "Invalid parameters." : message, job.task.id, true, "error");
-                return;
+                string errorText = string.IsNullOrEmpty(message) ? "Invalid parameters." : message;
+                string code = errorText.StartsWith("Path doesn't exist", StringComparison.OrdinalIgnoreCase)
+                    ? "not_found"
+                    : "invalid_arguments";
+                _messageManager.WriteError(job.task.id, errorText, code);
+                return Task.CompletedTask;
             }
 
             try
@@ -45,10 +80,19 @@ namespace Agent
                     ? StripUncHostPrefix(args.path, resolvedHost)
                     : Path.GetFullPath(args.path);
 
-                messageManager.AddTaskResponse(new FileDeletedTaskResponse
+                string userOutputJson = JsonSerializer.Serialize(
+                    new RmOutput
+                    {
+                        Path = reportedPath,
+                        Host = resolvedHost,
+                        Removed = true,
+                    },
+                    RmJsonContext.Default.RmOutput);
+
+                _messageManager.AddTaskResponse(new FileDeletedTaskResponse
                 {
                     task_id = job.task.id,
-                    user_output = $"{args.path} removed.",
+                    user_output = userOutputJson,
                     completed = true,
                     removed_files = new List<DeletedFile>
                     {
@@ -58,12 +102,14 @@ namespace Agent
                             path = reportedPath,
                         }
                     },
-                }.ToJson());
+                });
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                _messageManager.WriteError(job.task.id, e.Message, "rm_error");
             }
+
+            return Task.CompletedTask;
         }
 
         private static string StripUncHostPrefix(string fullUncPath, string host)
@@ -73,6 +119,7 @@ namespace Agent
             {
                 return fullUncPath.Substring(prefix.Length);
             }
+
             return fullUncPath;
         }
     }

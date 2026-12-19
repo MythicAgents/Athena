@@ -1,13 +1,34 @@
 ﻿using System.Net;
 using System.Net.Http;
-using System.Text.Json;
 using System.Text;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
 
 namespace Agent
 {
+    internal sealed class WgetOutput
+    {
+        [JsonPropertyName("url")]
+        public string Url { get; set; } = string.Empty;
+
+        [JsonPropertyName("method")]
+        public string Method { get; set; } = string.Empty;
+
+        [JsonPropertyName("status_code")]
+        public int StatusCode { get; set; }
+
+        [JsonPropertyName("body")]
+        public string Body { get; set; } = string.Empty;
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(WgetOutput))]
+    internal partial class WgetJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private static readonly HttpClient _defaultHttpClient = new(new HttpClientHandler
@@ -38,20 +59,15 @@ namespace Agent
                 Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
                 if (!args.TryGetValue("url", out var url) || string.IsNullOrWhiteSpace(url))
                 {
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        completed = true,
-                        task_id = job.task.id,
-                        user_output = "A URL needs to be specified.",
-                        status = "error"
-                    });
+                    messageManager.WriteError(job.task.id, "A URL needs to be specified.", "missing_url");
                     return;
                 }
 
                 bool isPost = args.TryGetValue("method", out var methodStr) &&
                               string.Equals(methodStr, "post", StringComparison.OrdinalIgnoreCase);
 
-                using var request = new HttpRequestMessage(isPost ? HttpMethod.Post : HttpMethod.Get, url);
+                HttpMethod method = isPost ? HttpMethod.Post : HttpMethod.Get;
+                using var request = new HttpRequestMessage(method, url);
 
                 if (isPost)
                 {
@@ -65,16 +81,19 @@ namespace Agent
                 using var response = await _httpClient.SendAsync(request);
                 string responseBody = await response.Content.ReadAsStringAsync();
 
-                messageManager.AddTaskResponse(new TaskResponse()
+                var payload = new WgetOutput
                 {
-                    completed = true,
-                    user_output = responseBody,
-                    task_id = job.task.id
-                });
+                    Url = url,
+                    Method = method.Method,
+                    StatusCode = (int)response.StatusCode,
+                    Body = responseBody,
+                };
+
+                messageManager.WriteJson(job.task.id, payload, WgetJsonContext.Default.WgetOutput);
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, e.Message, "wget_error");
             }
         }
 

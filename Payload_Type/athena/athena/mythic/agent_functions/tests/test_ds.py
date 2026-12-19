@@ -123,6 +123,48 @@ class TestDecodeLdap:
         assert "\t\tCN=Domain Admins,CN=Users,DC=corp,DC=local" in output
         assert "\t\tCN=Enterprise Admins,CN=Users,DC=corp,DC=local" in output
 
+    def test_decodes_snake_case_ldap_payload_and_empty_list(self):
+        assert plugin_utilities.decode_ldap("[]") == ""
+
+        expected_guid = uuid.UUID("abcdef01-2345-6789-abcd-ef0123456789")
+        # S-1-5-21-67305985-134678021-500
+        sid_bytes = bytes([
+            0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05,
+            0x15, 0x00, 0x00, 0x00,
+            0x01, 0x02, 0x03, 0x04,
+            0x05, 0x06, 0x07, 0x08,
+            0xF4, 0x01, 0x00, 0x00,
+        ])
+        ascii_filetime = "133485408000000000"
+
+        payload = [
+            {
+                "distinguished_name": "CN=Bob,CN=Users,DC=corp,DC=local",
+                "attributes": {
+                    "cn": [_b64("Bob")],
+                    "objectGUID": [_b64(expected_guid.bytes_le)],
+                    "objectSid": [_b64(sid_bytes)],
+                    "pwdLastSet": [_b64(ascii_filetime)],
+                    "whenCreated": [_b64("20240506070809.0Z")],
+                    "memberOf": [
+                        _b64("CN=Domain Users,CN=Users,DC=corp,DC=local"),
+                        _b64("CN=IT Ops,CN=Users,DC=corp,DC=local"),
+                    ],
+                },
+            }
+        ]
+
+        output = plugin_utilities.decode_ldap(json.dumps(payload))
+
+        assert "CN=Bob,CN=Users,DC=corp,DC=local" in output
+        assert "cn: Bob" in output
+        assert f"objectGUID: {expected_guid}" in output
+        assert "objectSid: S-1-5-21-67305985-134678021-500" in output
+        assert "pwdLastSet: 2024-01-01T00:00:00" in output
+        assert "whenCreated: \n\t\t2024-05-06T07:08:09" in output
+        assert "\t\tCN=Domain Users,CN=Users,DC=corp,DC=local" in output
+        assert "\t\tCN=IT Ops,CN=Users,DC=corp,DC=local" in output
+
     def test_handles_malformed_binary_and_passthrough_inputs(self):
         assert plugin_utilities.decode_ldap("") == ""
         assert plugin_utilities.decode_ldap("   ") == "   "
@@ -323,6 +365,49 @@ class TestDefaultLdapCompletionCallback:
             create_err = asyncio.run(plugin_utilities.default_ldap_completion_callback(self._make_completion_msg()))
         assert create_err.Success is False
         assert "create failed" in (create_err.Stderr or "")
+
+    def test_default_completion_callback_separates_ndjson_chunks_without_breaking_single_chunk(self):
+        search_resp = SimpleNamespace(
+            Success=True,
+            Error="",
+            Responses=[
+                SimpleNamespace(Response=b'{"stage":"spawn","pid":42}'),
+                SimpleNamespace(Response=b""),
+                SimpleNamespace(Response=b'{"injected":true}\n'),
+                SimpleNamespace(Response=b'{"error":"trailing"}'),
+            ],
+        )
+        with (
+            patch.object(plugin_utilities, "SendMythicRPCResponseSearch", new=AsyncMock(return_value=search_resp)),
+            patch.object(
+                plugin_utilities,
+                "SendMythicRPCResponseCreate",
+                new=AsyncMock(return_value=SimpleNamespace(Success=True, Error="")),
+            ) as mock_create,
+        ):
+            result = asyncio.run(plugin_utilities.default_completion_callback(self._make_completion_msg()))
+
+        assert result.Success is True
+        written = mock_create.await_args.args[0].Response.decode("utf-8")
+        assert written == '{"stage":"spawn","pid":42}\n{"injected":true}\n{"error":"trailing"}'
+
+        single_resp = SimpleNamespace(
+            Success=True,
+            Error="",
+            Responses=[SimpleNamespace(Response=b'{"ok":true}')],
+        )
+        with (
+            patch.object(plugin_utilities, "SendMythicRPCResponseSearch", new=AsyncMock(return_value=single_resp)),
+            patch.object(
+                plugin_utilities,
+                "SendMythicRPCResponseCreate",
+                new=AsyncMock(return_value=SimpleNamespace(Success=True, Error="")),
+            ) as mock_single_create,
+        ):
+            single_result = asyncio.run(plugin_utilities.default_completion_callback(self._make_completion_msg()))
+
+        assert single_result.Success is True
+        assert mock_single_create.await_args.args[0].Response.decode("utf-8") == '{"ok":true}'
 
 
 class TestLoadAssemblyForDs:

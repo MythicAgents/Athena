@@ -49,6 +49,7 @@ class ArpCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = ArpArguments
+    browser_script = BrowserScript(script_name="arp", author="@checkymander")
     attackmapping = ["T1046"]
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],

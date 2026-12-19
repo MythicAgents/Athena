@@ -51,6 +51,11 @@ namespace Agent.Tests.PluginTests
                 Assert.IsTrue(response.completed);
                 Assert.IsTrue(File.Exists(destinationPath));
 
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual(sourcePath, doc.RootElement.GetProperty("source").GetString());
+                Assert.AreEqual(destinationPath, doc.RootElement.GetProperty("destination").GetString());
+                Assert.IsTrue(doc.RootElement.GetProperty("created").GetBoolean());
+
                 using ZipArchive archive = ZipFile.OpenRead(destinationPath);
                 string[] entryNames = archive.Entries.Select(e => e.Name).OrderBy(n => n).ToArray();
                 CollectionAssert.AreEqual(
@@ -92,7 +97,9 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(response);
             Assert.AreEqual("error", response.status);
             Assert.IsTrue(response.completed);
-            Assert.AreEqual("Source folder doesn't exist", response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("Source folder doesn't exist", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
             Assert.IsFalse(File.Exists(destinationPath));
         }
 
@@ -119,7 +126,9 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(response);
                 Assert.AreEqual("error", response.status);
-                Assert.AreEqual("Destination already exists", response.user_output);
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual("Destination already exists", doc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("already_exists", doc.RootElement.GetProperty("code").GetString());
             }
             finally
             {
@@ -157,6 +166,13 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(init?.download);
                 Assert.IsTrue(init.download.total_chunks >= 1);
                 StringAssert.EndsWith(init.download.full_path, ".zip");
+                using (JsonDocument initDoc = JsonDocument.Parse(init.user_output))
+                {
+                    Assert.AreEqual("started", initDoc.RootElement.GetProperty("status").GetString());
+                    Assert.AreEqual(0, initDoc.RootElement.GetProperty("chunk_num").GetInt32());
+                    Assert.AreEqual(init.download.total_chunks, initDoc.RootElement.GetProperty("total_chunks").GetInt32());
+                    StringAssert.EndsWith(initDoc.RootElement.GetProperty("path").GetString(), ".zip");
+                }
 
                 var zipBytes = new List<byte>();
                 DownloadTaskResponse? last = null;
@@ -177,6 +193,13 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(last);
                 Assert.IsTrue(last.completed);
+                using (JsonDocument finalDoc = JsonDocument.Parse(last.user_output))
+                {
+                    Assert.AreEqual("completed", finalDoc.RootElement.GetProperty("status").GetString());
+                    Assert.AreEqual("zip-mem-1", finalDoc.RootElement.GetProperty("file_id").GetString());
+                    Assert.AreEqual(init.download.total_chunks, finalDoc.RootElement.GetProperty("chunk_num").GetInt32());
+                }
+
                 using var ms = new MemoryStream(zipBytes.ToArray());
                 using var archive = new ZipArchive(ms, ZipArchiveMode.Read);
                 CollectionAssert.AreEquivalent(
@@ -215,8 +238,13 @@ namespace Agent.Tests.PluginTests
                 DownloadTaskResponse? init = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(init?.download);
                 Assert.IsTrue(File.Exists(destZip));
+                using (JsonDocument initDoc = JsonDocument.Parse(init.user_output))
+                {
+                    Assert.AreEqual("started", initDoc.RootElement.GetProperty("status").GetString());
+                }
 
                 var downloaded = new List<byte>();
+                DownloadTaskResponse? lastChunk = null;
                 for (int i = 1; i <= init.download.total_chunks; i++)
                 {
                     await zipDl.HandleNextMessage(new ServerTaskingResponse
@@ -226,12 +254,19 @@ namespace Agent.Tests.PluginTests
                         status = "success",
                     });
 
-                    DownloadTaskResponse? chunk = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
-                    Assert.IsNotNull(chunk?.download);
-                    downloaded.AddRange(Misc.Base64DecodeToByteArray(chunk.download.chunk_data));
+                    lastChunk = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
+                    Assert.IsNotNull(lastChunk?.download);
+                    downloaded.AddRange(Misc.Base64DecodeToByteArray(lastChunk.download.chunk_data));
                 }
 
                 // Assert
+                Assert.IsNotNull(lastChunk);
+                Assert.IsTrue(lastChunk.completed);
+                using (JsonDocument finalDoc = JsonDocument.Parse(lastChunk.user_output))
+                {
+                    Assert.AreEqual("completed", finalDoc.RootElement.GetProperty("status").GetString());
+                    Assert.AreEqual("zip-disk-1", finalDoc.RootElement.GetProperty("file_id").GetString());
+                }
                 CollectionAssert.AreEqual(File.ReadAllBytes(destZip), downloaded.ToArray());
             }
             finally
@@ -266,7 +301,9 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.AreEqual("error", response.status);
-            Assert.AreEqual("Destination path is required when write=true.", response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("Destination path is required when write=true.", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("invalid_arguments", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -287,7 +324,9 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.AreEqual("error", response.status);
-            Assert.AreEqual("Directory doesn't exist.", response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("Directory doesn't exist.", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -312,10 +351,27 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(response);
                 Assert.IsTrue(response.completed);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(zipPath, root.GetProperty("path").GetString());
+
+                JsonElement entries = root.GetProperty("entries");
+                Assert.AreEqual(JsonValueKind.Array, entries.ValueKind);
+                Assert.AreEqual(6, entries.GetArrayLength());
+
+                string[] names = entries.EnumerateArray().Select(e => e.GetProperty("name").GetString()!).ToArray();
                 for (int i = 1; i <= 6; i++)
                 {
-                    StringAssert.Contains(response.user_output, $"RandomFile_{i}.txt");
+                    CollectionAssert.Contains(names, $"RandomFile_{i}.txt");
                 }
+
+                JsonElement firstEntry = entries[0];
+                Assert.IsFalse(string.IsNullOrEmpty(firstEntry.GetProperty("full_name").GetString()));
+                Assert.IsTrue(firstEntry.GetProperty("length").GetInt64() >= 0);
+                Assert.IsTrue(firstEntry.GetProperty("compressed_length").GetInt64() >= 0);
+                Assert.IsFalse(string.IsNullOrEmpty(firstEntry.GetProperty("last_write_time").GetString()));
+                Assert.IsFalse(firstEntry.GetProperty("is_directory").GetBoolean());
             }
             finally
             {
@@ -344,7 +400,10 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            StringAssert.Contains(response.user_output, "Zipfile does not exist");
+            Assert.AreEqual("error", response.status);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            StringAssert.Contains(doc.RootElement.GetProperty("error").GetString(), "Zipfile does not exist");
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -368,7 +427,11 @@ namespace Agent.Tests.PluginTests
 
                 // Assert
                 Assert.IsNotNull(response);
-                Assert.AreEqual("Only zip supported right now.", response.user_output);
+                Assert.IsTrue(response.completed);
+                Assert.AreEqual("error", response.status);
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual("Only zip supported right now.", doc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("unsupported_format", doc.RootElement.GetProperty("code").GetString());
             }
             finally
             {

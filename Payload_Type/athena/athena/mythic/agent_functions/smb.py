@@ -85,6 +85,7 @@ smb list
     is_upload_file = False
     author = "@checkymander"
     argument_class = SmbArguments
+    browser_script = BrowserScript(script_name="smb", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=False,

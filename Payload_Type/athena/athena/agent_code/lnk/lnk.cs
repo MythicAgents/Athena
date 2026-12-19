@@ -1,17 +1,42 @@
 ﻿using Agent.Interfaces;
-using System;
-using System.Collections.Generic;
-using System.Collections;
-using System.Text;
-using System.Text.Json;
 using Agent.Models;
-using Agent.Utilities;
+using lnk;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using lnk;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
+    internal sealed class LnkOutput
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("target_path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? TargetPath { get; set; }
+
+        [JsonPropertyName("working_dir")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? WorkingDir { get; set; }
+
+        [JsonPropertyName("description")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Description { get; set; }
+
+        [JsonPropertyName("success")]
+        public bool Success { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(LnkOutput))]
+    internal partial class LnkOutputJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "lnk";
@@ -26,27 +51,66 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            LnkArgs args = WireJson.Deserialize<LnkArgs>(job.task.parameters);
-
-            switch (args.action) {
-                case "create":
-                    if (!CreateShortcut(args))
-                    {
-                        this.messageManager.WriteLine("Failed to create shortcut.", job.task.id, true, "error");
-                        return;
-                    };
-                    break;
-                case "update":
-                    if (!UpdateShortcut(args))
-                    {
-                        this.messageManager.WriteLine("Failed to update shortcut.", job.task.id, true, "error");
-                        return;
-                    }
-                    break;
+            LnkArgs? args;
+            try
+            {
+                args = WireJson.Deserialize<LnkArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return;
             }
 
-            this.messageManager.WriteLine("Done.", job.task.id, true);
+            if (args is null || string.IsNullOrEmpty(args.action))
+            {
+                messageManager.WriteError(job.task.id, "Missing required 'action' argument.", "invalid_arguments");
+                return;
+            }
+
+            try
+            {
+                switch (args.action)
+                {
+                    case "create":
+                        if (!CreateShortcut(args))
+                        {
+                            messageManager.WriteError(job.task.id, "Failed to create shortcut.", "create_failed");
+                            return;
+                        }
+                        break;
+                    case "update":
+                        if (!UpdateShortcut(args))
+                        {
+                            messageManager.WriteError(job.task.id, "Failed to update shortcut.", "update_failed");
+                            return;
+                        }
+                        break;
+                    default:
+                        messageManager.WriteError(job.task.id, $"Unsupported action: {args.action}", "invalid_action");
+                        return;
+                }
+
+                messageManager.WriteJson(
+                    job.task.id,
+                    new LnkOutput
+                    {
+                        Action = args.action,
+                        Path = args.path ?? string.Empty,
+                        TargetPath = string.IsNullOrEmpty(args.targetPath) ? null : args.targetPath,
+                        WorkingDir = string.IsNullOrEmpty(args.workingDir) ? null : args.workingDir,
+                        Description = string.IsNullOrEmpty(args.description) ? null : args.description,
+                        Success = true,
+                    },
+                    LnkOutputJsonContext.Default.LnkOutput);
+            }
+            catch (Exception e)
+            {
+                string message = string.IsNullOrWhiteSpace(e.Message) ? e.ToString() : e.Message;
+                messageManager.WriteError(job.task.id, message, "lnk_error");
+            }
         }
+
         private bool UpdateShortcut(LnkArgs args)
         {
             // Create a ShellLink object
@@ -56,7 +120,6 @@ namespace Agent
             shellLink.Load(args.path, (int)SLR_FLAGS.SLR_UPDATE);
 
             // Update the shortcut properties
-
             if (!string.IsNullOrEmpty(args.targetPath))
             {
                 shellLink.SetPath(args.targetPath);
@@ -66,8 +129,9 @@ namespace Agent
             {
                 shellLink.SetWorkingDirectory(args.workingDir);
             }
-            
-            if (!string.IsNullOrEmpty(args.description)){
+
+            if (!string.IsNullOrEmpty(args.description))
+            {
                 shellLink.SetDescription(args.description);
             }
 
@@ -98,6 +162,7 @@ namespace Agent
 
             return true;
         }
+
         // PInvoke declarations
         [ComImport]
         [Guid("000214F9-0000-0000-C000-000000000046")]

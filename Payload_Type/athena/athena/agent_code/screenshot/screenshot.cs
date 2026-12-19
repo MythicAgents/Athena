@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Agent.Interfaces;
@@ -11,11 +12,43 @@ using Agent.Models;
 using Agent.Utilities;
 using screenshot;
 
-
 namespace Agent
 {
+    internal sealed class ScreenshotOutput
+    {
+        [JsonPropertyName("captured")]
+        public bool Captured { get; set; }
+
+        [JsonPropertyName("monitors")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Monitors { get; set; }
+
+        [JsonPropertyName("width")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Width { get; set; }
+
+        [JsonPropertyName("height")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Height { get; set; }
+
+        [JsonPropertyName("bytes")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Bytes { get; set; }
+
+        [JsonPropertyName("interval_seconds")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int IntervalSeconds { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ScreenshotOutput))]
+    internal partial class ScreenshotJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
+        private const int MaxIntervalSeconds = 4294967;
         public string Name => "screenshot";
         private IMessageManager messageManager { get; set; }
         private CancellationTokenSource? cts;
@@ -35,89 +68,132 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.Write($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
                 return;
             }
 
             if (args is null)
             {
-                messageManager.Write("Invalid screenshot parameters.", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, "Invalid screenshot parameters.", "invalid_arguments");
                 return;
             }
 
             if (args.interval <= 0)
             {
-                StopPeriodicCapture();
-                await CaptureAndSendScreenshot(job.task.id);
+                CancelAndReplaceCts(null);
+                await CaptureAndSendScreenshot(job.task.id, periodic: false);
             }
             else
             {
-                StopPeriodicCapture();
-                var localCts = new CancellationTokenSource();
-                cts = localCts;
-                int intervalSeconds = args.interval;
-                _ = Task.Run(() => RunPeriodicCaptureAsync(job.task.id, intervalSeconds, localCts.Token));
-
-                messageManager.AddTaskResponse(new TaskResponse
+                if (args.interval > MaxIntervalSeconds)
                 {
-                    completed = true,
-                    user_output = $"Capturing screenshots every {args.interval} seconds.",
-                    task_id = job.task.id,
-                });
+                    messageManager.WriteError(
+                        job.task.id,
+                        $"Invalid screenshot interval: must be at most {MaxIntervalSeconds} seconds.",
+                        "invalid_interval");
+                    return;
+                }
+
+                var localCts = CancellationTokenSource.CreateLinkedTokenSource(job.cancellationtokensource.Token);
+                CancelAndReplaceCts(localCts);
+                int intervalSeconds = args.interval;
+
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new ScreenshotOutput
+                    {
+                        Captured = false,
+                        IntervalSeconds = args.interval,
+                    },
+                    ScreenshotJsonContext.Default.ScreenshotOutput,
+                    completed: false);
+
+                _ = Task.Run(() => RunPeriodicCaptureAsync(job.task.id, intervalSeconds, localCts));
             }
         }
 
-        private void StopPeriodicCapture()
+        private void CancelAndReplaceCts(CancellationTokenSource? replacement)
         {
-            var previous = Interlocked.Exchange(ref cts, null);
+            var previous = Interlocked.Exchange(ref cts, replacement);
             if (previous is not null)
             {
                 try
                 {
                     previous.Cancel();
                 }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private async Task RunPeriodicCaptureAsync(string task_id, int intervalSeconds, CancellationTokenSource localCts)
+        {
+            using (localCts)
+            {
+                try
+                {
+                    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSeconds));
+                    while (await timer.WaitForNextTickAsync(localCts.Token))
+                    {
+                        await CaptureAndSendScreenshot(task_id, periodic: true);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception e)
+                {
+                    messageManager.WriteNdJson(
+                        task_id,
+                        new ErrorOutput { Error = $"Periodic screenshot error: {e.Message}", Code = "screenshot_error" },
+                        StructuredOutputJsonContext.Default.ErrorOutput,
+                        completed: true,
+                        status: "error");
+                    return;
+                }
                 finally
                 {
-                    previous.Dispose();
+                    Interlocked.CompareExchange(ref cts, null, localCts);
                 }
+
+                messageManager.WriteComplete(task_id);
             }
         }
 
-        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-        private async Task RunPeriodicCaptureAsync(string task_id, int intervalSeconds, CancellationToken token)
+        private void EmitCaptureError(string task_id, string error, string code, bool periodic)
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSeconds));
-            try
+            if (periodic)
             {
-                while (await timer.WaitForNextTickAsync(token))
-                {
-                    await CaptureAndSendScreenshot(task_id);
-                }
+                messageManager.WriteNdJson(
+                    task_id,
+                    new ErrorOutput { Error = error, Code = code },
+                    StructuredOutputJsonContext.Default.ErrorOutput,
+                    completed: false,
+                    status: "error");
             }
-            catch (OperationCanceledException)
+            else
             {
-            }
-            catch (Exception e)
-            {
-                messageManager.Write($"Periodic screenshot error: {e.Message}", task_id, true, "error");
+                messageManager.WriteError(task_id, error, code);
             }
         }
 
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-        private Task CaptureAndSendScreenshot(string task_id)
+        private Task CaptureAndSendScreenshot(string task_id, bool periodic = false)
         {
             List<Bitmap>? bitmaps = null;
             try
             {
                 if (!ScreenCapture.TryCapture(out bitmaps, out string captureError))
                 {
-                    messageManager.Write($"Failed to capture screenshot: {captureError}", task_id, true, "error");
+                    EmitCaptureError(task_id, $"Failed to capture screenshot: {captureError}", "capture_failed", periodic);
                     return Task.CompletedTask;
                 }
 
                 if (bitmaps.Count == 0)
                 {
-                    messageManager.Write("No monitors detected.", task_id, true, "error");
+                    EmitCaptureError(task_id, "No monitors detected.", "no_monitors", periodic);
                     return Task.CompletedTask;
                 }
 
@@ -134,7 +210,7 @@ namespace Agent
 
                 if (combinedWidth <= 0 || maxHeight <= 0)
                 {
-                    messageManager.Write("Invalid display dimensions.", task_id, true, "error");
+                    EmitCaptureError(task_id, "Invalid display dimensions.", "invalid_dimensions", periodic);
                     return Task.CompletedTask;
                 }
 
@@ -155,7 +231,7 @@ namespace Agent
                     var combinedBitmapBytes = converter.ConvertTo(combinedBitmap, typeof(byte[])) as byte[];
                     if (combinedBitmapBytes is null)
                     {
-                        messageManager.Write("Failed to convert screenshot to bytes.", task_id, true, "error");
+                        EmitCaptureError(task_id, "Failed to convert screenshot to bytes.", "conversion_failed", periodic);
                         return Task.CompletedTask;
                     }
 
@@ -170,17 +246,34 @@ namespace Agent
                 }
 
                 var combinedBitmapBase64 = Convert.ToBase64String(outputBytes);
-                messageManager.AddTaskResponse(new TaskResponse
+                string metadataJson = JsonSerializer.Serialize(
+                    new ScreenshotOutput
+                    {
+                        Captured = true,
+                        Monitors = bitmaps.Count,
+                        Width = combinedWidth,
+                        Height = maxHeight,
+                        Bytes = outputBytes.Length,
+                    },
+                    ScreenshotJsonContext.Default.ScreenshotOutput);
+
+                var resp = new TaskResponse
                 {
-                    completed = true,
-                    user_output = "Screenshot captured.",
+                    completed = !periodic,
+                    user_output = periodic ? metadataJson + "\n" : metadataJson,
                     task_id = task_id,
                     process_response = new Dictionary<string, string> { { "message", combinedBitmapBase64 } },
-                });
+                };
+
+                messageManager.AddTaskResponse(resp.ToJson());
+                if (!periodic)
+                {
+                    messageManager.CompleteJob(task_id);
+                }
             }
             catch (Exception e)
             {
-                messageManager.Write($"Failed to capture screenshot: {e}", task_id, true, "error");
+                EmitCaptureError(task_id, $"Failed to capture screenshot: {e}", "screenshot_error", periodic);
             }
             finally
             {

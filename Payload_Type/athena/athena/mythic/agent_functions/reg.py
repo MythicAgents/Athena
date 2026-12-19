@@ -136,6 +136,7 @@ class RegCommand(CommandBase):
     supported_ui_features = []
     author = "@checkymander"
     argument_class = RegArguments
+    browser_script = BrowserScript(script_name="reg", author="@checkymander")
     attackmapping = ["T1012", "T1112"]
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],

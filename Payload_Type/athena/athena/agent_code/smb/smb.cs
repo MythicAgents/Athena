@@ -1,11 +1,62 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
 using System.Collections.Concurrent;
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
+    internal sealed class SmbActionOutput
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("hostname")]
+        public string Hostname { get; set; } = string.Empty;
+
+        [JsonPropertyName("pipename")]
+        public string Pipename { get; set; } = string.Empty;
+
+        [JsonPropertyName("link_id")]
+        public string LinkId { get; set; } = string.Empty;
+
+        [JsonPropertyName("linked_agent_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? LinkedAgentId { get; set; }
+
+        [JsonPropertyName("source_uuid")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SourceUuid { get; set; }
+
+        [JsonPropertyName("success")]
+        public bool Success { get; set; }
+    }
+
+    internal sealed class SmbLinkEntryOutput
+    {
+        [JsonPropertyName("link_id")]
+        public string LinkId { get; set; } = string.Empty;
+
+        [JsonPropertyName("hostname")]
+        public string Hostname { get; set; } = string.Empty;
+
+        [JsonPropertyName("pipename")]
+        public string Pipename { get; set; } = string.Empty;
+
+        [JsonPropertyName("linked_agent_id")]
+        public string LinkedAgentId { get; set; } = string.Empty;
+
+        [JsonPropertyName("connected")]
+        public bool Connected { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(SmbActionOutput))]
+    [JsonSerializable(typeof(List<SmbLinkEntryOutput>))]
+    internal partial class SmbJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin, IForwarderPlugin
     {
         public string Name => "smb";
@@ -29,25 +80,13 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = $"Failed to parse parameters: {ex.Message}",
-                    status = "error",
-                    completed = true,
-                });
+                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_parameters");
                 return;
             }
 
             if (args is null)
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Invalid parameters.",
-                    status = "error",
-                    completed = true,
-                });
+                messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_parameters");
                 return;
             }
 
@@ -64,13 +103,7 @@ namespace Agent
                     await ListConnections(job);
                     break;
                 default:
-                    this.messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = $"Unknown action: {args.action}",
-                        status = "error",
-                        completed = true,
-                    });
+                    this.messageManager.WriteError(job.task.id, $"Unknown action: {args.action}", "invalid_action");
                     break;
             }
         }
@@ -81,13 +114,7 @@ namespace Agent
             SmbLink? unlinked = await UnlinkForwarder(linkId);
             if (unlinked is null)
             {
-                this.messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = taskId,
-                    user_output = "Failed to unlink.",
-                    status = "error",
-                    completed = true,
-                });
+                this.messageManager.WriteError(taskId, "Failed to unlink.", "smb_unlink_error");
                 return;
             }
 
@@ -105,9 +132,18 @@ namespace Agent
                 });
             }
 
-            string output = string.IsNullOrEmpty(unlinked.linked_agent_id)
-                ? "Link removed."
-                : $"Link removed.\r\n{sourceUuid} -x- {unlinked.linked_agent_id}";
+            string output = JsonSerializer.Serialize(
+                new SmbActionOutput
+                {
+                    Action = "unlink",
+                    Hostname = unlinked.Hostname,
+                    Pipename = unlinked.Pipename,
+                    LinkId = linkId,
+                    LinkedAgentId = string.IsNullOrEmpty(unlinked.linked_agent_id) ? null : unlinked.linked_agent_id,
+                    SourceUuid = string.IsNullOrEmpty(sourceUuid) ? null : sourceUuid,
+                    Success = true,
+                },
+                SmbJsonContext.Default.SmbActionOutput);
 
             this.messageManager.AddTaskResponse(new EdgeResponse
             {
@@ -167,7 +203,7 @@ namespace Agent
             string linkId = Guid.NewGuid().ToString();
 
             //Create our new SmbLink object
-            var link = new SmbLink(messageManager, logger, args, config.uuid ?? string.Empty, task_id);
+            var link = new SmbLink(messageManager, logger, args, config.uuid ?? string.Empty, task_id, linkId);
 
             //Add it to the tracker with our randomly generated guid
             if (this.forwarders.TryAdd(linkId, link))
@@ -184,13 +220,7 @@ namespace Agent
             }
 
             //This gets sent if we already linked to this guid, but should never practically hit.
-            this.messageManager.AddTaskResponse(new TaskResponse()
-            {
-                task_id = task_id,
-                user_output = "Link already exists.",
-                status = "error",
-                completed = true
-            });
+            this.messageManager.WriteError(task_id, "Link already exists.", "smb_link_exists");
         }
 
         public async Task<SmbLink?> UnlinkForwarder(string linkId)
@@ -222,15 +252,22 @@ namespace Agent
             await fwdr.Value.ForwardDelegateMessage(dm);
         }
 
-        public async Task ListConnections(ServerJob job)
+        public Task ListConnections(ServerJob job)
         {
-            this.messageManager.AddTaskResponse(new TaskResponse()
-            {
-                user_output = WireJson.Serialize(this.forwarders),
-                task_id = job.task.id,
-                completed = true,
+            List<SmbLinkEntryOutput> entries = this.forwarders
+                .OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kvp => new SmbLinkEntryOutput
+                {
+                    LinkId = kvp.Key,
+                    Hostname = kvp.Value.Hostname,
+                    Pipename = kvp.Value.Pipename,
+                    LinkedAgentId = kvp.Value.linked_agent_id,
+                    Connected = kvp.Value.connected,
+                })
+                .ToList();
 
-            });
+            this.messageManager.WriteJson(job.task.id, entries, SmbJsonContext.Default.ListSmbLinkEntryOutput);
+            return Task.CompletedTask;
         }
     }
 }

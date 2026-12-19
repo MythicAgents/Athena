@@ -46,6 +46,7 @@ class GetSharesCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = GetSharesArguments
+    browser_script = BrowserScript(script_name="get-shares", author="@checkymander")
     attackmapping = ["T1135"]
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],

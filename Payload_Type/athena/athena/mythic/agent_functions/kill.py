@@ -77,6 +77,7 @@ class killCommand(CommandBase):
     argument_class = KillArguments
     attackmapping = ["T1106"]
     supported_ui_features = ["kill"]
+    browser_script = BrowserScript(script_name="kill", author="@checkymander")
     attributes = CommandAttributes(
     )
 

@@ -225,15 +225,9 @@ namespace Agent
             return Task.CompletedTask;
         }
 
-        private void SendErrorResponse(string task_id, string message)
+        private void SendErrorResponse(string task_id, string message, string code = "ssh_error")
         {
-            messageManager.AddTaskResponse(new TaskResponse
-            {
-                task_id = task_id,
-                user_output = message,
-                status = "error",
-                completed = true,
-            });
+            messageManager.WriteError(task_id, message, code);
         }
 
         internal static (string Host, int Port) ParseHostAndPort(string host)
@@ -290,6 +284,23 @@ namespace Agent
 
         public void Interact(InteractMessage message)
         {
+            if (message.message_type == InteractiveMessageType.Exit)
+            {
+                if (sessions.TryRemove(message.task_id, out var exitingSession))
+                {
+                    exitingSession.Dispose();
+                }
+
+                messageManager.AddInteractMessage(new InteractMessage
+                {
+                    task_id = message.task_id,
+                    data = Misc.Base64Encode("Session exited."),
+                    message_type = InteractiveMessageType.Exit,
+                });
+                messageManager.WriteComplete(message.task_id);
+                return;
+            }
+
             if (!sessions.TryGetValue(message.task_id, out var session))
             {
                 messageManager.AddInteractMessage(new InteractMessage
@@ -306,15 +317,6 @@ namespace Agent
                 if (message.message_type == InteractiveMessageType.Input)
                 {
                     session.Write(Misc.Base64Decode(message.data));
-                    return;
-                }
-
-                if (message.message_type == InteractiveMessageType.Exit)
-                {
-                    if (sessions.TryRemove(message.task_id, out var exitingSession))
-                    {
-                        exitingSession.Dispose();
-                    }
                     return;
                 }
 

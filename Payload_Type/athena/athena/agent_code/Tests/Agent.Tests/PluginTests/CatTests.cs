@@ -34,6 +34,7 @@ namespace Agent.Tests.PluginTests
             try
             {
                 File.WriteAllText(tempFile, expectedContents);
+                long expectedBytes = new FileInfo(tempFile).Length;
                 using var job = MakeCatJob(new Dictionary<string, string> { ["path"] = tempFile });
 
                 // Act
@@ -44,7 +45,12 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(response);
                 Assert.AreEqual("1", response.task_id);
                 Assert.IsTrue(response.completed);
-                Assert.AreEqual(expectedContents, response.user_output);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(tempFile, root.GetProperty("path").GetString());
+                Assert.AreEqual(expectedContents, root.GetProperty("content").GetString());
+                Assert.AreEqual(expectedBytes, root.GetProperty("bytes").GetInt64());
             }
             finally
             {
@@ -71,7 +77,10 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
             Assert.AreEqual("error", response.status);
-            Assert.AreEqual("File does not exist", response.user_output);
+
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("File does not exist", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -92,7 +101,12 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(response);
                 Assert.IsTrue(response.completed);
-                Assert.AreEqual(string.Empty, response.user_output);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(tempFile, root.GetProperty("path").GetString());
+                Assert.AreEqual(string.Empty, root.GetProperty("content").GetString());
+                Assert.AreEqual(0L, root.GetProperty("bytes").GetInt64());
             }
             finally
             {
@@ -118,7 +132,10 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
             Assert.AreEqual("error", response.status);
-            Assert.AreEqual("Missing path parameter", response.user_output);
+
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("Missing path parameter", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("invalid_arguments", doc.RootElement.GetProperty("code").GetString());
         }
     }
 }

@@ -10,7 +10,10 @@ namespace Agent.Managers
 {
     public class TokenManager : ITokenManager
     {
+        private sealed record TokenMetadata(string Name, string User);
+
         private static readonly ConcurrentDictionary<int, SafeAccessTokenHandle> tokens = new();
+        private static readonly ConcurrentDictionary<int, TokenMetadata> tokenMetadata = new();
         private static int _nextTokenId = 0;
         private readonly ILogger logger;
 
@@ -38,11 +41,12 @@ namespace Agent.Managers
             var handle = this.GetImpersonationContext(job.task.token);
             if (handle is null || handle.IsInvalid || handle.IsClosed)
             {
-                logger.Debug($"Invalid or missing token handle for token ID {job.task.token}.");
-                return;
+                string message = $"Invalid or missing token handle for token ID {job.task.token}.";
+                logger.Debug(message);
+                throw new InvalidOperationException(message);
             }
 
-            _ = RunImpersonatedSafeAsync(handle, () => plug.Execute(job));
+            RunImpersonatedOrThrow(handle, () => plug.Execute(job));
         }
 
         public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
@@ -55,11 +59,12 @@ namespace Agent.Managers
             var handle = this.GetImpersonationContext(job.task.token);
             if (handle is null || handle.IsInvalid || handle.IsClosed)
             {
-                logger.Debug($"Invalid or missing token handle for token ID {job.task.token}.");
-                return;
+                string message = $"Invalid or missing token handle for token ID {job.task.token}.";
+                logger.Debug(message);
+                throw new InvalidOperationException(message);
             }
 
-            _ = RunImpersonatedSafeAsync(handle, () => plug.HandleNextMessage(response));
+            RunImpersonatedOrThrow(handle, () => plug.HandleNextMessage(response));
         }
 
         public void HandleInteractivePluginImpersonated(IInteractivePlugin plug, ServerJob job, InteractMessage message)
@@ -72,64 +77,53 @@ namespace Agent.Managers
             var handle = this.GetImpersonationContext(job.task.token);
             if (handle is null || handle.IsInvalid || handle.IsClosed)
             {
-                logger.Debug($"Invalid or missing token handle for token ID {job.task.token}.");
-                return;
+                string error = $"Invalid or missing token handle for token ID {job.task.token}.";
+                logger.Debug(error);
+                throw new InvalidOperationException(error);
             }
 
             try
             {
-                WindowsIdentity.RunImpersonated(handle, () =>
-                {
-                    try
-                    {
-                        plug.Interact(message);
-                    }
-                    catch (Exception e)
-                    {
-                        logger.Debug(e.ToString());
-                    }
-                });
+                WindowsIdentity.RunImpersonated(handle, () => plug.Interact(message));
             }
             catch (Exception e)
             {
                 logger.Debug(e.ToString());
+                throw;
             }
         }
 
-        private async Task RunImpersonatedSafeAsync(SafeAccessTokenHandle handle, Func<Task> action)
+        private void RunImpersonatedOrThrow(SafeAccessTokenHandle handle, Func<Task> action)
         {
             try
             {
-                await WindowsIdentity.RunImpersonatedAsync(handle, async () =>
-                {
-                    try
-                    {
-                        await action().ConfigureAwait(false);
-                    }
-                    catch (Exception e)
-                    {
-                        logger.Debug(e.ToString());
-                    }
-                }).ConfigureAwait(false);
+                WindowsIdentity.RunImpersonatedAsync(handle, action).GetAwaiter().GetResult();
             }
             catch (Exception e)
             {
                 logger.Debug(e.ToString());
+                throw;
             }
         }
 
         public string List(ServerJob job)
         {
-            Dictionary<string, string> toks = new Dictionary<string, string>();
-            foreach (var token in tokens)
+            var items = new List<TokenListItemOutput>(tokens.Count);
+            foreach (KeyValuePair<int, SafeAccessTokenHandle> entry in tokens.OrderBy(kvp => kvp.Key))
             {
-                toks[token.Key.ToString()] = token.Value.DangerousGetHandle().ToString();
+                tokenMetadata.TryGetValue(entry.Key, out TokenMetadata? meta);
+                items.Add(new TokenListItemOutput
+                {
+                    TokenId = entry.Key,
+                    Name = meta?.Name ?? string.Empty,
+                    User = meta?.User ?? string.Empty,
+                });
             }
 
             return new TaskResponse()
             {
                 completed = true,
-                user_output = WireJson.Serialize(toks),
+                user_output = JsonSerializer.Serialize(items, StructuredOutputJsonContext.Default.ListTokenListItemOutput),
                 task_id = job.task.id,
             }.ToJson();
         }
@@ -159,7 +153,9 @@ namespace Agent.Managers
                 {
                     completed = true,
                     status = "error",
-                    user_output = "Invalid token handle.",
+                    user_output = JsonSerializer.Serialize(
+                        new ErrorOutput { Error = "Invalid token handle.", Code = "invalid_token" },
+                        StructuredOutputJsonContext.Default.ErrorOutput),
                     task_id = task_id,
                 };
             }
@@ -170,7 +166,9 @@ namespace Agent.Managers
                 {
                     completed = true,
                     status = "error",
-                    user_output = "Username is required.",
+                    user_output = JsonSerializer.Serialize(
+                        new ErrorOutput { Error = "Username is required.", Code = "invalid_arguments" },
+                        StructuredOutputJsonContext.Default.ErrorOutput),
                     task_id = task_id,
                 };
             }
@@ -194,11 +192,28 @@ namespace Agent.Managers
             }
 
             tokens[token.token_id] = hToken;
+            tokenMetadata[token.token_id] = new TokenMetadata(token.description ?? string.Empty, token.user ?? string.Empty);
+
+            string action = string.Equals(tokenOptions.domain, "stolen", StringComparison.OrdinalIgnoreCase)
+                ? "steal"
+                : "make";
+
+            string structuredOutput = JsonSerializer.Serialize(
+                new TokenActionOutput
+                {
+                    Action = action,
+                    TokenId = token.token_id,
+                    User = token.user ?? string.Empty,
+                    Description = token.description ?? string.Empty,
+                    ProcessId = token.process_id,
+                    Handle = token.Handle,
+                },
+                StructuredOutputJsonContext.Default.TokenActionOutput);
 
             return new TokenTaskResponse()
             {
                 completed = true,
-                user_output = "Created.",
+                user_output = structuredOutput,
                 task_id = task_id,
                 tokens = new List<Token>() { token },
                 callback_tokens = new List<CallbackToken> { new CallbackToken()

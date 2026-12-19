@@ -216,6 +216,11 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual(1, response.removed_files.Count);
                 Assert.AreEqual(Path.GetFullPath(targetFile), response.removed_files[0].path);
                 Assert.IsFalse(string.IsNullOrEmpty(response.removed_files[0].host));
+
+                using JsonDocument rmDoc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual(Path.GetFullPath(targetFile), rmDoc.RootElement.GetProperty("path").GetString());
+                Assert.AreEqual(response.removed_files[0].host, rmDoc.RootElement.GetProperty("host").GetString());
+                Assert.IsTrue(rmDoc.RootElement.GetProperty("removed").GetBoolean());
             }
             finally
             {
@@ -275,6 +280,14 @@ namespace Agent.Tests.PluginTests
 
                 string copiedFile = Path.Combine(destDir, "hello.txt");
                 Assert.IsTrue(File.Exists(copiedFile));
+                TaskResponse? cpRes = JsonSerializer.Deserialize<TaskResponse>(cpMm.GetRecentOutput());
+                Assert.IsNotNull(cpRes);
+                using (JsonDocument cpDoc = JsonDocument.Parse(cpRes.user_output))
+                {
+                    Assert.AreEqual(srcFile, cpDoc.RootElement.GetProperty("source").GetString());
+                    Assert.AreEqual(copiedFile, cpDoc.RootElement.GetProperty("destination").GetString());
+                    Assert.IsTrue(cpDoc.RootElement.GetProperty("copied").GetBoolean());
+                }
 
                 string moveDir = Path.Combine(root, "moved");
                 Directory.CreateDirectory(moveDir);
@@ -296,8 +309,17 @@ namespace Agent.Tests.PluginTests
                     await mv.Execute(mvJob);
                 }
 
+                string movedFile = Path.Combine(moveDir, "hello.txt");
                 Assert.IsFalse(File.Exists(copiedFile));
-                Assert.IsTrue(File.Exists(Path.Combine(moveDir, "hello.txt")));
+                Assert.IsTrue(File.Exists(movedFile));
+                TaskResponse? mvRes = JsonSerializer.Deserialize<TaskResponse>(mvMm.GetRecentOutput());
+                Assert.IsNotNull(mvRes);
+                using (JsonDocument mvDoc = JsonDocument.Parse(mvRes.user_output))
+                {
+                    Assert.AreEqual(copiedFile, mvDoc.RootElement.GetProperty("source").GetString());
+                    Assert.AreEqual(movedFile, mvDoc.RootElement.GetProperty("destination").GetString());
+                    Assert.IsTrue(mvDoc.RootElement.GetProperty("moved").GetBoolean());
+                }
             }
             finally
             {

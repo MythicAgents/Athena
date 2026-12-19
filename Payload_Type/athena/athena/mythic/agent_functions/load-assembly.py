@@ -131,7 +131,7 @@ class LoadAssemblyCommand(CommandBase):
     author = ""
     argument_class = LoadAssemblyArguments
     attackmapping = ["T1620"]
-    browser_script = None
+    browser_script = BrowserScript(script_name="load-assembly", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=True

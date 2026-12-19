@@ -2,9 +2,46 @@
 using Agent.Models;
 using Agent.Utilities;
 using System.Collections.Concurrent;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
+    internal sealed class RportfwdActionOutput
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("lport")]
+        public int Lport { get; set; }
+
+        [JsonPropertyName("rhost")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Rhost { get; set; }
+
+        [JsonPropertyName("rport")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Rport { get; set; }
+
+        [JsonPropertyName("started")]
+        public bool Started { get; set; }
+    }
+
+    internal sealed class RportfwdListenerOutput
+    {
+        [JsonPropertyName("lport")]
+        public int Lport { get; set; }
+
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(RportfwdActionOutput))]
+    [JsonSerializable(typeof(List<RportfwdListenerOutput>))]
+    internal partial class RportfwdJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin, IProxyPlugin
     {
         private const int MinPort = 1;
@@ -38,18 +75,24 @@ namespace Agent
             ArgumentNullException.ThrowIfNull(job);
 
             Dictionary<string, string> parameters = Misc.ConvertJsonStringToDict(job.task.parameters);
+            string action = parameters.TryGetValue("action", out string? rawAction) && !string.IsNullOrWhiteSpace(rawAction)
+                ? rawAction.Trim()
+                : "start";
+
+            if (string.Equals(action, "list", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleList(job.task.id);
+                return Task.CompletedTask;
+            }
+
             if (!parameters.TryGetValue("lport", out string? lportStr)
                 || !int.TryParse(lportStr, out int port)
                 || port < MinPort
                 || port > MaxPort)
             {
-                ReturnError($"Invalid port. Expected an integer between {MinPort} and {MaxPort}.", job.task.id);
+                ReturnError($"Invalid port. Expected an integer between {MinPort} and {MaxPort}.", job.task.id, "invalid_port");
                 return Task.CompletedTask;
             }
-
-            string action = parameters.TryGetValue("action", out string? rawAction) && !string.IsNullOrWhiteSpace(rawAction)
-                ? rawAction.Trim()
-                : "start";
 
             if (string.Equals(action, "stop", StringComparison.OrdinalIgnoreCase))
             {
@@ -59,11 +102,18 @@ namespace Agent
 
             if (string.Equals(action, "start", StringComparison.OrdinalIgnoreCase))
             {
-                HandleStart(port, job.task.id);
+                string? rhost = parameters.TryGetValue("rhost", out string? rawRhost) && !string.IsNullOrWhiteSpace(rawRhost)
+                    ? rawRhost.Trim()
+                    : null;
+                int? rport = parameters.TryGetValue("rport", out string? rawRport) && int.TryParse(rawRport, out int parsedRport)
+                    ? parsedRport
+                    : null;
+
+                HandleStart(port, rhost, rport, job.task.id);
                 return Task.CompletedTask;
             }
 
-            ReturnError($"Unknown action '{action}'. Expected 'start' or 'stop'.", job.task.id);
+            ReturnError($"Unknown action '{action}'. Expected 'start', 'stop', or 'list'.", job.task.id, "invalid_action");
             return Task.CompletedTask;
         }
 
@@ -77,11 +127,25 @@ namespace Agent
             return session.EnqueueInboundAsync(sm.data, sm.exit);
         }
 
-        private void HandleStart(int port, string taskId)
+        private void HandleList(string taskId)
+        {
+            List<RportfwdListenerOutput> listeners = _listeners.Keys
+                .OrderBy(p => p)
+                .Select(p => new RportfwdListenerOutput
+                {
+                    Lport = p,
+                    Active = true,
+                })
+                .ToList();
+
+            _messageManager.WriteJson(taskId, listeners, RportfwdJsonContext.Default.ListRportfwdListenerOutput);
+        }
+
+        private void HandleStart(int port, string? rhost, int? rport, string taskId)
         {
             if (_listeners.ContainsKey(port))
             {
-                ReturnError("Port in use.", taskId);
+                ReturnError("Port in use.", taskId, "port_in_use");
                 return;
             }
 
@@ -92,41 +156,49 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                ReturnError($"Failed to bind port {port}: {ex.Message}", taskId);
+                ReturnError($"Failed to bind port {port}: {ex.Message}", taskId, "bind_failed");
                 return;
             }
 
             if (!_listeners.TryAdd(port, listener))
             {
                 listener.Dispose();
-                ReturnError("Port in use.", taskId);
+                ReturnError("Port in use.", taskId, "port_in_use");
                 return;
             }
 
             listener.StartAcceptLoop();
-            _messageManager.AddTaskResponse(new TaskResponse
-            {
-                task_id = taskId,
-                user_output = "Listening.",
-                completed = true
-            });
+            _messageManager.WriteJson(
+                taskId,
+                new RportfwdActionOutput
+                {
+                    Action = "start",
+                    Lport = port,
+                    Rhost = rhost,
+                    Rport = rport,
+                    Started = true,
+                },
+                RportfwdJsonContext.Default.RportfwdActionOutput);
         }
 
         private void HandleStop(int port, string taskId)
         {
             if (!_listeners.TryRemove(port, out RportfwdListener? listener))
             {
-                ReturnError($"Not listening on port {port}.", taskId);
+                ReturnError($"Not listening on port {port}.", taskId, "not_listening");
                 return;
             }
 
             listener.Dispose();
-            _messageManager.AddTaskResponse(new TaskResponse
-            {
-                task_id = taskId,
-                user_output = $"Stopped listening on port {port}.",
-                completed = true
-            });
+            _messageManager.WriteJson(
+                taskId,
+                new RportfwdActionOutput
+                {
+                    Action = "stop",
+                    Lport = port,
+                    Started = false,
+                },
+                RportfwdJsonContext.Default.RportfwdActionOutput);
         }
 
         private int AllocateConnectionId()
@@ -141,15 +213,9 @@ namespace Agent
             }
         }
 
-        private void ReturnError(string message, string taskId)
+        private void ReturnError(string message, string taskId, string code)
         {
-            _messageManager.AddTaskResponse(new TaskResponse
-            {
-                task_id = taskId,
-                user_output = message,
-                status = "error",
-                completed = true
-            });
+            _messageManager.WriteError(taskId, message, code);
         }
     }
 }

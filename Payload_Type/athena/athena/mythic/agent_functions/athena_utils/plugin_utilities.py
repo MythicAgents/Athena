@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from mythic_container.MythicCommandBase import (
+    BrowserScript,
     CommandBase,
     PTTaskCompletionFunctionMessage,
     PTTaskCompletionFunctionMessageResponse,
@@ -306,8 +307,13 @@ def decode_ldap(json_string: str) -> str:
     for item in data:
         if not isinstance(item, dict):
             continue
-        lines.append(f"{item.get('DistinguishedName', '(unknown)')}\n")
-        attribs = item.get("Attributes")
+        dn = item.get("distinguished_name")
+        if dn is None:
+            dn = item.get("DistinguishedName", "(unknown)")
+        lines.append(f"{dn}\n")
+        attribs = item.get("attributes")
+        if attribs is None:
+            attribs = item.get("Attributes")
         if isinstance(attribs, dict):
             for key, attribute in attribs.items():
                 value = _format_ldap_attribute(key, attribute)
@@ -315,6 +321,20 @@ def decode_ldap(json_string: str) -> str:
         lines.append("\n")
 
     return "".join(lines)
+
+
+def _join_response_chunks(chunks: list[str], *, insert_newlines: bool) -> str:
+    if not insert_newlines:
+        return "".join(chunks)
+
+    parts: list[str] = []
+    for chunk in chunks:
+        if not chunk:
+            continue
+        if parts and not parts[-1].endswith("\n"):
+            parts.append("\n")
+        parts.append(chunk)
+    return "".join(parts)
 
 
 async def _forward_subtask_output(
@@ -340,7 +360,8 @@ async def _forward_subtask_output(
             Stderr=f"Failed to retrieve subtask responses: {responses.Error}",
         )
 
-    out = "".join(_decode_response_chunk(output.Response) for output in (responses.Responses or []))
+    chunks = [_decode_response_chunk(output.Response) for output in (responses.Responses or [])]
+    out = _join_response_chunks(chunks, insert_newlines=(transform is None))
     if transform is not None:
         out = transform(out)
 
@@ -485,6 +506,8 @@ class DirectSubcommandBase(CommandBase, ABC):
 
 
 class NidhoggCommandBase(SubtaskCommandBase):
+    browser_script = BrowserScript(script_name="nidhogg", author="@checkymander")
+
     async def dispatch_nidhogg(
         self,
         taskData: PTTaskMessageAllData,

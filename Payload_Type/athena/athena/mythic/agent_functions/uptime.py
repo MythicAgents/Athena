@@ -19,6 +19,7 @@ class UptimeCommand(CommandBase):
     author = "@tr41nwr3ck"
     attackmapping = ["T1124", "T1082"]
     argument_class = UptimeArguments
+    browser_script = BrowserScript(script_name="uptime", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

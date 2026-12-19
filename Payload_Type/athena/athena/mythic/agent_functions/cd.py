@@ -50,6 +50,7 @@ class CdCommand(CommandBase):
     author = "@checkymander"
     argument_class = CdArguments
     attackmapping = ["T1083", "T1082"]
+    browser_script = BrowserScript(script_name="cd", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

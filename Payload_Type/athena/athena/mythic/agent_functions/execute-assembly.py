@@ -42,7 +42,7 @@ class ExecuteAssemblyCommand(CommandBase):
     author = ""
     argument_class = ExecuteAssemblyArguments
     attackmapping = ["T1620"]
-    browser_script = None
+    browser_script = BrowserScript(script_name="execute-assembly", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False

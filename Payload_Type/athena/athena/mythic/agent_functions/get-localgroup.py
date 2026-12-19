@@ -46,6 +46,7 @@ class GetLocalGroupCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = GetLocalGroupArguments
+    browser_script = BrowserScript(script_name="get-localgroup", author="@checkymander")
     attackmapping = ["T1069", "T1069.001"]
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],

@@ -133,6 +133,7 @@ class SshCommand(CommandBase):
     author = "@checkymander"
     argument_class = SshArguments
     attackmapping = ["T1021.004", "T1059.004"]
+    browser_script = BrowserScript(script_name="ssh", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
     )

@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 
 from mythic_container.MythicCommandBase import (
+    BrowserScript,
     CommandBase,
     PTTaskCompletionFunctionMessage,
     PTTaskCompletionFunctionMessageResponse,
@@ -143,6 +144,7 @@ async def default_coff_completion_callback(
 
 
 class CoffCommandBase(CommandBase, ABC):
+    browser_script = BrowserScript(script_name="coff", author="@checkymander")
     completion_functions = {"coff_completion_callback": default_coff_completion_callback}
 
     @abstractmethod

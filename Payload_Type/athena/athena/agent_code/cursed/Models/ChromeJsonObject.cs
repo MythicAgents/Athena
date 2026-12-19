@@ -1,20 +1,28 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.Text.Json.Serialization;
 
 namespace Agent
 {
     public class ChromeJsonObject
     {
+        [JsonPropertyName("description")]
         public string description { get; set; }
-        public string devtoolsFrontendUrl { get; set; }
-        public string id { get; set; }
-        public string title { get; set; }
-        public string parentId { get; set; }
-        public string url { get; set; }
-        public string webSocketDebuggerUrl { get; set; }
 
+        [JsonPropertyName("devtoolsFrontendUrl")]
+        public string devtoolsFrontendUrl { get; set; }
+
+        [JsonPropertyName("id")]
+        public string id { get; set; }
+
+        [JsonPropertyName("title")]
+        public string title { get; set; }
+
+        [JsonPropertyName("parentId")]
+        public string parentId { get; set; }
+
+        [JsonPropertyName("url")]
+        public string url { get; set; }
+
+        [JsonPropertyName("webSocketDebuggerUrl")]
+        public string webSocketDebuggerUrl { get; set; }
     }
 }

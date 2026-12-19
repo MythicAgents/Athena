@@ -1,23 +1,47 @@
-﻿using Agent.Interfaces;
+﻿using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
-using System.Linq;
-using System.Text.Json;
 using tail;
 
 namespace Agent
 {
+    internal sealed class TailOutput
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("lines")]
+        public List<string> Lines { get; set; } = new();
+    }
+
+    internal sealed class TailLineOutput
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("line")]
+        public string Line { get; set; } = string.Empty;
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(TailOutput))]
+    [JsonSerializable(typeof(TailLineOutput))]
+    internal partial class TailJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private const int WatchPollIntervalMs = 1000;
         public string Name => "tail";
-        private IMessageManager messageManager { get; set; }
-        private ITokenManager tokenManager { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.tokenManager = tokenManager;
+            _messageManager = messageManager;
         }
+
         public async Task Execute(ServerJob job)
         {
             TailArgs? args;
@@ -27,19 +51,22 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
                 return;
             }
 
             if (args is null)
             {
-                messageManager.Write("Invalid parameters", job.task.id, true, "error");
+                _messageManager.WriteError(job.task.id, "Invalid parameters", "invalid_arguments");
                 return;
             }
 
             if (!args.Validate(out string validationError))
             {
-                messageManager.Write(validationError, job.task.id, true, "error");
+                string code = validationError.Contains("exist", StringComparison.OrdinalIgnoreCase)
+                    ? "not_found"
+                    : "invalid_arguments";
+                _messageManager.WriteError(job.task.id, validationError, code);
                 return;
             }
 
@@ -52,17 +79,29 @@ namespace Agent
                 }
 
                 Queue<string> lines = ReadTailLines(args.path, args.lines);
-
-                messageManager.AddTaskResponse(new TaskResponse
+                var output = new TailOutput
                 {
-                    completed = true,
-                    user_output = string.Join(Environment.NewLine, lines),
-                    task_id = job.task.id,
-                });
+                    Path = args.path,
+                    Lines = lines.ToList(),
+                };
+
+                _messageManager.WriteJson(job.task.id, output, TailJsonContext.Default.TailOutput);
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                if (args.watch)
+                {
+                    _messageManager.WriteNdJson(
+                        job.task.id,
+                        new ErrorOutput { Error = e.Message, Code = "tail_error" },
+                        StructuredOutputJsonContext.Default.ErrorOutput,
+                        completed: true,
+                        status: "error");
+                }
+                else
+                {
+                    _messageManager.WriteError(job.task.id, e.Message, "tail_error");
+                }
             }
         }
 
@@ -77,6 +116,7 @@ namespace Agent
                 {
                     ringBuffer.Dequeue();
                 }
+
                 ringBuffer.Enqueue(line);
             }
 
@@ -95,32 +135,32 @@ namespace Agent
                 {
                     ringBuffer.Dequeue();
                 }
+
                 ringBuffer.Enqueue(line);
             }
 
             return ringBuffer;
         }
 
-        private async Task Watch(TailArgs args, string task_id, CancellationToken token)
+        private async Task Watch(TailArgs args, string taskId, CancellationToken token)
         {
             string fullPath = Path.GetFullPath(args.path);
             string directory = Path.GetDirectoryName(fullPath) ?? Directory.GetCurrentDirectory();
             string fileName = Path.GetFileName(fullPath);
 
-            using (FileStream fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (StreamReader streamReader = new StreamReader(fileStream))
+            using (var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var streamReader = new StreamReader(fileStream))
             {
                 Queue<string> initialLines = ReadTailLines(streamReader, args.lines);
-                string fileContents = string.Join(Environment.NewLine, initialLines);
-
-                // Display existing content of the file
-                this.messageManager.Write(fileContents, task_id, false);
+                foreach (string initialLine in initialLines)
+                {
+                    EmitWatchLine(taskId, args.path, initialLine);
+                }
 
                 object readLock = new object();
                 bool stopped = false;
 
-                // Set up a FileSystemWatcher to monitor the file for changes
-                using (FileSystemWatcher watcher = new FileSystemWatcher(directory, fileName))
+                using (var watcher = new FileSystemWatcher(directory, fileName))
                 {
                     watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size;
 
@@ -138,17 +178,21 @@ namespace Agent
                                 string? line;
                                 while ((line = streamReader.ReadLine()) is not null)
                                 {
-                                    this.messageManager.WriteLine(line.Replace(Environment.NewLine, string.Empty), task_id, false);
+                                    EmitWatchLine(taskId, args.path, line);
                                 }
                             }
                             catch (Exception ex)
                             {
-                                this.messageManager.WriteLine(ex.Message, task_id, false, "error");
+                                _messageManager.WriteNdJson(
+                                    taskId,
+                                    new ErrorOutput { Error = ex.Message, Code = "tail_watch_error" },
+                                    StructuredOutputJsonContext.Default.ErrorOutput,
+                                    completed: false,
+                                    status: "error");
                             }
                         }
                     };
 
-                    // Start watching
                     watcher.EnableRaisingEvents = true;
 
                     try
@@ -173,8 +217,18 @@ namespace Agent
                 }
             }
 
-            this.messageManager.WriteLine("Stopped watching file.", task_id, true);
+            _messageManager.WriteComplete(taskId);
+        }
+
+        private void EmitWatchLine(string taskId, string path, string line)
+        {
+            var record = new TailLineOutput
+            {
+                Path = path,
+                Line = line.Replace("\r", string.Empty).Replace("\n", string.Empty),
+            };
+
+            _messageManager.WriteNdJson(taskId, record, TailJsonContext.Default.TailLineOutput);
         }
     }
-
 }

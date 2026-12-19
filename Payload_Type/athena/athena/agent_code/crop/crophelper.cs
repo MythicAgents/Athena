@@ -170,19 +170,18 @@ namespace Agent
         }
 
         #endregion
-        public static void CreateLNKCrop(string destOut)
+        public static void CreateLNKCrop(string destOut, Config request)
         {
             var shellLink = new ShellLink();
             ((IShellLinkW)shellLink).SetDescription("Shortcut");
-            ((IShellLinkW)shellLink).SetPath(Config.targetPath);
-            ((IShellLinkW)shellLink).SetIconLocation(Config.targetIcon, 12);
+            ((IShellLinkW)shellLink).SetPath(request.TargetPath);
+            ((IShellLinkW)shellLink).SetIconLocation(request.TargetIcon, 12);
             ((IPersistFile)shellLink).Save(destOut, false);
-
         }
 
-        public static void CreateFileCrop(string destOut)
+        public static void CreateFileCrop(string destOut, Config request)
         {
-            var urlstr = "[InternetShortcut]\nURL=farmer\nWorkingDirectory=farmer\nIconFile=" + Config.targetPath + "\\%USERNAME%.icon\nIconIndex=1";
+            var urlstr = "[InternetShortcut]\nURL=farmer\nWorkingDirectory=farmer\nIconFile=" + request.TargetPath + "\\%USERNAME%.icon\nIconIndex=1";
 
             var searchconnectorstr =
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
@@ -191,12 +190,12 @@ namespace Agent
                 "    <description>Microsoft Outlook</description>\n" +
                 "    <isSearchOnlyItem>false</isSearchOnlyItem>\n" +
                 "    <includeInStartMenuScope>true</includeInStartMenuScope>\n" +
-                "    <iconReference>" + Config.targetPath + "</iconReference>\n" +
+                "    <iconReference>" + request.TargetPath + "</iconReference>\n" +
                 "    <templateInfo>" +
                 "        <folderType>{91475FE5-586B-4EBA-8D75-D17434B8CDF6}</folderType>\n" +
                 "    </templateInfo>\n" +
                 "    <simpleLocation>\n" +
-                "        <url>" + Config.targetPath + "</url>\n" +
+                "        <url>" + request.TargetPath + "</url>\n" +
                 "    </simpleLocation>\n" +
                 "</searchConnectorDescription>\n";
 
@@ -215,19 +214,20 @@ namespace Agent
                 "      <isDefaultSaveLocation>true</isDefaultSaveLocation>\n" +
                 "      <isSupported>false</isSupported>\n" +
                 "      <simpleLocation>\n" +
-                "      <url>" + Config.targetPath + "</url>\n" +
+                "      <url>" + request.TargetPath + "</url>\n" +
                 "      </simpleLocation>\n" +
                 "    </searchConnectorDescription>\n" +
                 "  </searchConnectorDescriptionList>\n" +
                 "</libraryDescription>";
 
             var output = "";
+            string lowerFilename = request.TargetFilename.ToLowerInvariant();
 
-            if (Config.targetFilename.ToLower().EndsWith(".url"))
+            if (lowerFilename.EndsWith(".url"))
                 output = urlstr;
-            else if (Config.targetFilename.ToLower().EndsWith(".searchconnector-ms"))
+            else if (lowerFilename.EndsWith(".searchconnector-ms"))
                 output = searchconnectorstr;
-            else if (Config.targetFilename.ToLower().EndsWith(".library-ms"))
+            else if (lowerFilename.EndsWith(".library-ms"))
                 output = librarymsstr;
 
             System.IO.File.WriteAllText(destOut, output);

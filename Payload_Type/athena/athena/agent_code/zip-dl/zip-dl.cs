@@ -1,45 +1,60 @@
 ﻿using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.IO;
 using System.IO.Compression;
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
-using Agent.Utilities;
 
 namespace Agent
 {
-    public class DownloadJsonResponse
+    internal sealed class ZipDlOutput
     {
-        public int currentChunk { get; set; }
-        public int totalChunks { get; set; }
-        public string file_id { get; set; } = string.Empty;
+        [JsonPropertyName("file_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? FileId { get; set; }
 
-        public string ToJson()
-        {
-            return WireJson.Serialize(this);
-        }
+        [JsonPropertyName("path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Path { get; set; }
+
+        [JsonPropertyName("host")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Host { get; set; }
+
+        [JsonPropertyName("total_chunks")]
+        public int TotalChunks { get; set; }
+
+        [JsonPropertyName("chunk_num")]
+        public int ChunkNum { get; set; }
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
     }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ZipDlOutput))]
+    internal partial class ZipDlOutputJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IFilePlugin
     {
         private const long MaxInMemoryZipBytes = 1073741824;
         public string Name => "zip-dl";
-        private IMessageManager messageManager { get; set; }
-        private IAgentConfig agentConfig { get; set; }
-        private ConcurrentDictionary<string, Stream> _streams = new ConcurrentDictionary<string, Stream>();
-        private ConcurrentDictionary<string, ServerDownloadJob> downloadJobs { get; set; }
+        private readonly IMessageManager _messageManager;
+        private readonly IAgentConfig _agentConfig;
+        private readonly ConcurrentDictionary<string, Stream> _streams = new();
+        private readonly ConcurrentDictionary<string, ServerDownloadJob> _downloadJobs = new();
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.agentConfig = config;
-            this.downloadJobs = new();
+            _messageManager = messageManager;
+            _agentConfig = config;
         }
-        long GetFolderSize(DirectoryInfo directoryInfo)
+
+        private static long GetFolderSize(DirectoryInfo directoryInfo)
         {
             long totalSize = 0;
-
-            // Get the size of all files in this directory and subdirectories
             FileInfo[] files = directoryInfo.GetFiles("*", SearchOption.AllDirectories);
 
             foreach (FileInfo file in files)
@@ -50,30 +65,26 @@ namespace Agent
             return totalSize;
         }
 
-        void DebugWriteLine(string message, string task_id)
-        {
-            if (agentConfig.debug)
-            {
-                messageManager.WriteLine(message,task_id,false);
-            }
-        }
-
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             Stream? createdStream = null;
             try
             {
-                ZipDlArgs? args = WireJson.Deserialize<ZipDlArgs>(job.task.parameters);
+                ZipDlArgs? args;
+                try
+                {
+                    args = WireJson.Deserialize<ZipDlArgs>(job.task.parameters);
+                }
+                catch (Exception e)
+                {
+                    _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                    return Task.CompletedTask;
+                }
+
                 if (args is null || string.IsNullOrEmpty(args.source))
                 {
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = "Invalid parameters.",
-                        completed = true,
-                        status = "error"
-                    });
-                    return;
+                    _messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_arguments");
+                    return Task.CompletedTask;
                 }
 
                 if (!string.IsNullOrEmpty(args.destination))
@@ -83,28 +94,15 @@ namespace Agent
 
                 if (!args.Validate())
                 {
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = "Destination path is required when write=true.",
-                        completed = true,
-                        status = "error"
-                    });
-                    return;
+                    _messageManager.WriteError(job.task.id, "Destination path is required when write=true.", "invalid_arguments");
+                    return Task.CompletedTask;
                 }
 
                 var dirInfo = new DirectoryInfo(args.source);
-
                 if (!dirInfo.Exists)
                 {
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = "Directory doesn't exist.",
-                        completed = true,
-                        status = "error"
-                    });
-                    return;
+                    _messageManager.WriteError(job.task.id, "Directory doesn't exist.", "not_found");
+                    return Task.CompletedTask;
                 }
 
                 long directorySize = GetFolderSize(dirInfo);
@@ -118,17 +116,14 @@ namespace Agent
                 {
                     if (directorySize > MaxInMemoryZipBytes && !args.force)
                     {
-                        messageManager.AddTaskResponse(new TaskResponse()
-                        {
-                            task_id = job.task.id,
-                            user_output = $"This zip is gonna be pretty big, the folder is ({directorySize}) bytes, consider specifying write=true to flush to disk first, or specify force=true to specify force it to be in memory",
-                            completed = true,
-                            status = "error"
-                        });
-                        return;
+                        _messageManager.WriteError(
+                            job.task.id,
+                            $"This zip is gonna be pretty big, the folder is ({directorySize}) bytes, consider specifying write=true to flush to disk first, or specify force=true to specify force it to be in memory",
+                            "size_limit_exceeded");
+                        return Task.CompletedTask;
                     }
 
-                    MemoryStream memStream = new MemoryStream();
+                    var memStream = new MemoryStream();
                     createdStream = memStream;
                     ZipFile.CreateFromDirectory(args.source, memStream, CompressionLevel.SmallestSize, false);
                 }
@@ -137,193 +132,211 @@ namespace Agent
                 {
                     createdStream.Dispose();
                     createdStream = null;
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = "Failed to register download stream.",
-                        completed = true,
-                        status = "error"
-                    });
-                    return;
+                    _messageManager.WriteError(job.task.id, "Failed to register download stream.", "zip_dl_error");
+                    return Task.CompletedTask;
                 }
 
                 long streamLength = createdStream.Length;
                 createdStream = null; // Ownership transferred to _streams
-                await StartSendFile(job, agentConfig.chunk_size, streamLength, dirInfo.Name);
+                StartSendFile(job, _agentConfig.chunk_size, streamLength, dirInfo.Name);
             }
             catch (Exception e)
             {
                 createdStream?.Dispose();
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = e.ToString(),
-                    completed = true,
-                    status = "error"
-                });
+                _messageManager.WriteError(job.task.id, e.Message, "zip_dl_error");
                 CompleteDownloadJob(job.task.id);
             }
-        }
-        private async Task StartSendFile(ServerJob server_job, int chunk_size, long stream_size, string file_name)
-        {
-            ServerDownloadJob job = new ServerDownloadJob(server_job, "", chunk_size);
 
-            job.total_chunks = GetTotalChunks(stream_size, chunk_size);
+            return Task.CompletedTask;
+        }
+
+        private void StartSendFile(ServerJob serverJob, int chunkSize, long streamSize, string fileName)
+        {
+            var job = new ServerDownloadJob(serverJob, $"{fileName}.zip", chunkSize)
+            {
+                host = Environment.MachineName,
+            };
+
+            job.total_chunks = GetTotalChunks(streamSize, chunkSize);
             if (job.total_chunks <= 0)
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Failed calculating number of chunks.",
-                    completed = true,
-                    status = "error"
-                });
+                _messageManager.WriteError(job.task.id, "Failed calculating number of chunks.", "zip_dl_error");
                 CompleteDownloadJob(job.task.id);
                 return;
             }
 
-            job.path = $"{file_name}.zip";
-            downloadJobs.GetOrAdd(job.task.id, job);
+            _downloadJobs.GetOrAdd(job.task.id, job);
 
-
-            messageManager.AddTaskResponse(new DownloadTaskResponse
+            _messageManager.AddTaskResponse(new DownloadTaskResponse
             {
-                user_output = string.Empty,
-                download = new DownloadTaskResponseData()
+                user_output = SerializeProgress(null, job.path, job.host, job.total_chunks, 0, "started"),
+                download = new DownloadTaskResponseData
                 {
                     total_chunks = job.total_chunks,
                     full_path = job.path,
                     chunk_num = 0,
                     chunk_data = string.Empty,
                     is_screenshot = false,
-                    host = Environment.MachineName,
+                    host = job.host,
                 },
                 status = "processed",
                 task_id = job.task.id,
                 completed = false,
-            }.ToJson());
+            });
         }
 
-        public async Task HandleNextMessage(ServerTaskingResponse response)
+        public Task HandleNextMessage(ServerTaskingResponse response)
         {
-            // Get the associated download job
             ServerDownloadJob? downloadJob = GetJob(response.task_id);
             if (downloadJob is null)
             {
-                messageManager.WriteLine("Failed to get download job.", response.task_id, true, "error");
-                return;
+                _messageManager.WriteError(response.task_id, "Failed to get download job.", "not_found");
+                return Task.CompletedTask;
             }
 
-            // Handle cancellation or server error
-            if (response.status != "success" || downloadJob.cancellationtokensource.IsCancellationRequested)
+            if (response.status != "success")
             {
-                string message = response.status != "success"
-                    ? "An error occurred while communicating with the server."
-                    : "Cancelled by user.";
-                messageManager.WriteLine(message, response.task_id, true, "error");
+                _messageManager.WriteError(response.task_id, "An error occurred while communicating with the server.", "server_error");
                 CompleteDownloadJob(response.task_id);
-                return;
+                return Task.CompletedTask;
             }
 
-            // Initialize file ID if not already set
+            if (downloadJob.cancellationtokensource.IsCancellationRequested)
+            {
+                ZipDlOutput cancelledPayload = CreateProgressOutput(
+                    downloadJob.file_id,
+                    downloadJob.path,
+                    downloadJob.host,
+                    downloadJob.total_chunks,
+                    downloadJob.chunk_num,
+                    "cancelled");
+                _messageManager.WriteJson(
+                    response.task_id,
+                    cancelledPayload,
+                    ZipDlOutputJsonContext.Default.ZipDlOutput,
+                    completed: true,
+                    status: "error");
+                CompleteDownloadJob(response.task_id);
+                return Task.CompletedTask;
+            }
+
             if (string.IsNullOrEmpty(downloadJob.file_id))
             {
                 downloadJob.file_id = response.file_id;
             }
 
-            // Increment the chunk number
             downloadJob.chunk_num++;
-
-            // Check if the job is completed
             bool isCompleted = downloadJob.chunk_num == downloadJob.total_chunks;
 
-            // Prepare the download response
+            if (!TryHandleNextChunk(downloadJob, out string chunk))
+            {
+                _messageManager.WriteError(
+                    response.task_id,
+                    string.IsNullOrEmpty(chunk) ? "Failed reading archive chunk." : chunk,
+                    "zip_dl_error");
+                CompleteDownloadJob(response.task_id);
+                return Task.CompletedTask;
+            }
+
             var downloadResponse = new DownloadTaskResponse
             {
                 task_id = response.task_id,
-                user_output = new DownloadJsonResponse
-                {
-                    currentChunk = downloadJob.chunk_num,
-                    totalChunks = downloadJob.total_chunks,
-                    file_id = downloadJob.file_id,
-                }.ToJson(),
+                user_output = SerializeProgress(
+                    downloadJob.file_id,
+                    downloadJob.path,
+                    downloadJob.host,
+                    downloadJob.total_chunks,
+                    downloadJob.chunk_num,
+                    isCompleted ? "completed" : "in_progress"),
                 download = new DownloadTaskResponseData
                 {
                     is_screenshot = false,
-                    host = string.Empty,
+                    host = downloadJob.host,
                     file_id = downloadJob.file_id,
                     full_path = downloadJob.path,
                     chunk_num = downloadJob.chunk_num,
+                    chunk_data = chunk,
                 },
                 status = isCompleted ? string.Empty : $"Processed {downloadJob.chunk_num}/{downloadJob.total_chunks}",
                 completed = isCompleted,
             };
 
-            // Handle the next chunk
-            if (TryHandleNextChunk(downloadJob, out var chunk))
-            {
-                downloadResponse.download.chunk_data = chunk;
-            }
-            else
-            {
-                downloadResponse.user_output = chunk; // This holds the error message
-                downloadResponse.status = "error";
-                downloadResponse.download.chunk_data = string.Empty;
-                downloadResponse.completed = true;
-            }
+            _messageManager.AddTaskResponse(downloadResponse);
 
-            // Add the response to the message manager
-            messageManager.AddTaskResponse(downloadResponse.ToJson());
-
-            // Complete the job if finished
             if (downloadResponse.completed)
             {
                 CompleteDownloadJob(response.task_id);
             }
+
+            return Task.CompletedTask;
         }
-        /// <summary>
-        /// Return the number of chunks required to download the file
-        /// </summary>
-        /// <param name="job">Download job that's being tracked</param>
-        private int GetTotalChunks(long size, int chunk_size)
+
+        private static ZipDlOutput CreateProgressOutput(
+            string? fileId,
+            string? path,
+            string? host,
+            int totalChunks,
+            int chunkNum,
+            string status)
         {
-            if (chunk_size <= 0)
+            return new ZipDlOutput
+            {
+                FileId = string.IsNullOrEmpty(fileId) ? null : fileId,
+                Path = string.IsNullOrEmpty(path) ? null : path,
+                Host = string.IsNullOrEmpty(host) ? null : host,
+                TotalChunks = totalChunks,
+                ChunkNum = chunkNum,
+                Status = status,
+            };
+        }
+
+        private static string SerializeProgress(
+            string? fileId,
+            string? path,
+            string? host,
+            int totalChunks,
+            int chunkNum,
+            string status)
+        {
+            return JsonSerializer.Serialize(
+                CreateProgressOutput(fileId, path, host, totalChunks, chunkNum, status),
+                ZipDlOutputJsonContext.Default.ZipDlOutput);
+        }
+
+        private static int GetTotalChunks(long size, int chunkSize)
+        {
+            if (chunkSize <= 0)
             {
                 return 0;
             }
 
             try
             {
-                return (int)Math.Ceiling((double)size / chunk_size);
+                return (int)Math.Ceiling((double)size / chunkSize);
             }
             catch
             {
                 return 0;
             }
         }
-        /// <summary>
-        /// Complete and remove the download job from our tracker
-        /// </summary>
-        /// <param name="task_id">The task ID of the download job to complete</param>
+
         public void CompleteDownloadJob(string task_id)
         {
-            downloadJobs.TryRemove(task_id, out _);
+            _downloadJobs.TryRemove(task_id, out _);
 
-            if (_streams.TryRemove(task_id, out var stream) && stream is not null)
+            if (_streams.TryRemove(task_id, out Stream? stream) && stream is not null)
             {
                 stream.Dispose();
             }
-            this.messageManager.CompleteJob(task_id);
+
+            _messageManager.CompleteJob(task_id);
         }
-        /// <summary>
-        /// Read the next chunk from the file
-        /// </summary>
-        /// <param name="job">Download job that's being tracked</param>
+
         public bool TryHandleNextChunk(ServerDownloadJob job, out string chunk)
         {
             chunk = string.Empty;
 
-            if (!_streams.TryGetValue(job.task.id, out var stream) || stream is null)
+            if (!_streams.TryGetValue(job.task.id, out Stream? stream) || stream is null)
             {
                 chunk = "No stream available.";
                 return false;
@@ -357,17 +370,14 @@ namespace Agent
             catch (Exception e)
             {
                 job.complete = true;
-                chunk = e.ToString();
+                chunk = e.Message;
                 return false;
             }
         }
-        /// <summary>
-        /// Get a download job by ID
-        /// </summary>
-        /// <param name="task_id">ID of the download job</param>
+
         public ServerDownloadJob? GetJob(string task_id)
         {
-            return downloadJobs.TryGetValue(task_id, out var job) ? job : null;
+            return _downloadJobs.TryGetValue(task_id, out ServerDownloadJob? job) ? job : null;
         }
     }
 }

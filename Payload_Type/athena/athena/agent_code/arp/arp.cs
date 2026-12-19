@@ -3,9 +3,33 @@ using Agent.Models;
 using Agent.Utilities;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
+    internal sealed class ArpEntryOutput
+    {
+        [JsonPropertyName("ip")]
+        public string Ip { get; set; } = string.Empty;
+
+        [JsonPropertyName("mac")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Mac { get; set; }
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        [JsonPropertyName("error")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ArpEntryOutput))]
+    internal partial class ArpJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private const int MacAddressByteLength = 6;
@@ -24,12 +48,13 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
+            IPNetwork ipnetwork;
             try
             {
                 Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                if (!args.TryGetValue("cidr", out var cidr) || !IPNetwork.TryParse(cidr, out var ipnetwork))
+                if (!args.TryGetValue("cidr", out var cidr) || !IPNetwork.TryParse(cidr, out var parsedNetwork) || parsedNetwork is null)
                 {
-                    messageManager.Write("Invalid or missing CIDR parameter.", job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, "Invalid or missing CIDR parameter.", "invalid_cidr");
                     return;
                 }
 
@@ -37,17 +62,32 @@ namespace Agent
                     !string.IsNullOrWhiteSpace(timeoutStr) &&
                     !int.TryParse(timeoutStr, out _))
                 {
-                    messageManager.Write("Invalid timeout parameter.", job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, "Invalid timeout parameter.", "invalid_timeout");
                     return;
                 }
 
-                System.Net.IPAddressCollection iac = ipnetwork.ListIPAddress();
-                await CheckStatusAsync(iac, job.task.id);
-                messageManager.Write("Finished Executing", job.task.id, true);
+                ipnetwork = parsedNetwork;
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, e.Message, "arp_error");
+                return;
+            }
+
+            try
+            {
+                System.Net.IPAddressCollection iac = ipnetwork.ListIPAddress();
+                await CheckStatusAsync(iac, job.task.id);
+                messageManager.WriteComplete(job.task.id);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new ErrorOutput { Error = e.ToString(), Code = "arp_error" },
+                    StructuredOutputJsonContext.Default.ErrorOutput,
+                    completed: true,
+                    status: "error");
             }
         }
 
@@ -57,7 +97,7 @@ namespace Agent
             return macString.ToUpper();
         }
 
-        private string ThreadedARPRequest(string ipString)
+        private ArpEntryOutput? ThreadedARPRequest(string ipString)
         {
             byte[] macAddr = new byte[MacAddressByteLength];
             uint macAddrLen = MacAddressByteLength;
@@ -66,7 +106,12 @@ namespace Agent
             {
                 if (!IPAddress.TryParse(ipString, out IPAddress? ipAddress))
                 {
-                    return $"{ipString} - Invalid";
+                    return new ArpEntryOutput
+                    {
+                        Ip = ipString,
+                        Status = "invalid",
+                        Error = "Invalid IP address",
+                    };
                 }
 
                 int result = SendARP(BitConverter.ToInt32(ipAddress.GetAddressBytes(), 0), 0, macAddr, ref macAddrLen);
@@ -75,16 +120,26 @@ namespace Agent
                     string macString = MacAddresstoString(macAddr);
                     if (macString != EmptyMacAddress)
                     {
-                        return $"{ipString} - {macString} - Alive";
+                        return new ArpEntryOutput
+                        {
+                            Ip = ipString,
+                            Mac = macString,
+                            Status = "alive",
+                        };
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                return $"{ipString} - Invalid";
+                return new ArpEntryOutput
+                {
+                    Ip = ipString,
+                    Status = "invalid",
+                    Error = ex.Message,
+                };
             }
 
-            return string.Empty;
+            return null;
         }
 
         private Task CheckStatusAsync(System.Net.IPAddressCollection ipList, string task_id)
@@ -93,10 +148,10 @@ namespace Agent
             {
                 Parallel.ForEach(ipList, ipAddress =>
                 {
-                    string response = ThreadedARPRequest(ipAddress.ToString());
-                    if (!string.IsNullOrEmpty(response))
+                    ArpEntryOutput? entry = ThreadedARPRequest(ipAddress.ToString());
+                    if (entry is not null)
                     {
-                        messageManager.WriteLine(response, task_id, false);
+                        messageManager.WriteNdJson(task_id, entry, ArpJsonContext.Default.ArpEntryOutput);
                     }
                 });
             });

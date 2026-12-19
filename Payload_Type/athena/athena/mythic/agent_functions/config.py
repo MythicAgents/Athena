@@ -100,6 +100,7 @@ class ConfigCommand(CommandBase):
     author = "@checkymander"
     argument_class = ConfigArguments
     attackmapping = ["T1029"]
+    browser_script = BrowserScript(script_name="config", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False

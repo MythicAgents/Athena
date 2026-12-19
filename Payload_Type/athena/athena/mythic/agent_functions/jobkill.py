@@ -37,6 +37,7 @@ class JobKillCommand(CommandBase):
     author = "@checkymander"
     argument_class = JobKillArguments
     attackmapping = ["T1059"]
+    browser_script = BrowserScript(script_name="jobkill", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False

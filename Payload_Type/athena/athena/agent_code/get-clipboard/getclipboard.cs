@@ -1,9 +1,8 @@
 ﻿using Agent.Interfaces;
 using System.Text;
-using System.ComponentModel;
+using System.Text.Json.Serialization;
 using System.Runtime.InteropServices;
 using Agent.Models;
-using Agent.Utilities;
 
 namespace Agent
 {
@@ -156,6 +155,21 @@ namespace Agent
         [DllImport("/System/Library/Frameworks/AppKit.framework/AppKit")]
         static extern IntPtr sel_registerName(string selectorName);
     }
+    internal sealed class ClipboardOutput
+    {
+        [JsonPropertyName("text")]
+        public string Text { get; set; } = string.Empty;
+
+        [JsonPropertyName("has_content")]
+        public bool HasContent { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(ClipboardOutput))]
+    internal partial class ClipboardOutputJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "get-clipboard";
@@ -168,34 +182,46 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
             try
             {
                 if (OperatingSystem.IsMacOS())
                 {
-                    messageManager.Write(OsxClipboard.GetText(), job.task.id, true);
+                    WriteClipboardResult(job.task.id, OsxClipboard.GetText());
                 }
                 else if (OperatingSystem.IsWindows())
                 {
                     if (WindowsClipboard.TryGetText(out var text, out var error))
                     {
-                        messageManager.Write(text ?? string.Empty, job.task.id, true);
+                        WriteClipboardResult(job.task.id, text);
                     }
                     else
                     {
-                        messageManager.Write(error, job.task.id, true, "error");
+                        messageManager.WriteError(job.task.id, error, "clipboard_open_failed");
                     }
                 }
                 else
                 {
-                    messageManager.Write("Not implemented on this OS yet.", job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, "Not implemented on this OS yet.", "unsupported_os");
                 }
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
-                return;
+                string message = string.IsNullOrWhiteSpace(e.Message) ? e.ToString() : e.Message;
+                messageManager.WriteError(job.task.id, message, "clipboard_error");
             }
+        }
+
+        private void WriteClipboardResult(string taskId, string? text)
+        {
+            string content = text ?? string.Empty;
+            messageManager.WriteJson(
+                taskId,
+                new ClipboardOutput
+                {
+                    Text = content,
+                    HasContent = !string.IsNullOrEmpty(content),
+                },
+                ClipboardOutputJsonContext.Default.ClipboardOutput);
         }
     }
 }

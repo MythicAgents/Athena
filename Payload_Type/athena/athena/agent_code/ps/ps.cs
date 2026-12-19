@@ -1,19 +1,65 @@
 ﻿using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
-using Agent.Utilities;
 
 namespace Agent
 {
+    internal sealed class PsProcessOutput
+    {
+        [JsonPropertyName("process_id")]
+        public int ProcessId { get; set; }
+
+        [JsonPropertyName("parent_process_id")]
+        public int ParentProcessId { get; set; }
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("architecture")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Architecture { get; set; }
+
+        [JsonPropertyName("user")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? User { get; set; }
+
+        [JsonPropertyName("bin_path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? BinPath { get; set; }
+
+        [JsonPropertyName("command_line")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? CommandLine { get; set; }
+
+        [JsonPropertyName("start_time")]
+        public long StartTime { get; set; }
+
+        [JsonPropertyName("description")]
+        public string Description { get; set; } = string.Empty;
+
+        [JsonPropertyName("signer")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Signer { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(List<PsProcessOutput>))]
+    internal partial class PsJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "ps";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            _messageManager = messageManager;
         }
+
         public Task Execute(ServerJob job)
         {
             try
@@ -24,57 +70,69 @@ namespace Agent
                 {
                     if (!ProcessHelper.TryGetProcessesWithParent(out processes, out string error))
                     {
-                        messageManager.AddTaskResponse(new ProcessTaskResponse
-                        {
-                            task_id = job.task.id,
-                            completed = true,
-                            status = "error",
-                            user_output = error,
-                            processes = processes
-                        });
+                        _messageManager.WriteError(job.task.id, error, "ps_error");
                         return Task.CompletedTask;
                     }
                 }
                 else
                 {
-                    processes.AddRange(convertProcessToServerProcess(Process.GetProcesses()));
+                    processes.AddRange(ConvertProcessToServerProcess(Process.GetProcesses()));
                 }
 
-                messageManager.AddTaskResponse(new ProcessTaskResponse
+                string serialized = JsonSerializer.Serialize(
+                    MapProcessOutputs(processes),
+                    PsJsonContext.Default.ListPsProcessOutput);
+
+                _messageManager.AddTaskResponse(new ProcessTaskResponse
                 {
                     task_id = job.task.id,
                     completed = true,
-                    user_output = "Finished, check process browser for output",
-                    processes = processes
+                    user_output = serialized,
+                    processes = processes,
                 });
-
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new ProcessTaskResponse
-                {
-                    task_id = job.task.id,
-                    completed = true,
-                    status = "error",
-                    user_output = e.ToString(),
-                    processes = new List<ServerProcessInfo>()
-                });
+                _messageManager.WriteError(job.task.id, e.Message, "ps_error");
             }
 
             return Task.CompletedTask;
         }
 
-        private List<ServerProcessInfo> convertProcessToServerProcess(Process[] procs)
+        private static List<PsProcessOutput> MapProcessOutputs(List<ServerProcessInfo> processes)
         {
-            List<ServerProcessInfo> processes = new List<ServerProcessInfo>();
+            var result = new List<PsProcessOutput>(processes.Count);
+            foreach (ServerProcessInfo proc in processes)
+            {
+                result.Add(new PsProcessOutput
+                {
+                    ProcessId = proc.process_id,
+                    ParentProcessId = proc.parent_process_id,
+                    Name = proc.name ?? string.Empty,
+                    Architecture = proc.architecture,
+                    User = proc.user,
+                    BinPath = proc.bin_path,
+                    CommandLine = proc.command_line,
+                    StartTime = proc.start_time,
+                    Description = proc.description ?? string.Empty,
+                    Signer = proc.signer,
+                });
+            }
 
-            foreach (var proc in procs)
+            return result;
+        }
+
+        private static List<ServerProcessInfo> ConvertProcessToServerProcess(Process[] procs)
+        {
+            var processes = new List<ServerProcessInfo>(procs.Length);
+
+            foreach (Process proc in procs)
             {
                 using (proc)
                 {
                     try
                     {
-                        processes.Add(new ServerProcessInfo()
+                        processes.Add(new ServerProcessInfo
                         {
                             process_id = proc.Id,
                             name = proc.ProcessName,
@@ -85,7 +143,7 @@ namespace Agent
                     }
                     catch
                     {
-                        processes.Add(new ServerProcessInfo()
+                        processes.Add(new ServerProcessInfo
                         {
                             process_id = proc.Id,
                             name = proc.ProcessName,

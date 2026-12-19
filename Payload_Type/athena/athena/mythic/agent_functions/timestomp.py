@@ -46,6 +46,7 @@ class TimestompCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = TimestompArguments
+    browser_script = BrowserScript(script_name="timestomp", author="@checkymander")
     attackmapping = ["T1070.006"]
     attributes = CommandAttributes()
 

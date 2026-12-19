@@ -3,69 +3,56 @@ using System.Collections.Generic;
 
 namespace Agent
 {
-    class Config
+    internal sealed class Config
     {
-        public static List<string> folders = new List<string>();
-        public static string targetPath;
-        public static string targetIcon;
-        public static string targetFilename;
-        public static string targetLocation;
-        public static string banner = @"";
-        public static string task_id = "";
+        public string TargetPath { get; init; } = string.Empty;
+        public string TargetIcon { get; init; } = string.Empty;
+        public string TargetFilename { get; init; } = string.Empty;
+        public string TargetLocation { get; init; } = string.Empty;
+        public string TaskId { get; init; } = string.Empty;
 
-
-
-        public static void WalkDirectoryTree(string root)
+        public static bool TryWalkDirectoryTree(
+            string root,
+            out List<string> folders,
+            Action<string, string>? onDirectoryError = null)
         {
-            Stack<string> dirs = new Stack<string>();
-
-            Plugin.messageManager.Write("[*] Walking directory tree for: " + root, task_id, false);
-            
-            if (!System.IO.Directory.Exists(root))
+            folders = new List<string>();
+            if (!Directory.Exists(root))
             {
-                Plugin.messageManager.Write("[!] Error, folder does not exist", task_id, true, "error");
-                return;
+                return false;
             }
+
+            Stack<string> dirs = new Stack<string>();
             dirs.Push(root);
             folders.Add(root);
 
             while (dirs.Count > 0)
             {
-
                 string currentDir = dirs.Pop();
                 string[] subDirs;
                 try
                 {
-                    subDirs = System.IO.Directory.GetDirectories(currentDir);
+                    subDirs = Directory.GetDirectories(currentDir);
                 }
-                // An UnauthorizedAccessException exception will be thrown if we do not have
-                // discovery permission on a folder or file. It may or may not be acceptable
-                // to ignore the exception and continue enumerating the remaining files and
-                // folders. It is also possible (but unlikely) that a DirectoryNotFound exception
-                // will be raised. This will happen if currentDir has been deleted by
-                // another application or thread after our call to Directory.Exists. The
-                // choice of which exceptions to catch depends entirely on the specific task
-                // you are intending to perform and also on how much you know with certainty
-                // about the systems on which this code will run.
                 catch (UnauthorizedAccessException e)
                 {
-                    Plugin.messageManager.Write(e.ToString(), task_id, false);
+                    onDirectoryError?.Invoke(currentDir, e.Message);
                     continue;
                 }
-                catch (System.IO.DirectoryNotFoundException e)
+                catch (DirectoryNotFoundException e)
                 {
-                    Plugin.messageManager.Write(e.ToString(), task_id, false);
+                    onDirectoryError?.Invoke(currentDir, e.Message);
                     continue;
                 }
 
-                // Push the subdirectories onto the stack for traversal.
-                // This could also be done before handing the files.
                 foreach (string str in subDirs)
                 {
                     dirs.Push(str);
                     folders.Add(str);
                 }
             }
+
+            return true;
         }
     }
 }

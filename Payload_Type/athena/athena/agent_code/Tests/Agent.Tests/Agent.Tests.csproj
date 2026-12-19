@@ -54,6 +54,7 @@
     <ProjectReference Include="..\..\drives\drives.csproj" />
     <ProjectReference Include="..\..\ds\ds.csproj" />
     <ProjectReference Include="..\..\echo\echo.csproj" />
+    <ProjectReference Include="..\..\entitlements\entitlements.csproj" />
     <ProjectReference Include="..\..\env\env.csproj" />
     <ProjectReference Include="..\..\execute-assembly\execute-assembly.csproj" />
     <ProjectReference Include="..\..\execute-module\execute-module.csproj" />
@@ -67,9 +68,12 @@
     <ProjectReference Include="..\..\hostname\hostname.csproj" />
     <ProjectReference Include="..\..\http-server\http-server.csproj" />
     <ProjectReference Include="..\..\ifconfig\ifconfig.csproj" />
+    <ProjectReference Include="..\..\inject-shellcode-linux\inject-shellcode-linux.csproj" />
     <ProjectReference Include="..\..\inject-shellcode\inject-shellcode.csproj" />
     <ProjectReference Include="..\..\jobkill\jobkill.csproj" />
     <ProjectReference Include="..\..\jobs\jobs.csproj" />
+    <ProjectReference Include="..\..\jxa\jxa.csproj" />
+    <ProjectReference Include="..\..\keychain\keychain.csproj" />
     <ProjectReference Include="..\..\keylogger\keylogger.csproj" />
     <ProjectReference Include="..\..\kill\kill.csproj" />
     <ProjectReference Include="..\..\lnk\lnk.csproj" />

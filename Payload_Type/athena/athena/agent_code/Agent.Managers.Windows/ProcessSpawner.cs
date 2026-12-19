@@ -14,24 +14,20 @@ namespace Agent.Utilities
         private const int Utf16CharByteSize = 2;
 
         private readonly IMessageManager messageManager;
+        private readonly ILogger logger;
         private readonly ConcurrentDictionary<string, SafeProcessHandle> processes = new();
 
-        public ProcessSpawner(IMessageManager messageManager)
+        public ProcessSpawner(IMessageManager messageManager, ILogger logger)
         {
             this.messageManager = messageManager;
+            this.logger = logger;
         }
 
         public Task<bool> Spawn(SpawnOptions opts)
         {
             if (!TryCreateProcess(opts, out Native.PROCESS_INFORMATION pInfo, out var hStdOutRead, out var hStdOutWrite))
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = opts.task_id,
-                    user_output = $"Failed to spawn process {Marshal.GetLastWin32Error()}",
-                    completed = true,
-                    status = "error"
-                });
+                logger?.Debug($"Failed to spawn process {Marshal.GetLastWin32Error()}");
                 return Task.FromResult(false);
             }
 
@@ -54,7 +50,7 @@ namespace Agent.Utilities
                 var spoofStatus = TrySpoofCommandLine(pInfo, opts);
                 if (spoofStatus != Native.NTSTATUS.Success)
                 {
-                    messageManager.WriteLine($"[SpoofCommandLine] Failed with status 0x{(uint)spoofStatus:X8}", opts.task_id, false, "error");
+                    logger?.Debug($"[SpoofCommandLine] Failed with status 0x{(uint)spoofStatus:X8}");
                 }
             }
 
@@ -65,7 +61,7 @@ namespace Agent.Utilities
                 Native.ResumeThread(pInfo.hThread);
             }
 
-            messageManager.WriteLine($"Process Started with ID: {pInfo.dwProcessId}", opts.task_id, false);
+            logger?.Debug($"Process Started with ID: {pInfo.dwProcessId}");
             if (!opts.output)
             {
                 CleanUp(hStdOutRead, hStdOutWrite, pInfo);
@@ -126,11 +122,8 @@ namespace Agent.Utilities
 
             if (originalCommandLength <= 0 || procParams.CommandLine.buffer == IntPtr.Zero || cmdLineLength > originalCommandLength)
             {
-                messageManager.WriteLine(
-                    $"[SpoofCommandLine] Real command line length ({cmdLineLength} bytes) exceeds spoofed command line buffer length ({originalCommandLength} bytes).",
-                    opts.task_id,
-                    false,
-                    "error");
+                logger?.Debug(
+                    $"[SpoofCommandLine] Real command line length ({cmdLineLength} bytes) exceeds spoofed command line buffer length ({originalCommandLength} bytes).");
                 return Native.NTSTATUS.Error;
             }
 
@@ -169,7 +162,7 @@ namespace Agent.Utilities
                 }
 
                 string? unicodeString = Marshal.PtrToStringUni(realCommandAddr);
-                messageManager.WriteLine($"[RealCommandLine] {unicodeString}", opts.task_id, false);
+                logger?.Debug($"[RealCommandLine] {unicodeString}");
                 return ntstatus;
             }
             finally
@@ -218,19 +211,19 @@ namespace Agent.Utilities
             }
         }
 
-        private bool TryCreateNamedPipe(string task_id, ref Native.SECURITY_ATTRIBUTES saHandles, out IntPtr shStdOutRead, out IntPtr shStdOutWrite)
+        private bool TryCreateNamedPipe(ref Native.SECURITY_ATTRIBUTES saHandles, out IntPtr shStdOutRead, out IntPtr shStdOutWrite)
         {
             if (!Native.CreatePipe(out shStdOutRead, out shStdOutWrite, ref saHandles, 0))
             {
                 shStdOutRead = IntPtr.Zero;
                 shStdOutWrite = IntPtr.Zero;
-                messageManager.WriteLine($"[CreatePipe] {Marshal.GetLastPInvokeErrorMessage()}", task_id, true, "error");
+                logger?.Debug($"[CreatePipe] {Marshal.GetLastPInvokeErrorMessage()}");
                 return false;
             }
 
             if (!Native.SetHandleInformation(shStdOutRead, Native.HANDLE_FLAGS.INHERIT, 0))
             {
-                messageManager.WriteLine($"[SetHandleInformation] {Marshal.GetLastPInvokeErrorMessage()}", task_id, true, "error");
+                logger?.Debug($"[SetHandleInformation] {Marshal.GetLastPInvokeErrorMessage()}");
                 Native.CloseHandle(shStdOutRead);
                 Native.CloseHandle(shStdOutWrite);
                 shStdOutRead = IntPtr.Zero;
@@ -267,9 +260,9 @@ namespace Agent.Utilities
             {
                 if (opts.output)
                 {
-                    if (!TryCreateNamedPipe(opts.task_id, ref saHandles, out hStdOutRead, out hStdOutWrite))
+                    if (!TryCreateNamedPipe(ref saHandles, out hStdOutRead, out hStdOutWrite))
                     {
-                        this.messageManager.WriteLine($"[Named Pipe Creation] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                        logger?.Debug($"[Named Pipe Creation] {Marshal.GetLastPInvokeErrorMessage()}");
                         return false;
                     }
 
@@ -301,23 +294,23 @@ namespace Agent.Utilities
                 if (string.IsNullOrEmpty(opts.spoofedcommandline))
                 {
                     cmdLine = opts.commandline;
-                    messageManager.WriteLine($"[Real CommandLine] {cmdLine}", opts.task_id, false);
+                    logger?.Debug($"[Real CommandLine] {cmdLine}");
                 }
                 else
                 {
                     cmdLine = opts.spoofedcommandline;
-                    messageManager.WriteLine($"[Spoofed CommandLine] {cmdLine}", opts.task_id, false);
+                    logger?.Debug($"[Spoofed CommandLine] {cmdLine}");
                 }
 
                 Native.CreateProcessFlags flags;
                 if (opts.suspended || !string.IsNullOrEmpty(opts.spoofedcommandline))
                 {
-                    messageManager.WriteLine("Starting Process Suspended", opts.task_id, false);
+                    logger?.Debug("Starting Process Suspended");
                     flags = Native.CreateProcessFlags.CREATE_SUSPENDED | Native.CreateProcessFlags.EXTENDED_STARTUPINFO_PRESENT | Native.CreateProcessFlags.CREATE_NEW_CONSOLE;
                 }
                 else
                 {
-                    messageManager.WriteLine("Starting Process", opts.task_id, false);
+                    logger?.Debug("Starting Process");
                     flags = Native.CreateProcessFlags.EXTENDED_STARTUPINFO_PRESENT | Native.CreateProcessFlags.CREATE_NEW_CONSOLE;
                 }
 
@@ -325,12 +318,12 @@ namespace Agent.Utilities
 
                 if (!result)
                 {
-                    messageManager.WriteLine($"[Create Process] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                    logger?.Debug($"[Create Process] {Marshal.GetLastPInvokeErrorMessage()}");
                 }
             }
             catch (Exception ex)
             {
-                messageManager.WriteLine($"[Create Process] {ex.Message}", opts.task_id, true, "error");
+                logger?.Debug($"[Create Process] {ex.Message}");
                 pi = new Native.PROCESS_INFORMATION();
                 result = false;
             }
@@ -389,7 +382,7 @@ namespace Agent.Utilities
                 {
                     if (hStdOutRead == IntPtr.Zero)
                     {
-                        messageManager.Write(string.Empty, task_id, true);
+                        messageManager.WriteComplete(task_id);
                         return;
                     }
 
@@ -401,14 +394,17 @@ namespace Agent.Utilities
                     int bytesRead;
                     while ((bytesRead = await reader.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0)
                     {
-                        messageManager.Write(new string(buf, 0, bytesRead), task_id, false);
+                        messageManager.WriteNdJson(
+                            task_id,
+                            new StreamOutputChunk { Stream = "stdout", Text = new string(buf, 0, bytesRead) },
+                            StructuredOutputJsonContext.Default.StreamOutputChunk);
                     }
 
-                    messageManager.Write(string.Empty, task_id, true);
+                    messageManager.WriteComplete(task_id);
                 }
                 catch (Exception ex)
                 {
-                    messageManager.Write($"Error reading from process output: {ex.Message}", task_id, true, "error");
+                    messageManager.WriteNdJsonError(task_id, ex.Message, "process_output_error", completed: true);
                 }
                 finally
                 {
@@ -452,7 +448,7 @@ namespace Agent.Utilities
             var success = Native.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref lpSize);
             if (success || lpSize == IntPtr.Zero)
             {
-                messageManager.WriteLine($"[InitializeProcThreadAttributeList] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                logger?.Debug($"[InitializeProcThreadAttributeList] {Marshal.GetLastPInvokeErrorMessage()}");
                 return false;
             }
 
@@ -460,7 +456,7 @@ namespace Agent.Utilities
             success = Native.InitializeProcThreadAttributeList(siEx.lpAttributeList, 1, 0, ref lpSize);
             if (!success)
             {
-                messageManager.WriteLine($"[InitializeProcThreadAttributeList2] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                logger?.Debug($"[InitializeProcThreadAttributeList2] {Marshal.GetLastPInvokeErrorMessage()}");
                 return false;
             }
             attributeListInitialized = true;
@@ -469,7 +465,7 @@ namespace Agent.Utilities
             parentHandle = Native.OpenProcess(Native.ProcessAccessFlags.CreateProcess | Native.ProcessAccessFlags.DuplicateHandle, false, opts.parent);
             if (parentHandle == IntPtr.Zero)
             {
-                messageManager.WriteLine($"[OpenProcess] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                logger?.Debug($"[OpenProcess] {Marshal.GetLastPInvokeErrorMessage()}");
                 return false;
             }
 
@@ -488,7 +484,7 @@ namespace Agent.Utilities
 
             if (!success)
             {
-                messageManager.WriteLine($"[UpdateProcThreadAttribute] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                logger?.Debug($"[UpdateProcThreadAttribute] {Marshal.GetLastPInvokeErrorMessage()}");
                 return false;
             }
 
@@ -499,7 +495,7 @@ namespace Agent.Utilities
                 IntPtr hNewParent = Native.OpenProcess(Native.ProcessAccessFlags.DuplicateHandle, true, opts.parent);
                 if (hNewParent == IntPtr.Zero)
                 {
-                    messageManager.WriteLine($"[OpenProcess] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                    logger?.Debug($"[OpenProcess] {Marshal.GetLastPInvokeErrorMessage()}");
                     return false;
                 }
 
@@ -511,7 +507,7 @@ namespace Agent.Utilities
 
                     if (!success)
                     {
-                        messageManager.WriteLine($"[DuplicateHandle] {Marshal.GetLastPInvokeErrorMessage()}", opts.task_id, true, "error");
+                        logger?.Debug($"[DuplicateHandle] {Marshal.GetLastPInvokeErrorMessage()}");
                         return false;
                     }
                 }

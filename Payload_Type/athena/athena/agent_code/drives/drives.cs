@@ -1,95 +1,99 @@
-﻿using Agent.Interfaces;
-using System.Text.Json;
+﻿using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
-using System.Text;
 
 namespace Agent
 {
-    public class DriveObject
+    internal sealed class DriveOutput
     {
-        public string DriveName { get; set; } = string.Empty;
-        public string DriveType { get; set; } = string.Empty;
-        public long FreeSpace { get; set; }
-        public long TotalSpace { get; set; }
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("type")]
+        public string Type { get; set; } = string.Empty;
+
+        [JsonPropertyName("label")]
+        public string Label { get; set; } = string.Empty;
+
+        [JsonPropertyName("format")]
+        public string Format { get; set; } = string.Empty;
+
+        [JsonPropertyName("free_bytes")]
+        public long FreeBytes { get; set; }
+
+        [JsonPropertyName("total_bytes")]
+        public long TotalBytes { get; set; }
+
+        [JsonPropertyName("is_ready")]
+        public bool IsReady { get; set; }
     }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(List<DriveOutput>))]
+    internal partial class DrivesJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "drives";
-        private IMessageManager messageManager { get; set; }
-        private ILogger logger { get; set; }
-        private IAgentConfig config { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.logger = logger;
-            this.config = config;
+            _messageManager = messageManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             try
             {
-                string output = String.Empty;
-                if (this.config.prettyOutput)
+                DriveInfo[] drives = DriveInfo.GetDrives();
+                var output = new List<DriveOutput>(drives.Length);
+
+                foreach (DriveInfo drive in drives)
                 {
-                    output = getJsonOutput(DriveInfo.GetDrives());
+                    output.Add(MapDrive(drive));
                 }
-                else
-                {
-                    output = getBasicOutput(DriveInfo.GetDrives());
-                }
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = output,
-                    completed = true
-                });
+
+                _messageManager.WriteJson(job.task.id, output, DrivesJsonContext.Default.ListDriveOutput);
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = e.ToString(),
-                    completed = true
-                });
+                _messageManager.WriteError(job.task.id, e.Message, "drives_error");
             }
+
+            return Task.CompletedTask;
         }
 
-        private string getBasicOutput(DriveInfo[] drives)
+        private static DriveOutput MapDrive(DriveInfo drive)
         {
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("Name\t\t\t\tType\t\t\t\tFree Space\t\t\t\t TotalSize");
-            foreach (var drive in drives)
+            bool isReady = drive.IsReady;
+            var item = new DriveOutput
             {
-                sb.AppendLine(drive.Name + "\t\t\t\t" + drive.DriveType + "\t\t\t\t" + (drive.TotalFreeSpace / 1000000000).ToString() + "\t\t\t\t" + (drive.TotalSize / 1000000000).ToString());
-            }
-            return sb.ToString();
-        }
+                Name = drive.Name,
+                Type = drive.DriveType.ToString(),
+                IsReady = isReady,
+            };
 
-        private string getJsonOutput(DriveInfo[] drives)
-        {
-            List<DriveObject> driveOutput = new List<DriveObject>();
-
-            foreach (var drive in drives)
+            if (!isReady)
             {
-                try
-                {
-                    driveOutput.Add(new DriveObject()
-                    {
-                        DriveName = drive.Name,
-                        DriveType = drive.DriveType.ToString(),
-                        FreeSpace = drive.TotalFreeSpace / 1000000000,
-                        TotalSpace = drive.TotalSize / 1000000000
-                    });
-                }
-                catch
-                {
-
-                }
+                return item;
             }
 
-            return WireJson.Serialize(driveOutput);
+            try
+            {
+                item.Label = drive.VolumeLabel ?? string.Empty;
+                item.Format = drive.DriveFormat ?? string.Empty;
+                item.FreeBytes = drive.TotalFreeSpace;
+                item.TotalBytes = drive.TotalSize;
+            }
+            catch
+            {
+                item.IsReady = false;
+            }
+
+            return item;
         }
     }
 }

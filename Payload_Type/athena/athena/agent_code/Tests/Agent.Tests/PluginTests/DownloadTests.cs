@@ -58,6 +58,15 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(response.download);
                 Assert.AreEqual(fullPath, response.download.full_path);
                 Assert.AreEqual(1, response.download.total_chunks);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(fullPath, root.GetProperty("path").GetString());
+                Assert.AreEqual(Dns.GetHostName(), root.GetProperty("host").GetString());
+                Assert.AreEqual(1, root.GetProperty("total_chunks").GetInt32());
+                Assert.AreEqual(0, root.GetProperty("chunk_num").GetInt32());
+                Assert.AreEqual("started", root.GetProperty("status").GetString());
+                Assert.IsFalse(root.TryGetProperty("file_id", out _));
             }
             finally
             {
@@ -100,6 +109,10 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual("processed", response.status);
                 Assert.IsNotNull(response.download);
                 Assert.AreEqual(fileName, response.download.full_path);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual(fileName, doc.RootElement.GetProperty("path").GetString());
+                Assert.AreEqual("started", doc.RootElement.GetProperty("status").GetString());
             }
             finally
             {
@@ -156,11 +169,22 @@ namespace Agent.Tests.PluginTests
                     Assert.AreEqual("file-abc", lastResponse.download.file_id);
                     Assert.IsFalse(string.IsNullOrEmpty(lastResponse.download.chunk_data));
 
+                    using JsonDocument progressDoc = JsonDocument.Parse(lastResponse.user_output);
+                    JsonElement progressRoot = progressDoc.RootElement;
+                    Assert.AreEqual("file-abc", progressRoot.GetProperty("file_id").GetString());
+                    Assert.AreEqual(chunkIndex, progressRoot.GetProperty("chunk_num").GetInt32());
+                    Assert.AreEqual(init.download.total_chunks, progressRoot.GetProperty("total_chunks").GetInt32());
+
                     reassembled.AddRange(Misc.Base64DecodeToByteArray(lastResponse.download.chunk_data));
 
                     if (chunkIndex < init.download.total_chunks)
                     {
                         Assert.IsFalse(lastResponse.completed);
+                        Assert.AreEqual("in_progress", progressRoot.GetProperty("status").GetString());
+                    }
+                    else
+                    {
+                        Assert.AreEqual("completed", progressRoot.GetProperty("status").GetString());
                     }
                 }
 
@@ -219,6 +243,12 @@ namespace Agent.Tests.PluginTests
                 byte[] decoded = Misc.Base64DecodeToByteArray(chunk.download.chunk_data);
                 Assert.AreEqual(fileSize, decoded.Length);
                 Assert.AreEqual(ComputeSha256Hex(filePath), ComputeSha256Hex(decoded));
+
+                using JsonDocument doc = JsonDocument.Parse(chunk.user_output);
+                Assert.AreEqual("file-single", doc.RootElement.GetProperty("file_id").GetString());
+                Assert.AreEqual("completed", doc.RootElement.GetProperty("status").GetString());
+                Assert.AreEqual(1, doc.RootElement.GetProperty("chunk_num").GetInt32());
+                Assert.AreEqual(1, doc.RootElement.GetProperty("total_chunks").GetInt32());
             }
             finally
             {
@@ -260,7 +290,9 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(errorResponse);
                 Assert.AreEqual("error", errorResponse.status);
                 Assert.IsTrue(errorResponse.completed);
-                Assert.AreEqual("An error occurred while communicating with the server.", errorResponse.user_output);
+                using JsonDocument doc = JsonDocument.Parse(errorResponse.user_output);
+                Assert.AreEqual("An error occurred while communicating with the server.", doc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("server_error", doc.RootElement.GetProperty("code").GetString());
             }
             finally
             {
@@ -303,7 +335,11 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(cancelResponse);
                 Assert.AreEqual("error", cancelResponse.status);
                 Assert.IsTrue(cancelResponse.completed);
-                Assert.AreEqual("Cancelled by user.", cancelResponse.user_output);
+                using JsonDocument doc = JsonDocument.Parse(cancelResponse.user_output);
+                Assert.AreEqual("cancelled", doc.RootElement.GetProperty("status").GetString());
+                Assert.AreEqual(filePath, doc.RootElement.GetProperty("path").GetString());
+                Assert.AreEqual(0, doc.RootElement.GetProperty("chunk_num").GetInt32());
+                Assert.AreEqual(1, doc.RootElement.GetProperty("total_chunks").GetInt32());
             }
             finally
             {
@@ -327,13 +363,15 @@ namespace Agent.Tests.PluginTests
 
             // Act
             await plugin.Execute(job);
-            DownloadTaskResponse? response = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
+            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
             Assert.IsNotNull(response);
             Assert.AreEqual("error", response.status);
             Assert.IsTrue(response.completed);
-            StringAssert.Contains(response.user_output, "File doesn't exist:");
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            StringAssert.Contains(doc.RootElement.GetProperty("error").GetString(), "File doesn't exist:");
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -355,7 +393,9 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(response);
             Assert.AreEqual("error", response.status);
             Assert.IsTrue(response.completed);
-            Assert.AreEqual("Failed to get download job.", response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("Failed to get download job.", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]

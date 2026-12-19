@@ -20,7 +20,7 @@ class DrivesCommand(CommandBase):
     author = "@tr41nwr3ck"
     attackmapping = ["T1083", "T1082"]
     argument_class = DrivesArguments
-    browser_script = BrowserScript(script_name="drives", author="@tr41nwr3ck")
+    browser_script = BrowserScript(script_name="drives", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

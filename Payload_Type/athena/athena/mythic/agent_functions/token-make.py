@@ -143,6 +143,7 @@ class TokenMakeCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = TokenMakeArguments
+    browser_script = BrowserScript(script_name="token", author="@checkymander")
     attackmapping = ["T1134.003"]
     attributes = CommandAttributes(
         load_only=True,

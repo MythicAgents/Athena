@@ -145,6 +145,7 @@ class CoffCommand(CommandBase):
     author = "@checkymander & @scottctaylor12"
     argument_class = CoffArguments
     attackmapping = ["T1620"]
+    browser_script = BrowserScript(script_name="coff", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False,

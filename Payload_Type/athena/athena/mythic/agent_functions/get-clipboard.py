@@ -20,6 +20,7 @@ class GetClipboardCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1115"]
     argument_class = GetClipboardArguments
+    browser_script = BrowserScript(script_name="get-clipboard", author="@checkymander")
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows, SupportedOS.MacOS]
     )

@@ -54,6 +54,7 @@ class MkdirCommand(CommandBase):
     author = "@checkymander"
     argument_class = MkdirArguments
     attackmapping = []
+    browser_script = BrowserScript(script_name="mkdir", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

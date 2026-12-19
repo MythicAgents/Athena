@@ -1,48 +1,59 @@
-﻿using Agent.Interfaces;
+﻿using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
-using System;
-using System.Collections.Concurrent;
-using System.Text.Json;
-using System.Security.Principal;
-using System.Globalization;
-using System.Security.Cryptography;
-using System.IO;
 
 namespace Agent
 {
-    public class DownloadJsonResponse
+    internal sealed class DownloadOutput
     {
-        public int currentChunk { get; set; }
-        public int totalChunks { get; set; }
-        public string file_id { get; set; } = string.Empty;
+        [JsonPropertyName("file_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? FileId { get; set; }
 
-        public string ToJson()
-        {
-            return WireJson.Serialize(this);
-        }
+        [JsonPropertyName("path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Path { get; set; }
+
+        [JsonPropertyName("host")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Host { get; set; }
+
+        [JsonPropertyName("total_chunks")]
+        public int TotalChunks { get; set; }
+
+        [JsonPropertyName("chunk_num")]
+        public int ChunkNum { get; set; }
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
     }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(DownloadOutput))]
+    internal partial class DownloadOutputJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IFilePlugin
     {
         public string Name => "download";
         private const int StatusBarWidth = 50;
-        private IMessageManager messageManager { get; set; }
-        private ILogger logger { get; set; }
-        private ITokenManager tokenManager { get; set; }
-        private IAgentConfig config { get; set; }
-        private ConcurrentDictionary<string, ServerDownloadJob> downloadJobs { get; set; }
-        private ConcurrentDictionary<string, FileStream> _streams { get; set; }
+        private readonly IMessageManager _messageManager;
+        private readonly IAgentConfig _config;
+        private readonly ConcurrentDictionary<string, ServerDownloadJob> _downloadJobs = new();
+        private readonly ConcurrentDictionary<string, FileStream> _streams = new();
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.logger = logger;
-            this.downloadJobs = new ConcurrentDictionary<string, ServerDownloadJob>();
-            this._streams = new ConcurrentDictionary<string, FileStream>();
-            this.tokenManager = tokenManager;
-            this.config = config;
+            _messageManager = messageManager;
+            _config = config;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             DownloadArgs? args;
             try
@@ -51,100 +62,60 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new DownloadTaskResponse
-                {
-                    status = "error",
-                    user_output = e.Message,
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
-                return;
+                _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return Task.CompletedTask;
             }
 
             string message = string.Empty;
-
-            //Validate params
             if (args is null || !args.Validate(out message))
             {
-                messageManager.AddTaskResponse(new DownloadTaskResponse
-                {
-                    status = "error",
-                    user_output = string.IsNullOrEmpty(message) ? "Invalid parameters" : message,
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
-                return;
+                string errorText = string.IsNullOrEmpty(message) ? "Invalid parameters" : message;
+                string code = errorText.StartsWith("File doesn't exist", StringComparison.OrdinalIgnoreCase)
+                    ? "not_found"
+                    : "invalid_arguments";
+                _messageManager.WriteError(job.task.id, errorText, code);
+                return Task.CompletedTask;
             }
 
-            //Create our download job object
-            ServerDownloadJob downloadJob = new ServerDownloadJob(job, args.path, this.config.chunk_size)
+            var downloadJob = new ServerDownloadJob(job, args.path, _config.chunk_size)
             {
                 host = PathHelper.IsRemoteWindowsHost(args.host)
                     ? args.host.Trim().TrimStart('\\')
-                    : (string.IsNullOrWhiteSpace(args.host) ? System.Net.Dns.GetHostName() : args.host.Trim()),
+                    : (string.IsNullOrWhiteSpace(args.host) ? Dns.GetHostName() : args.host.Trim()),
             };
 
-            //Figure out the total number of chunks required
             downloadJob.total_chunks = GetTotalChunks(downloadJob);
-
-            //Something went wrong
             if (downloadJob.total_chunks <= 0)
             {
-                messageManager.AddTaskResponse(new DownloadTaskResponse
-                {
-                    status = "error",
-                    user_output = "Failed calculating number of messages",
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
-                this.CompleteDownloadJob(job.task.id);
-                return;
+                _messageManager.WriteError(job.task.id, "Failed calculating number of messages", "download_error");
+                CompleteDownloadJob(job.task.id);
+                return Task.CompletedTask;
             }
 
-            //Add our file stream to the tracker
             try
             {
-                FileStream stream = new FileStream(downloadJob.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var stream = new FileStream(downloadJob.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 if (!_streams.TryAdd(job.task.id, stream))
                 {
                     stream.Dispose();
-                    messageManager.AddTaskResponse(new DownloadTaskResponse
-                    {
-                        status = "error",
-                        user_output = "Failed to register download stream.",
-                        completed = true,
-                        task_id = job.task.id
-                    }.ToJson());
-                    this.CompleteDownloadJob(job.task.id);
-                    return;
+                    _messageManager.WriteError(job.task.id, "Failed to register download stream.", "download_error");
+                    CompleteDownloadJob(job.task.id);
+                    return Task.CompletedTask;
                 }
             }
             catch (Exception e)
             {
-                messageManager.AddTaskResponse(new DownloadTaskResponse
-                {
-                    status = "error",
-                    user_output = e.ToString(),
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
-                this.CompleteDownloadJob(job.task.id);
-                return;
+                _messageManager.WriteError(job.task.id, e.Message, "download_error");
+                CompleteDownloadJob(job.task.id);
+                return Task.CompletedTask;
             }
 
-            //Add the job to the list of jobs
-            downloadJobs.GetOrAdd(job.task.id, downloadJob);
+            _downloadJobs.GetOrAdd(job.task.id, downloadJob);
 
-            //Send the first response, start download process.
-            messageManager.AddTaskResponse(new DownloadTaskResponse
+            _messageManager.AddTaskResponse(new DownloadTaskResponse
             {
-                user_output = new DownloadJsonResponse()
-                {
-                    currentChunk = 0,
-                    totalChunks = downloadJob.total_chunks,
-                    file_id = string.Empty,
-                }.ToJson(),
-                download = new DownloadTaskResponseData()
+                user_output = SerializeProgress(null, downloadJob.path, downloadJob.host, downloadJob.total_chunks, 0, "started"),
+                download = new DownloadTaskResponseData
                 {
                     total_chunks = downloadJob.total_chunks,
                     full_path = downloadJob.path,
@@ -156,52 +127,74 @@ namespace Agent
                 status = "processed",
                 task_id = job.task.id,
                 completed = false,
-            }.ToJson());
+            });
+
+            return Task.CompletedTask;
         }
 
-        public async Task HandleNextMessage(ServerTaskingResponse response)
+        public Task HandleNextMessage(ServerTaskingResponse response)
         {
-            // Get the associated download job
             ServerDownloadJob? downloadJob = GetJob(response.task_id);
             if (downloadJob is null)
             {
-                messageManager.WriteLine("Failed to get download job.", response.task_id, true, "error");
-                return;
+                _messageManager.WriteError(response.task_id, "Failed to get download job.", "not_found");
+                return Task.CompletedTask;
             }
 
-            // Handle cancellation or server error
-            if (response.status != "success" || downloadJob.cancellationtokensource.IsCancellationRequested)
+            if (response.status != "success")
             {
-                string message = response.status != "success"
-                    ? "An error occurred while communicating with the server."
-                    : "Cancelled by user.";
-                messageManager.WriteLine(message, response.task_id, true, "error");
+                _messageManager.WriteError(response.task_id, "An error occurred while communicating with the server.", "server_error");
                 CompleteDownloadJob(response.task_id);
-                return;
+                return Task.CompletedTask;
             }
 
-            // Initialize file ID if not already set
+            if (downloadJob.cancellationtokensource.IsCancellationRequested)
+            {
+                DownloadOutput cancelledPayload = CreateProgressOutput(
+                    downloadJob.file_id,
+                    downloadJob.path,
+                    downloadJob.host,
+                    downloadJob.total_chunks,
+                    downloadJob.chunk_num,
+                    "cancelled");
+                _messageManager.WriteJson(
+                    response.task_id,
+                    cancelledPayload,
+                    DownloadOutputJsonContext.Default.DownloadOutput,
+                    completed: true,
+                    status: "error");
+                CompleteDownloadJob(response.task_id);
+                return Task.CompletedTask;
+            }
+
             if (string.IsNullOrEmpty(downloadJob.file_id))
             {
                 downloadJob.file_id = response.file_id;
             }
 
-            // Increment the chunk number
             downloadJob.chunk_num++;
-
-            // Check if the job is completed
             bool isCompleted = downloadJob.chunk_num == downloadJob.total_chunks;
 
-            // Prepare the download response
+            if (!TryHandleNextChunk(downloadJob, out string chunk))
+            {
+                _messageManager.WriteError(
+                    response.task_id,
+                    string.IsNullOrEmpty(chunk) ? "Failed reading file chunk." : chunk,
+                    "download_error");
+                CompleteDownloadJob(response.task_id);
+                return Task.CompletedTask;
+            }
+
             var downloadResponse = new DownloadTaskResponse
             {
                 task_id = response.task_id,
-                user_output = new DownloadJsonResponse
-                {
-                    currentChunk = downloadJob.chunk_num,
-                    totalChunks = downloadJob.total_chunks,
-                    file_id = downloadJob.file_id,
-                }.ToJson(),
+                user_output = SerializeProgress(
+                    downloadJob.file_id,
+                    downloadJob.path,
+                    downloadJob.host,
+                    downloadJob.total_chunks,
+                    downloadJob.chunk_num,
+                    isCompleted ? "completed" : "in_progress"),
                 download = new DownloadTaskResponseData
                 {
                     is_screenshot = false,
@@ -209,40 +202,55 @@ namespace Agent
                     file_id = downloadJob.file_id,
                     full_path = downloadJob.path,
                     chunk_num = downloadJob.chunk_num,
+                    chunk_data = chunk,
                 },
-                //status = isCompleted ? string.Empty : $"Processed {downloadJob.chunk_num}/{downloadJob.total_chunks}",
                 status = isCompleted ? string.Empty : GetStatusBar(downloadJob.chunk_num, downloadJob.total_chunks),
                 completed = isCompleted,
             };
 
-            // Handle the next chunk
-            if (TryHandleNextChunk(downloadJob, out var chunk))
-            {
-                downloadResponse.download.chunk_data = chunk;
-            }
-            else
-            {
-                downloadResponse.user_output = chunk; // This holds the error message
-                downloadResponse.status = "error";
-                downloadResponse.download.chunk_data = string.Empty;
-                downloadResponse.completed = true;
-            }
+            _messageManager.AddTaskResponse(downloadResponse);
 
-            // Add the response to the message manager
-            messageManager.AddTaskResponse(downloadResponse.ToJson());
-
-            // Complete the job if finished
             if (downloadResponse.completed)
             {
                 CompleteDownloadJob(response.task_id);
             }
+
+            return Task.CompletedTask;
         }
 
-        /// <summary>
-        /// Return the number of chunks required to download the file
-        /// </summary>
-        /// <param name="job">Download job that's being tracked</param>
-        private int GetTotalChunks(ServerDownloadJob job)
+        private static DownloadOutput CreateProgressOutput(
+            string? fileId,
+            string? path,
+            string? host,
+            int totalChunks,
+            int chunkNum,
+            string status)
+        {
+            return new DownloadOutput
+            {
+                FileId = string.IsNullOrEmpty(fileId) ? null : fileId,
+                Path = string.IsNullOrEmpty(path) ? null : path,
+                Host = string.IsNullOrEmpty(host) ? null : host,
+                TotalChunks = totalChunks,
+                ChunkNum = chunkNum,
+                Status = status,
+            };
+        }
+
+        private static string SerializeProgress(
+            string? fileId,
+            string? path,
+            string? host,
+            int totalChunks,
+            int chunkNum,
+            string status)
+        {
+            return JsonSerializer.Serialize(
+                CreateProgressOutput(fileId, path, host, totalChunks, chunkNum, status),
+                DownloadOutputJsonContext.Default.DownloadOutput);
+        }
+
+        private static int GetTotalChunks(ServerDownloadJob job)
         {
             if (job.chunk_size <= 0)
             {
@@ -259,29 +267,24 @@ namespace Agent
                 return 0;
             }
         }
-        /// <summary>
-        /// Complete and remove the download job from our tracker
-        /// </summary>
-        /// <param name="task_id">The task ID of the download job to complete</param>
+
         public void CompleteDownloadJob(string task_id)
         {
-            downloadJobs.TryRemove(task_id, out _);
+            _downloadJobs.TryRemove(task_id, out _);
 
-            if (_streams.TryRemove(task_id, out var stream) && stream is not null)
+            if (_streams.TryRemove(task_id, out FileStream? stream) && stream is not null)
             {
                 stream.Dispose();
             }
-            this.messageManager.CompleteJob(task_id);
+
+            _messageManager.CompleteJob(task_id);
         }
-        /// <summary>
-        /// Read the next chunk from the file
-        /// </summary>
-        /// <param name="job">Download job that's being tracked</param>
+
         public bool TryHandleNextChunk(ServerDownloadJob job, out string chunk)
         {
             chunk = string.Empty;
 
-            if (!_streams.TryGetValue(job.task.id, out var stream) || stream is null)
+            if (!_streams.TryGetValue(job.task.id, out FileStream? stream) || stream is null)
             {
                 chunk = "No stream available.";
                 return false;
@@ -293,7 +296,6 @@ namespace Agent
                 long totalBytesRead = (long)job.chunk_size * (job.chunk_num - 1);
                 long remainingBytes = streamLength - totalBytesRead;
 
-                // Determine the buffer size based on remaining bytes.
                 int bufferSize = (int)Math.Min(job.chunk_size, remainingBytes);
                 if (bufferSize <= 0)
                 {
@@ -302,16 +304,12 @@ namespace Agent
                 }
 
                 byte[] buffer = new byte[bufferSize];
-
-                // Seek and read from the stream.
                 stream.Seek(job.bytesRead, SeekOrigin.Begin);
                 int bytesRead = stream.Read(buffer, 0, bufferSize);
                 job.bytesRead += bytesRead;
 
-                // Encode the chunk to Base64.
                 chunk = Convert.ToBase64String(buffer, 0, bytesRead);
 
-                // Mark job as complete if all bytes are read.
                 if (job.bytesRead >= streamLength)
                 {
                     job.complete = true;
@@ -321,29 +319,25 @@ namespace Agent
             }
             catch (Exception e)
             {
-                // Handle exceptions gracefully.
                 job.complete = true;
                 chunk = $"Error: {e.Message}";
                 return false;
             }
         }
 
-        /// <summary>
-        /// Get a download job by ID
-        /// </summary>
-        /// <param name="task_id">ID of the download job</param>
         public ServerDownloadJob? GetJob(string task_id)
         {
-            return downloadJobs.TryGetValue(task_id, out var job) ? job : null;
+            return _downloadJobs.TryGetValue(task_id, out ServerDownloadJob? job) ? job : null;
         }
-        string GetStatusBar(int chunk_num, int total_chunks)
+
+        private static string GetStatusBar(int chunk_num, int total_chunks)
         {
             double progress = total_chunks > 0 ? Math.Clamp((double)chunk_num / total_chunks, 0.0, 1.0) : 0.0;
             int filledBars = (int)(progress * StatusBarWidth);
             int emptyBars = StatusBarWidth - filledBars;
 
             string bar = new string('#', filledBars) + new string('-', emptyBars);
-            return $"[{bar}] {progress:P0}"; // \r overwrites the current line
+            return $"[{bar}] {progress:P0}";
         }
     }
 }

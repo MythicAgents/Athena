@@ -1,15 +1,24 @@
-﻿using Agent.Interfaces;
+﻿using Agent.Framework;
+using Agent.Interfaces;
 using Agent.Models;
-using System.Runtime.InteropServices;
-using System.Text;
-using OSXIntegration.Framework;
-using Agent.Framework;
-using System.Text.Json;
+using Agent.Utilities;
 using jxa;
 using System.Text.Json.Serialization;
-using Agent.Utilities;
+
 namespace Agent
 {
+    internal sealed class JxaOutput
+    {
+        [JsonPropertyName("output")]
+        public string Output { get; set; } = string.Empty;
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(JxaOutput))]
+    internal partial class JxaOutputJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "jxa";
@@ -22,25 +31,49 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            JxaArgs args = WireJson.Deserialize<JxaArgs>(job.task.parameters);
+            JxaArgs? args;
             try
             {
-                if (!string.IsNullOrEmpty(args.code))
-                {
-                    messageManager.WriteLine(AppleScript.Run(args.code), job.task.id, true);
-                }
-                else if (!string.IsNullOrEmpty(args.scriptcontents))
-                {
-                    messageManager.WriteLine(AppleScript.Run(Misc.Base64DecodeToByteArray(args.scriptcontents)), job.task.id, true);
-                }
-                else
-                {
-                    messageManager.WriteLine("No valid scripts provided", job.task.id, true);
-                }
+                args = WireJson.Deserialize<JxaArgs>(job.task.parameters);
             }
             catch (Exception e)
             {
-                messageManager.WriteLine(e.ToString(), job.task.id, true);
+                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return;
+            }
+
+            if (args is null)
+            {
+                messageManager.WriteError(job.task.id, "No valid scripts provided.", "invalid_arguments");
+                return;
+            }
+
+            try
+            {
+                string output;
+                if (!string.IsNullOrEmpty(args.code))
+                {
+                    output = AppleScript.Run(args.code) ?? string.Empty;
+                }
+                else if (!string.IsNullOrEmpty(args.scriptcontents))
+                {
+                    output = AppleScript.Run(Misc.Base64DecodeToByteArray(args.scriptcontents)) ?? string.Empty;
+                }
+                else
+                {
+                    messageManager.WriteError(job.task.id, "No valid scripts provided.", "invalid_arguments");
+                    return;
+                }
+
+                messageManager.WriteJson(
+                    job.task.id,
+                    new JxaOutput { Output = output },
+                    JxaOutputJsonContext.Default.JxaOutput);
+            }
+            catch (Exception e)
+            {
+                string message = string.IsNullOrWhiteSpace(e.Message) ? e.ToString() : e.Message;
+                messageManager.WriteError(job.task.id, message, "execution_failed");
             }
         }
     }

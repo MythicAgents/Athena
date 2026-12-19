@@ -91,6 +91,7 @@ rportfwd stop -lport 1234"""
     version = 1
     author = "@checkymander"
     argument_class = RPortFwdArguments
+    browser_script = BrowserScript(script_name="rportfwd", author="@checkymander")
     attackmapping = ["T1090"]
     attributes = CommandAttributes(
         load_only=False,

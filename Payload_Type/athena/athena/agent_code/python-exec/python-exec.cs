@@ -1,11 +1,23 @@
-﻿using Agent.Interfaces;
-using System.Text.Json;
+﻿using System.Reflection;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
-using System.Reflection;
 
 namespace Agent
 {
+    internal sealed class PythonExecOutput
+    {
+        [JsonPropertyName("output")]
+        public string Output { get; set; } = string.Empty;
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(PythonExecOutput))]
+    internal partial class PythonExecJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "python-exec";
@@ -21,15 +33,20 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
-            PythonExecArgs pyArgs = WireJson.Deserialize<PythonExecArgs>(job.task.parameters);
-            if(pyArgs is null)
+            PythonExecArgs? pyArgs;
+            try
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Failed to parse args.",
-                    completed = true
-                });
+                pyArgs = WireJson.Deserialize<PythonExecArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, $"Failed to parse args: {e.Message}", "invalid_arguments");
+                return;
+            }
+
+            if (pyArgs is null)
+            {
+                messageManager.WriteError(job.task.id, "Failed to parse args.", "invalid_arguments");
                 return;
             }
 
@@ -37,29 +54,33 @@ namespace Agent
             {
                 if (!LoadStdLib())
                 {
-                    messageManager.AddTaskResponse(new TaskResponse()
-                    {
-                        task_id = job.task.id,
-                        user_output = "Failed to initialize python development, stdlib is unavailable You can still try to run scripts, but you'll need to manually import required libraries with python-load.",
-                        completed = true
-                    });
                     //Mark loaded as true to allow operator to still "try" to run python scripts although it likely won't work
                     this.stdLibLoaded = true;
+                    messageManager.WriteError(
+                        job.task.id,
+                        "Failed to initialize python environment; stdlib is unavailable. You can still try to run scripts, but you'll need to manually import required libraries with python-load.",
+                        "stdlib_unavailable");
                     return;
                 }
                 this.stdLibLoaded = true;
             }
 
-            byte[] scriptBytes = Misc.Base64DecodeToByteArray(pyArgs.file);
-            string scriptContents = Misc.GetEncoding(scriptBytes).GetString(scriptBytes);
-            string[] argv = Misc.SplitCommandLine(pyArgs.args);
-
-            messageManager.AddTaskResponse(new TaskResponse()
+            try
             {
-                task_id = job.task.id,
-                user_output = pythonManager.ExecuteScript(scriptContents, argv),
-                completed = true
-            });
+                byte[] scriptBytes = Misc.Base64DecodeToByteArray(pyArgs.file);
+                string scriptContents = Misc.GetEncoding(scriptBytes).GetString(scriptBytes);
+                string[] argv = Misc.SplitCommandLine(pyArgs.args);
+
+                string output = pythonManager.ExecuteScript(scriptContents, argv);
+                messageManager.WriteJson(
+                    job.task.id,
+                    new PythonExecOutput { Output = output ?? string.Empty },
+                    PythonExecJsonContext.Default.PythonExecOutput);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, e.Message, "python_exec_error");
+            }
         }
 
         private bool LoadStdLib()

@@ -102,6 +102,16 @@ namespace Agent.Tests.PluginTests
             return collected;
         }
 
+        private static void AssertRportfwdStarted(TaskResponse response, int expectedPort)
+        {
+            Assert.AreNotEqual("error", response.status);
+            Assert.IsTrue(response.completed);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("start", doc.RootElement.GetProperty("action").GetString());
+            Assert.AreEqual(expectedPort, doc.RootElement.GetProperty("lport").GetInt32());
+            Assert.IsTrue(doc.RootElement.GetProperty("started").GetBoolean());
+        }
+
         [TestMethod]
         public async Task Rportfwd_InvalidPortAndAction_ReturnsError()
         {
@@ -110,14 +120,26 @@ namespace Agent.Tests.PluginTests
             await plugin.Execute(MakeRportfwdJob("start", 0));
             TaskResponse resZero = ReadSingleTaskResponse(mm);
             Assert.AreEqual("error", resZero.status);
+            using (JsonDocument err = JsonDocument.Parse(resZero.user_output))
+            {
+                Assert.AreEqual("invalid_port", err.RootElement.GetProperty("code").GetString());
+            }
 
             await plugin.Execute(MakeRportfwdJob("start", 70000));
             TaskResponse resHigh = ReadSingleTaskResponse(mm);
             Assert.AreEqual("error", resHigh.status);
+            using (JsonDocument err = JsonDocument.Parse(resHigh.user_output))
+            {
+                Assert.AreEqual("invalid_port", err.RootElement.GetProperty("code").GetString());
+            }
 
             await plugin.Execute(MakeRportfwdJob("restart", 12345));
             TaskResponse resBadAction = ReadSingleTaskResponse(mm);
             Assert.AreEqual("error", resBadAction.status);
+            using (JsonDocument err = JsonDocument.Parse(resBadAction.user_output))
+            {
+                Assert.AreEqual("invalid_action", err.RootElement.GetProperty("code").GetString());
+            }
         }
 
         [TestMethod]
@@ -134,7 +156,9 @@ namespace Agent.Tests.PluginTests
                 TaskResponse res = ReadSingleTaskResponse(mm);
 
                 Assert.AreEqual("error", res.status, "Bind conflict must report error, not Listening.");
-                StringAssert.Contains(res.user_output, "Failed to bind");
+                using JsonDocument err = JsonDocument.Parse(res.user_output);
+                Assert.AreEqual("bind_failed", err.RootElement.GetProperty("code").GetString());
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to bind");
             }
             finally
             {
@@ -153,14 +177,17 @@ namespace Agent.Tests.PluginTests
                 // Start
                 await plugin.Execute(MakeRportfwdJob("start", port));
                 TaskResponse startRes = ReadSingleTaskResponse(mm);
-                Assert.AreEqual("Listening.", startRes.user_output);
-                Assert.AreNotEqual("error", startRes.status);
+                AssertRportfwdStarted(startRes, port);
 
                 // Duplicate start fails
                 await plugin.Execute(MakeRportfwdJob("start", port));
                 TaskResponse dupRes = ReadSingleTaskResponse(mm);
                 Assert.AreEqual("error", dupRes.status);
-                Assert.AreEqual("Port in use.", dupRes.user_output);
+                using (JsonDocument dupErr = JsonDocument.Parse(dupRes.user_output))
+                {
+                    Assert.AreEqual("port_in_use", dupErr.RootElement.GetProperty("code").GetString());
+                    Assert.AreEqual("Port in use.", dupErr.RootElement.GetProperty("error").GetString());
+                }
 
                 // Connect a local client
                 using var client = new TcpClient();
@@ -177,7 +204,12 @@ namespace Agent.Tests.PluginTests
                 await plugin.Execute(MakeRportfwdJob("stop", port));
                 TaskResponse stopRes = ReadSingleTaskResponse(mm);
                 Assert.AreNotEqual("error", stopRes.status);
-                StringAssert.Contains(stopRes.user_output, "Stopped");
+                using (JsonDocument stopDoc = JsonDocument.Parse(stopRes.user_output))
+                {
+                    Assert.AreEqual("stop", stopDoc.RootElement.GetProperty("action").GetString());
+                    Assert.AreEqual(port, stopDoc.RootElement.GetProperty("lport").GetInt32());
+                    Assert.IsFalse(stopDoc.RootElement.GetProperty("started").GetBoolean());
+                }
 
                 List<ServerDatagram> closed = await WaitForRpfwdDatagramsAsync(
                     mm,
@@ -189,11 +221,15 @@ namespace Agent.Tests.PluginTests
                 await plugin.Execute(MakeRportfwdJob("stop", port));
                 TaskResponse stopAgainRes = ReadSingleTaskResponse(mm);
                 Assert.AreEqual("error", stopAgainRes.status);
+                using (JsonDocument stopAgainErr = JsonDocument.Parse(stopAgainRes.user_output))
+                {
+                    Assert.AreEqual("not_listening", stopAgainErr.RootElement.GetProperty("code").GetString());
+                }
 
                 // Port is free and can be restarted
                 await plugin.Execute(MakeRportfwdJob("start", port));
                 TaskResponse restartRes = ReadSingleTaskResponse(mm);
-                Assert.AreEqual("Listening.", restartRes.user_output);
+                AssertRportfwdStarted(restartRes, port);
             }
             finally
             {
@@ -209,7 +245,7 @@ namespace Agent.Tests.PluginTests
             const int clientCount = 8;
 
             await plugin.Execute(MakeRportfwdJob("start", port));
-            Assert.AreEqual("Listening.", ReadSingleTaskResponse(mm).user_output);
+            AssertRportfwdStarted(ReadSingleTaskResponse(mm), port);
 
             try
             {
@@ -296,7 +332,7 @@ namespace Agent.Tests.PluginTests
             int port = GetFreePort();
             var (tm, mm, plugin) = CreateRportfwdHarness();
             await plugin.Execute(MakeRportfwdJob("start", port));
-            Assert.AreEqual("Listening.", ReadSingleTaskResponse(mm).user_output);
+            AssertRportfwdStarted(ReadSingleTaskResponse(mm), port);
 
             try
             {
@@ -374,7 +410,7 @@ namespace Agent.Tests.PluginTests
             int port = GetFreePort();
             var (_, mm, plugin) = CreateRportfwdHarness();
             await plugin.Execute(MakeRportfwdJob("start", port));
-            Assert.AreEqual("Listening.", ReadSingleTaskResponse(mm).user_output);
+            AssertRportfwdStarted(ReadSingleTaskResponse(mm), port);
 
             try
             {

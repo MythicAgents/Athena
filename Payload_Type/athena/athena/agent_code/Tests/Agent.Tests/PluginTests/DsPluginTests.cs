@@ -121,6 +121,14 @@ namespace Agent.Tests.PluginTests
             return collection;
         }
 
+        private static JsonDocument ParseError(TaskResponse? response)
+        {
+            Assert.IsNotNull(response);
+            Assert.AreEqual("error", response.status);
+            Assert.IsTrue(response.completed);
+            return JsonDocument.Parse(response.user_output);
+        }
+
         [TestMethod]
         public async Task DsPlugin_InvalidJsonMissingActionUnknownActionAndSet_ReturnErrors()
         {
@@ -132,34 +140,34 @@ namespace Agent.Tests.PluginTests
             // Invalid JSON
             using var badJson = new ServerJob(new ServerTask { id = "ds-bad", command = "ds", parameters = "{bad" });
             await plugin.Execute(badJson);
-            TaskResponse? badJsonResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(badJsonResp);
-            Assert.AreEqual("error", badJsonResp.status);
-            StringAssert.Contains(badJsonResp.user_output, "Failed to parse arguments");
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse arguments");
+            }
 
             // Missing action
             using var noAction = MakeJob(new Dictionary<string, string>(), taskId: "ds-noact");
             await plugin.Execute(noAction);
-            TaskResponse? noActionResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(noActionResp);
-            Assert.AreEqual("error", noActionResp.status);
-            Assert.AreEqual("Invalid parameters specified.", noActionResp.user_output);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                Assert.AreEqual("Invalid parameters specified.", err.RootElement.GetProperty("error").GetString());
+            }
 
             // Unknown action
             using var unknown = MakeJob(new Dictionary<string, string> { ["action"] = "bogus" }, taskId: "ds-unk");
             await plugin.Execute(unknown);
-            TaskResponse? unknownResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(unknownResp);
-            Assert.AreEqual("error", unknownResp.status);
-            Assert.AreEqual("No valid command specified", unknownResp.user_output);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                Assert.AreEqual("No valid command specified", err.RootElement.GetProperty("error").GetString());
+            }
 
             // Unimplemented set action
             using var setJob = MakeJob(new Dictionary<string, string> { ["action"] = "set" }, taskId: "ds-set");
             await plugin.Execute(setJob);
-            TaskResponse? setResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(setResp);
-            Assert.AreEqual("error", setResp.status);
-            Assert.AreEqual("Not implemented yet!", setResp.user_output);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                Assert.AreEqual("Not implemented yet!", err.RootElement.GetProperty("error").GetString());
+            }
         }
 
         [TestMethod]
@@ -177,10 +185,10 @@ namespace Agent.Tests.PluginTests
                 ["objectcategory"] = "user",
             }, taskId: "ds-q0");
             await plugin.Execute(queryJob);
-            TaskResponse? queryResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(queryResp);
-            Assert.AreEqual("error", queryResp.status);
-            StringAssert.Contains(queryResp.user_output, "No active LDAP connection");
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "No active LDAP connection");
+            }
 
             // Disconnect before connect
             using var discJob = MakeJob(new Dictionary<string, string> { ["action"] = "disconnect" }, taskId: "ds-d0");
@@ -188,7 +196,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? discResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(discResp);
             Assert.IsTrue(discResp.completed);
-            Assert.AreEqual("No active LDAP connection.", discResp.user_output);
+            using (JsonDocument doc = JsonDocument.Parse(discResp.user_output))
+            {
+                Assert.AreEqual("disconnect", doc.RootElement.GetProperty("action").GetString());
+                Assert.IsFalse(doc.RootElement.GetProperty("connected").GetBoolean());
+                Assert.AreEqual("No active LDAP connection.", doc.RootElement.GetProperty("message").GetString());
+            }
         }
 
         [TestMethod]
@@ -217,7 +230,13 @@ namespace Agent.Tests.PluginTests
 
             Assert.IsNotNull(resp1);
             Assert.IsTrue(resp1.completed);
-            Assert.AreEqual("Successfully bound to LDAP at corp.example.local", resp1.user_output);
+            using (JsonDocument doc1 = JsonDocument.Parse(resp1.user_output))
+            {
+                Assert.AreEqual("connect", doc1.RootElement.GetProperty("action").GetString());
+                Assert.AreEqual("corp.example.local", doc1.RootElement.GetProperty("domain").GetString());
+                Assert.IsTrue(doc1.RootElement.GetProperty("connected").GetBoolean());
+                Assert.AreEqual("Successfully bound to LDAP at corp.example.local", doc1.RootElement.GetProperty("message").GetString());
+            }
             Assert.AreEqual(1, created.Count);
             CollectionAssert.AreEqual(new[] { "dc01.corp.example.local" }, created[0].Id.Servers);
             Assert.IsNotNull(created[0].Cred);
@@ -238,7 +257,12 @@ namespace Agent.Tests.PluginTests
 
                 Assert.IsNotNull(resp2);
                 Assert.IsTrue(resp2.completed);
-                Assert.AreEqual("Successfully bound to LDAP at env.example.local", resp2.user_output);
+                using (JsonDocument doc2 = JsonDocument.Parse(resp2.user_output))
+                {
+                    Assert.AreEqual("connect", doc2.RootElement.GetProperty("action").GetString());
+                    Assert.AreEqual("env.example.local", doc2.RootElement.GetProperty("domain").GetString());
+                    Assert.IsTrue(doc2.RootElement.GetProperty("connected").GetBoolean());
+                }
                 Assert.IsTrue(created[0].Session.Disposed, "Previous LDAP session should be disposed on reconnect.");
                 Assert.AreEqual(2, created.Count);
                 CollectionAssert.AreEqual(new[] { "env.example.local" }, created[1].Id.Servers);
@@ -248,11 +272,10 @@ namespace Agent.Tests.PluginTests
                 Environment.SetEnvironmentVariable(envVar, null);
                 using var connNoDomain = MakeJob(new Dictionary<string, string> { ["action"] = "connect" }, taskId: "ds-c3");
                 await plugin.Execute(connNoDomain);
-                TaskResponse? respNoDomain = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-                Assert.IsNotNull(respNoDomain);
-                Assert.AreEqual("error", respNoDomain.status);
-                StringAssert.Contains(respNoDomain.user_output, "Failed to identify domain");
+                using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+                {
+                    StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to identify domain");
+                }
                 Assert.AreEqual(2, created.Count);
             }
             finally
@@ -265,15 +288,21 @@ namespace Agent.Tests.PluginTests
             await plugin.Execute(disc);
             TaskResponse? discResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(discResp);
-            Assert.AreEqual("Connection Disposed", discResp.user_output);
+            using (JsonDocument discDoc = JsonDocument.Parse(discResp.user_output))
+            {
+                Assert.AreEqual("disconnect", discDoc.RootElement.GetProperty("action").GetString());
+                Assert.AreEqual("env.example.local", discDoc.RootElement.GetProperty("domain").GetString());
+                Assert.IsFalse(discDoc.RootElement.GetProperty("connected").GetBoolean());
+                Assert.AreEqual("Connection Disposed", discDoc.RootElement.GetProperty("message").GetString());
+            }
             Assert.IsTrue(created[1].Session.Disposed);
 
             using var queryAfterDisc = MakeJob(new Dictionary<string, string> { ["action"] = "query" }, taskId: "ds-q-after");
             await plugin.Execute(queryAfterDisc);
-            TaskResponse? afterResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(afterResp);
-            Assert.AreEqual("error", afterResp.status);
-            StringAssert.Contains(afterResp.user_output, "No active LDAP connection");
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "No active LDAP connection");
+            }
         }
 
         [TestMethod]
@@ -296,21 +325,21 @@ namespace Agent.Tests.PluginTests
                 ["password"] = "wrong",
             }, taskId: "ds-bind-fail");
             await plugin.Execute(conn);
-            TaskResponse? bindResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
-            Assert.IsNotNull(bindResp);
-            Assert.AreEqual("error", bindResp.status);
-            StringAssert.Contains(bindResp.user_output, "Invalid credentials");
+            using (JsonDocument bindErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(bindErr.RootElement.GetProperty("error").GetString(), "Invalid credentials");
+            }
             Assert.IsNotNull(failingSession);
             Assert.IsTrue(failingSession.Disposed);
 
             using var query = MakeJob(new Dictionary<string, string> { ["action"] = "query" }, taskId: "ds-q-fail");
             await plugin.Execute(query);
-            TaskResponse? queryResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(queryResp);
-            Assert.AreEqual("error", queryResp.status);
-            StringAssert.Contains(queryResp.user_output, "No active LDAP connection");
+            using (JsonDocument queryErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(queryErr.RootElement.GetProperty("error").GetString(), "No active LDAP connection");
+            }
         }
 
         [TestMethod]
@@ -443,9 +472,9 @@ namespace Agent.Tests.PluginTests
             Assert.AreEqual(1, doc.RootElement.GetArrayLength());
 
             JsonElement item = doc.RootElement[0];
-            Assert.AreEqual("CN=Administrator,CN=Users,DC=corp,DC=local", item.GetProperty("DistinguishedName").GetString());
+            Assert.AreEqual("CN=Administrator,CN=Users,DC=corp,DC=local", item.GetProperty("distinguished_name").GetString());
 
-            JsonElement attrs = item.GetProperty("Attributes");
+            JsonElement attrs = item.GetProperty("attributes");
             Assert.AreEqual(JsonValueKind.Object, attrs.ValueKind);
 
             string? cnB64 = attrs.GetProperty("cn")[0].GetString();
@@ -474,12 +503,10 @@ namespace Agent.Tests.PluginTests
             // Act
             using var query = MakeJob(new Dictionary<string, string> { ["action"] = "query", ["objectcategory"] = "*" }, taskId: "ds-se-q");
             await plugin.Execute(query);
-            TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
-            Assert.IsNotNull(resp);
-            Assert.AreEqual("error", resp.status);
-            StringAssert.Contains(resp.user_output, "No such object");
+            using JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
+            StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "No such object");
         }
 
         [TestMethod]
@@ -503,19 +530,19 @@ namespace Agent.Tests.PluginTests
                 ["server"] = $"127.0.0.1:{unusedPort}",
             }, taskId: "ds-refused");
             await plugin.Execute(conn);
-            TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
-            Assert.IsNotNull(resp);
-            Assert.IsTrue(resp.completed);
-            Assert.AreEqual("error", resp.status);
+            using (JsonDocument connErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                Assert.IsFalse(string.IsNullOrEmpty(connErr.RootElement.GetProperty("error").GetString()));
+            }
 
             using var query = MakeJob(new Dictionary<string, string> { ["action"] = "query" }, taskId: "ds-refused-q");
             await plugin.Execute(query);
-            TaskResponse? queryResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(queryResp);
-            Assert.AreEqual("error", queryResp.status);
-            StringAssert.Contains(queryResp.user_output, "No active LDAP connection");
+            using (JsonDocument queryErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(queryErr.RootElement.GetProperty("error").GetString(), "No active LDAP connection");
+            }
         }
 
         [TestMethod]
@@ -544,8 +571,15 @@ namespace Agent.Tests.PluginTests
 
             using var job = MakeJob(new Dictionary<string, string> { ["action"] = "disconnect" }, taskId: "ds-dyn-1");
             await dsPlugin.Execute(job);
-            List<string> responses = mm.GetTaskResponses();
-            Assert.IsTrue(responses.Any(r => r.Contains("No active LDAP connection.")));
+            List<TaskResponse> responses = mm.GetTaskResponses()
+                .Select(r => JsonSerializer.Deserialize<TaskResponse>(r)!)
+                .ToList();
+            TaskResponse discResp = responses.Single(r => r.task_id == "ds-dyn-1");
+            Assert.IsTrue(discResp.completed);
+            using JsonDocument discDoc = JsonDocument.Parse(discResp.user_output);
+            Assert.AreEqual("disconnect", discDoc.RootElement.GetProperty("action").GetString());
+            Assert.IsFalse(discDoc.RootElement.GetProperty("connected").GetBoolean());
+            Assert.AreEqual("No active LDAP connection.", discDoc.RootElement.GetProperty("message").GetString());
         }
     }
 }

@@ -1,4 +1,5 @@
-﻿using Microsoft.Win32.SafeHandles;
+﻿using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using Agent.Models;
 using Agent.Interfaces;
 
@@ -20,7 +21,14 @@ namespace Agent.Managers
 
         public string List(ServerJob job)
         {
-            return string.Empty;
+            return new TaskResponse()
+            {
+                completed = true,
+                user_output = JsonSerializer.Serialize(
+                    new List<TokenListItemOutput>(),
+                    StructuredOutputJsonContext.Default.ListTokenListItemOutput),
+                task_id = job.task.id,
+            }.ToJson();
         }
 
         public bool Revert()
@@ -37,7 +45,9 @@ namespace Agent.Managers
         {
             return new TokenTaskResponse()
             {
-                user_output = "not supported in this configuration.",
+                user_output = JsonSerializer.Serialize(
+                    new ErrorOutput { Error = "Token operations are not supported on this platform.", Code = "unsupported_platform" },
+                    StructuredOutputJsonContext.Default.ErrorOutput),
                 task_id = task_id,
                 completed = true,
                 status = "error",
@@ -56,7 +66,7 @@ namespace Agent.Managers
                 return;
             }
 
-            _ = RunSafeAsync(() => plug.Execute(job));
+            RunOrThrow(() => plug.Execute(job));
         }
 
         public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
@@ -66,7 +76,7 @@ namespace Agent.Managers
                 return;
             }
 
-            _ = RunSafeAsync(() => plug.HandleNextMessage(response));
+            RunOrThrow(() => plug.HandleNextMessage(response));
         }
 
         public void HandleInteractivePluginImpersonated(IInteractivePlugin plug, ServerJob job, InteractMessage message)
@@ -83,18 +93,20 @@ namespace Agent.Managers
             catch (Exception e)
             {
                 logger.Debug(e.ToString());
+                throw;
             }
         }
 
-        private async Task RunSafeAsync(Func<Task> action)
+        private void RunOrThrow(Func<Task> action)
         {
             try
             {
-                await action().ConfigureAwait(false);
+                action().GetAwaiter().GetResult();
             }
             catch (Exception e)
             {
                 logger.Debug(e.ToString());
+                throw;
             }
         }
     }

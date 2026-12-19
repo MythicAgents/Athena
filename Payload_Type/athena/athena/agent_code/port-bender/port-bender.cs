@@ -1,23 +1,53 @@
 ﻿using Agent.Interfaces;
-using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agent.Models;
-using System.Net.Sockets;
 using System.Net;
-using Agent.Utilities;
 using port_bender;
 
 namespace Agent
 {
+    internal sealed class PortBenderOutput
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("running")]
+        public bool Running { get; set; }
+
+        [JsonPropertyName("port")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Port { get; set; }
+
+        [JsonPropertyName("destination")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Destination { get; set; }
+
+        [JsonPropertyName("resolved_ip")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ResolvedIp { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(PortBenderOutput))]
+    internal partial class PortBenderJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private const int MinPort = 1;
         private const int MaxPort = 65535;
         public string Name => "port-bender";
+        private readonly object _stateLock = new();
         private readonly IPAddress _bindAddress;
         private IMessageManager messageManager { get; set; }
         private bool running = false;
         private string start_task = String.Empty;
+        private int activePort;
+        private string activeDestination = String.Empty;
+        private string activeResolvedIp = String.Empty;
         private TcpForwarderSlim? fwdr;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
             : this(messageManager, IPAddress.Any)
         {
@@ -29,7 +59,7 @@ namespace Agent
             this._bindAddress = bindAddress;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             PortBenderArgs? args;
             try
@@ -38,56 +68,116 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                messageManager.WriteLine($"Failed to parse parameters: {ex.Message}", job.task.id, true, "error");
-                return;
+                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_parameters");
+                return Task.CompletedTask;
             }
 
             if (args is null)
             {
-                messageManager.WriteLine("Invalid parameters.", job.task.id, true, "error");
-                return;
+                messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_parameters");
+                return Task.CompletedTask;
             }
 
-            if (running)
+            bool isRunning;
+            lock (_stateLock)
+            {
+                isRunning = running;
+            }
+
+            if (isRunning)
+            {
+                StopListener(job.task.id);
+                return Task.CompletedTask;
+            }
+
+            StartListener(args, job.task.id);
+            return Task.CompletedTask;
+        }
+
+        private void StopListener(string taskId)
+        {
+            TcpForwarderSlim? forwarderToStop;
+            string stoppedTaskId;
+            PortBenderOutput stopOutput;
+
+            lock (_stateLock)
             {
                 if (fwdr is null)
                 {
                     running = false;
-                    messageManager.WriteLine("Listener is not initialized.", job.task.id, true, "error");
+                    start_task = String.Empty;
+                    messageManager.WriteError(taskId, "Listener is not initialized.", "not_initialized");
                     return;
                 }
 
-                running = false;
-                try
+                forwarderToStop = fwdr;
+                stoppedTaskId = start_task;
+                stopOutput = new PortBenderOutput
                 {
-                    fwdr.Stop();
-                }
-                catch (Exception ex)
-                {
-                    messageManager.WriteLine($"Error stopping listener: {ex.Message}", job.task.id, true, "error");
-                }
+                    Action = "stop",
+                    Running = false,
+                    Port = activePort > 0 ? activePort : null,
+                    Destination = string.IsNullOrEmpty(activeDestination) ? null : activeDestination,
+                    ResolvedIp = string.IsNullOrEmpty(activeResolvedIp) ? null : activeResolvedIp,
+                };
 
-                messageManager.WriteLine("Listener Stopped.", start_task, true);
-                messageManager.WriteLine("Listener Stopped.", job.task.id, true);
+                running = false;
+                fwdr = null;
+                start_task = String.Empty;
+                activePort = 0;
+                activeDestination = String.Empty;
+                activeResolvedIp = String.Empty;
+            }
+
+            try
+            {
+                forwarderToStop.Stop();
+            }
+            catch (Exception ex)
+            {
+                messageManager.WriteError(taskId, $"Error stopping listener: {ex.Message}", "port_bender_stop_error");
+                if (!string.IsNullOrEmpty(stoppedTaskId))
+                {
+                    messageManager.WriteNdJson(
+                        stoppedTaskId,
+                        new ErrorOutput { Error = $"Error stopping listener: {ex.Message}", Code = "port_bender_stop_error" },
+                        StructuredOutputJsonContext.Default.ErrorOutput,
+                        completed: true,
+                        status: "error");
+                }
                 return;
             }
 
+            if (!string.IsNullOrEmpty(stoppedTaskId))
+            {
+                messageManager.WriteNdJson(
+                    stoppedTaskId,
+                    stopOutput,
+                    PortBenderJsonContext.Default.PortBenderOutput,
+                    completed: true);
+            }
+
+            messageManager.WriteJson(taskId, stopOutput, PortBenderJsonContext.Default.PortBenderOutput);
+        }
+
+        private void StartListener(PortBenderArgs args, string taskId)
+        {
             if (string.IsNullOrWhiteSpace(args.destination))
             {
-                messageManager.WriteLine("Destination is required (format: host:port).", job.task.id, true, "error");
+                messageManager.WriteError(taskId, "Destination is required (format: host:port).", "missing_destination");
                 return;
             }
 
             string[] destParts = args.destination.Split(':');
             if (destParts.Length != 2 || string.IsNullOrWhiteSpace(destParts[0]) || !int.TryParse(destParts[1], out int port) || port < MinPort || port > MaxPort)
             {
-                messageManager.WriteLine("Failed to parse destination. Expected host:port with a valid port.", job.task.id, true, "error");
+                messageManager.WriteError(taskId, "Failed to parse destination. Expected host:port with a valid port.", "invalid_destination");
                 return;
             }
 
             if (args.port < MinPort || args.port > MaxPort)
             {
-                messageManager.WriteLine("Failed to parse local port. Expected a valid port (1-65535).", job.task.id, true, "error");
+                messageManager.WriteError(taskId, "Failed to parse local port. Expected a valid port (1-65535).", "invalid_port");
                 return;
             }
 
@@ -100,7 +190,7 @@ namespace Agent
                     var addresses = Dns.GetHostAddresses(host);
                     if (addresses.Length == 0)
                     {
-                        messageManager.WriteLine($"Failed to resolve host: {host}", job.task.id, true, "error");
+                        messageManager.WriteError(taskId, $"Failed to resolve host: {host}", "dns_error");
                         return;
                     }
 
@@ -108,7 +198,7 @@ namespace Agent
                 }
                 catch (Exception ex)
                 {
-                    messageManager.WriteLine($"Failed to resolve host: {ex.Message}", job.task.id, true, "error");
+                    messageManager.WriteError(taskId, $"Failed to resolve host: {ex.Message}", "dns_error");
                     return;
                 }
             }
@@ -116,39 +206,89 @@ namespace Agent
             IPEndPoint local = new IPEndPoint(_bindAddress, args.port);
             IPEndPoint remote = new IPEndPoint(target, port);
 
-            var forwarder = new TcpForwarderSlim();
-            try
+            lock (_stateLock)
             {
-                forwarder.Bind(local);
-            }
-            catch (Exception ex)
-            {
-                forwarder.Stop();
-                messageManager.WriteLine($"Listener failed: {ex.Message}", job.task.id, true, "error");
-                return;
-            }
+                if (running)
+                {
+                    messageManager.WriteError(taskId, "Listener is already running.", "already_running");
+                    return;
+                }
 
-            this.fwdr = forwarder;
-            start_task = job.task.id;
-            running = true;
-
-            _ = Task.Run(() =>
-            {
+                var forwarder = new TcpForwarderSlim();
                 try
                 {
-                    forwarder.AcceptLoop(remote);
+                    forwarder.Bind(local);
                 }
                 catch (Exception ex)
                 {
-                    if (running)
-                    {
-                        running = false;
-                        messageManager.WriteLine($"Listener failed: {ex.Message}", start_task, true, "error");
-                    }
+                    forwarder.Stop();
+                    messageManager.WriteError(taskId, $"Listener failed: {ex.Message}", "bind_failed");
+                    return;
                 }
-            });
 
-            messageManager.WriteLine("Started Listener.", job.task.id, true);
+                this.fwdr = forwarder;
+                start_task = taskId;
+                activePort = args.port;
+                activeDestination = args.destination;
+                activeResolvedIp = target.ToString();
+                running = true;
+
+                messageManager.WriteNdJson(
+                    taskId,
+                    new PortBenderOutput
+                    {
+                        Action = "start",
+                        Running = true,
+                        Port = activePort,
+                        Destination = activeDestination,
+                        ResolvedIp = activeResolvedIp,
+                    },
+                    PortBenderJsonContext.Default.PortBenderOutput,
+                    completed: false);
+
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        forwarder.AcceptLoop(remote);
+                    }
+                    catch (Exception ex)
+                    {
+                        bool wasActive = false;
+                        lock (_stateLock)
+                        {
+                            if (running && ReferenceEquals(this.fwdr, forwarder))
+                            {
+                                running = false;
+                                this.fwdr = null;
+                                start_task = String.Empty;
+                                activePort = 0;
+                                activeDestination = String.Empty;
+                                activeResolvedIp = String.Empty;
+                                wasActive = true;
+                            }
+                        }
+
+                        if (wasActive)
+                        {
+                            try
+                            {
+                                forwarder.Stop();
+                            }
+                            catch
+                            {
+                            }
+
+                            messageManager.WriteNdJson(
+                                taskId,
+                                new ErrorOutput { Error = $"Listener failed: {ex.Message}", Code = "port_bender_listener_error" },
+                                StructuredOutputJsonContext.Default.ErrorOutput,
+                                completed: true,
+                                status: "error");
+                        }
+                    }
+                });
+            }
         }
     }
 }

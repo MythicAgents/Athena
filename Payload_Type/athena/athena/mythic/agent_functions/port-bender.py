@@ -44,6 +44,7 @@ class PortBenderCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = PortBenderArguments
+    browser_script = BrowserScript(script_name="port-bender", author="@checkymander")
     attackmapping = ["T1090"]
     attributes = CommandAttributes(
         load_only=False,

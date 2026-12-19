@@ -62,6 +62,25 @@ namespace Agent.Tests.PluginTests
             Assert.AreEqual(2, agentPayload.interactive.Count);
             Assert.AreEqual("Ready to echo", Misc.Base64Decode(agentPayload.interactive[0].data));
             Assert.AreEqual("ping-echo", Misc.Base64Decode(agentPayload.interactive[1].data));
+
+            // Exit emits Exit interactive message and completes task
+            echo.Interact(new InteractMessage
+            {
+                task_id = "echo-1",
+                data = string.Empty,
+                message_type = InteractiveMessageType.Exit,
+            });
+
+            GetTasking? exitPayload = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+            Assert.IsNotNull(exitPayload?.interactive);
+            Assert.AreEqual(1, exitPayload.interactive.Count);
+            Assert.AreEqual(InteractiveMessageType.Exit, exitPayload.interactive[0].message_type);
+            Assert.IsNotNull(exitPayload.responses);
+            Assert.AreEqual(1, exitPayload.responses.Count);
+            TaskResponse? exitTaskResp = JsonSerializer.Deserialize<TaskResponse>(exitPayload.responses[0]);
+            Assert.IsNotNull(exitTaskResp);
+            Assert.IsTrue(exitTaskResp.completed);
+            Assert.AreEqual("echo-1", exitTaskResp.task_id);
         }
 
         [TestMethod]
@@ -74,6 +93,7 @@ namespace Agent.Tests.PluginTests
             var shell = (IInteractivePlugin)loaded;
             using var job = MakeJob("shell", new Dictionary<string, string>(), taskId: "sh-1");
 
+            bool exitSent = false;
             try
             {
                 // Act
@@ -106,17 +126,56 @@ namespace Agent.Tests.PluginTests
                     }
                 }
 
-                // Assert
+                // Assert interactive output
                 StringAssert.Contains(accumulated, "ATHENA_SHELL_OK");
-            }
-            finally
-            {
+
+                // Exit and assert ShellExitOutput JSON with completed == true
+                exitSent = true;
                 shell.Interact(new InteractMessage
                 {
                     task_id = "sh-1",
                     data = string.Empty,
                     message_type = InteractiveMessageType.Exit,
                 });
+
+                TaskResponse? exitResponse = null;
+                DateTime exitDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+                while (DateTime.UtcNow < exitDeadline && exitResponse is null)
+                {
+                    foreach (string raw in mm.GetTaskResponses())
+                    {
+                        TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
+                        if (candidate is not null && candidate.task_id == "sh-1" && candidate.completed)
+                        {
+                            exitResponse = candidate;
+                            break;
+                        }
+                    }
+
+                    if (exitResponse is null)
+                    {
+                        await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
+                    }
+                }
+
+                Assert.IsNotNull(exitResponse, "Expected completed ShellExitOutput TaskResponse on Exit.");
+                Assert.IsTrue(exitResponse.completed);
+                using JsonDocument exitDoc = JsonDocument.Parse(exitResponse.user_output);
+                Assert.IsFalse(string.IsNullOrEmpty(exitDoc.RootElement.GetProperty("shell").GetString()));
+                Assert.IsTrue(exitDoc.RootElement.GetProperty("exited").GetBoolean());
+                Assert.IsTrue(exitDoc.RootElement.GetProperty("exit_code").TryGetInt32(out _));
+            }
+            finally
+            {
+                if (!exitSent)
+                {
+                    shell.Interact(new InteractMessage
+                    {
+                        task_id = "sh-1",
+                        data = string.Empty,
+                        message_type = InteractiveMessageType.Exit,
+                    });
+                }
             }
         }
 
@@ -142,13 +201,36 @@ namespace Agent.Tests.PluginTests
             await exec.Execute(okJob);
             TaskResponse? okResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(okResp);
-            Assert.AreEqual("Process Spawned", okResp.user_output);
+            Assert.IsTrue(okResp.completed);
+            using (JsonDocument okDoc = JsonDocument.Parse(okResp.user_output))
+            {
+                Assert.AreEqual("notepad.exe test.txt", okDoc.RootElement.GetProperty("command").GetString());
+                Assert.AreEqual("notepad.exe", okDoc.RootElement.GetProperty("spoofed_command").GetString());
+                Assert.AreEqual(1234, okDoc.RootElement.GetProperty("parent").GetInt32());
+                Assert.IsFalse(okDoc.RootElement.GetProperty("output_captured").GetBoolean());
+                Assert.IsTrue(okDoc.RootElement.GetProperty("suspended").GetBoolean());
+                Assert.IsTrue(okDoc.RootElement.GetProperty("started").GetBoolean());
+            }
             Assert.IsNotNull(spawner.LastOptions);
             Assert.AreEqual("notepad.exe test.txt", spawner.LastOptions.commandline);
             Assert.AreEqual(1234, spawner.LastOptions.parent);
             Assert.AreEqual("notepad.exe", spawner.LastOptions.spoofedcommandline);
-            Assert.IsTrue(spawner.LastOptions.output);
+            Assert.IsFalse(spawner.LastOptions.output);
             Assert.IsTrue(spawner.LastOptions.suspended);
+
+            // Non-suspended with output capture delegates streaming + completion to ProcessSpawner
+            int countBeforeStreaming = mm.taskResponses.Count;
+            using var streamJob = MakeJob("exec", new Dictionary<string, object>
+            {
+                ["commandline"] = "cmd.exe /c echo hi",
+                ["output"] = true,
+                ["suspended"] = false,
+            }, taskId: "ex-stream");
+            await exec.Execute(streamJob);
+            Assert.IsNotNull(spawner.LastOptions);
+            Assert.IsTrue(spawner.LastOptions.output);
+            Assert.IsFalse(spawner.LastOptions.suspended);
+            Assert.AreEqual(countBeforeStreaming, mm.taskResponses.Count);
 
             // Spawn failure
             spawner.SpawnResult = false;
@@ -156,7 +238,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? failResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(failResp);
             Assert.AreEqual("error", failResp.status);
-            Assert.AreEqual("Failed to spawn process.", failResp.user_output);
+            Assert.IsTrue(failResp.completed);
+            using (JsonDocument failDoc = JsonDocument.Parse(failResp.user_output))
+            {
+                Assert.AreEqual("Failed to spawn process.", failDoc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("spawn_failed", failDoc.RootElement.GetProperty("code").GetString());
+            }
 
             // Missing commandline
             using var missingJob = MakeJob("exec", new Dictionary<string, object>(), taskId: "ex-2");
@@ -164,7 +251,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? missingResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(missingResp);
             Assert.AreEqual("error", missingResp.status);
-            Assert.AreEqual("Missing commandline", missingResp.user_output);
+            Assert.IsTrue(missingResp.completed);
+            using (JsonDocument missingDoc = JsonDocument.Parse(missingResp.user_output))
+            {
+                Assert.AreEqual("Missing commandline", missingDoc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("invalid_arguments", missingDoc.RootElement.GetProperty("code").GetString());
+            }
 
             // Malformed JSON
             using var badJob = new ServerJob(new ServerTask { id = "ex-3", command = "exec", parameters = "{bad" });
@@ -172,6 +264,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(badResp);
             Assert.AreEqual("error", badResp.status);
+            Assert.IsTrue(badResp.completed);
+            using (JsonDocument badDoc = JsonDocument.Parse(badResp.user_output))
+            {
+                Assert.AreEqual("invalid_arguments", badDoc.RootElement.GetProperty("code").GetString());
+                StringAssert.Contains(badDoc.RootElement.GetProperty("error").GetString(), "Failed to parse arguments");
+            }
         }
 
         [TestMethod]
@@ -188,7 +286,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? r1 = JsonSerializer.Deserialize<TaskResponse>(mm.GetTaskResponses().Single());
             Assert.IsNotNull(r1);
             Assert.AreEqual("error", r1.status);
-            Assert.AreEqual("Missing Assembly Bytes", r1.user_output);
+            Assert.IsTrue(r1.completed);
+            using (JsonDocument d1 = JsonDocument.Parse(r1.user_output))
+            {
+                Assert.AreEqual("Missing Assembly Bytes", d1.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("invalid_arguments", d1.RootElement.GetProperty("code").GetString());
+            }
 
             // Invalid base64
             using var badB64 = MakeJob("execute-assembly", new Dictionary<string, string> { ["asm"] = "!!!bad!!!" }, taskId: "ea-2");
@@ -196,7 +299,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? r2 = JsonSerializer.Deserialize<TaskResponse>(mm.GetTaskResponses().Single());
             Assert.IsNotNull(r2);
             Assert.AreEqual("error", r2.status);
-            Assert.AreEqual("Invalid base64 assembly bytes.", r2.user_output);
+            Assert.IsTrue(r2.completed);
+            using (JsonDocument d2 = JsonDocument.Parse(r2.user_output))
+            {
+                Assert.AreEqual("Invalid base64 assembly bytes.", d2.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("invalid_base64", d2.RootElement.GetProperty("code").GetString());
+            }
 
             // StdOut already captured
             Assert.IsTrue(mm.CaptureStdOut("other-task"));
@@ -207,7 +315,12 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? r3 = JsonSerializer.Deserialize<TaskResponse>(mm.GetTaskResponses().Single());
                 Assert.IsNotNull(r3);
                 Assert.AreEqual("error", r3.status);
-                Assert.AreEqual("Something already has StdOut captured", r3.user_output);
+                Assert.IsTrue(r3.completed);
+                using (JsonDocument d3 = JsonDocument.Parse(r3.user_output))
+                {
+                    Assert.AreEqual("Something already has StdOut captured", d3.RootElement.GetProperty("error").GetString());
+                    Assert.AreEqual("stdout_busy", d3.RootElement.GetProperty("code").GetString());
+                }
             }
             finally
             {
@@ -230,6 +343,11 @@ namespace Agent.Tests.PluginTests
             TaskResponse? r1 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r1);
             Assert.AreEqual("error", r1.status);
+            Assert.IsTrue(r1.completed);
+            using (JsonDocument d1 = JsonDocument.Parse(r1.user_output))
+            {
+                Assert.AreEqual("invalid_arguments", d1.RootElement.GetProperty("code").GetString());
+            }
 
             // Unloaded module without file
             using var unloaded = MakeJob("execute-module", new Dictionary<string, string> { ["name"] = "notloaded" }, taskId: "em-2");
@@ -237,7 +355,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? r2 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r2);
             Assert.AreEqual("error", r2.status);
-            Assert.AreEqual("Module not loaded.", r2.user_output);
+            Assert.IsTrue(r2.completed);
+            using (JsonDocument d2 = JsonDocument.Parse(r2.user_output))
+            {
+                Assert.AreEqual("Module not loaded.", d2.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("module_not_loaded", d2.RootElement.GetProperty("code").GetString());
+            }
 
             // Start module upload
             using var uploadStart = MakeJob("execute-module", new Dictionary<string, string>
@@ -257,14 +380,47 @@ namespace Agent.Tests.PluginTests
             TaskResponse? r3 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r3);
             Assert.AreEqual("error", r3.status);
-            Assert.AreEqual("Failed to get job", r3.user_output);
+            Assert.IsTrue(r3.completed);
+            using (JsonDocument d3 = JsonDocument.Parse(r3.user_output))
+            {
+                Assert.AreEqual("Failed to get job", d3.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("job_not_found", d3.RootElement.GetProperty("code").GetString());
+            }
 
-            // Empty chunk data
+            // Empty chunk data cleans up upload job
             await modPlugin.HandleNextMessage(new ServerTaskingResponse { task_id = "em-3", total_chunks = 1, chunk_num = 1, chunk_data = "" });
             TaskResponse? r4 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r4);
             Assert.AreEqual("error", r4.status);
-            Assert.AreEqual("No chunk data received.", r4.user_output);
+            Assert.IsTrue(r4.completed);
+            using (JsonDocument d4 = JsonDocument.Parse(r4.user_output))
+            {
+                Assert.AreEqual("No chunk data received.", d4.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("missing_chunk_data", d4.RootElement.GetProperty("code").GetString());
+            }
+
+            // Subsequent message for em-3 sees cleaned-up job
+            await modPlugin.HandleNextMessage(new ServerTaskingResponse { task_id = "em-3", total_chunks = 1, chunk_num = 1, chunk_data = Misc.Base64Encode("x") });
+            TaskResponse? r5 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(r5);
+            Assert.AreEqual("error", r5.status);
+            Assert.IsTrue(r5.completed);
+            using (JsonDocument d5 = JsonDocument.Parse(r5.user_output))
+            {
+                Assert.AreEqual("job_not_found", d5.RootElement.GetProperty("code").GetString());
+            }
+
+            // Failed upload must NOT leave a broken module registered under sample-mod
+            using var afterFail = MakeJob("execute-module", new Dictionary<string, string> { ["name"] = "sample-mod" }, taskId: "em-4");
+            await modPlugin.Execute(afterFail);
+            TaskResponse? r6 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(r6);
+            Assert.AreEqual("error", r6.status);
+            Assert.IsTrue(r6.completed);
+            using (JsonDocument d6 = JsonDocument.Parse(r6.user_output))
+            {
+                Assert.AreEqual("module_not_loaded", d6.RootElement.GetProperty("code").GetString());
+            }
         }
 
         [TestMethod]
@@ -275,16 +431,36 @@ namespace Agent.Tests.PluginTests
             IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("kill");
             Assert.IsNotNull(plugin, "Failed to load kill plugin.");
 
+            // Missing target
+            using var missingTarget = MakeJob("kill", new Dictionary<string, object>(), taskId: "k-0");
+            await plugin.Execute(missingTarget);
+            TaskResponse? errResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(errResp);
+            Assert.AreEqual("error", errResp.status);
+            Assert.IsTrue(errResp.completed);
+            using (JsonDocument errDoc = JsonDocument.Parse(errResp.user_output))
+            {
+                Assert.AreEqual("No ID or name specified.", errDoc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("invalid_arguments", errDoc.RootElement.GetProperty("code").GetString());
+            }
+
             // Nonexistent process name
+            string missingName = $"athena_no_such_proc_{Guid.NewGuid():N}";
             using var missingProc = MakeJob("kill", new Dictionary<string, object>
             {
-                ["name"] = $"athena_no_such_proc_{Guid.NewGuid():N}",
+                ["name"] = missingName,
             }, taskId: "k-1");
             await plugin.Execute(missingProc);
             TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(resp);
             Assert.IsTrue(resp.completed);
-            Assert.AreEqual("No processes found.", resp.user_output);
+            using (JsonDocument doc = JsonDocument.Parse(resp.user_output))
+            {
+                Assert.AreEqual(missingName, doc.RootElement.GetProperty("name").GetString());
+                Assert.AreEqual(0, doc.RootElement.GetProperty("matched").GetInt32());
+                Assert.AreEqual(0, doc.RootElement.GetProperty("killed").GetInt32());
+                Assert.AreEqual(0, doc.RootElement.GetProperty("results").GetArrayLength());
+            }
         }
 
         [TestMethod]
@@ -304,13 +480,22 @@ namespace Agent.Tests.PluginTests
             TaskResponse? r1 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r1);
             Assert.AreEqual("error", r1.status);
-            StringAssert.Contains(r1.user_output, "Invalid parameters");
+            Assert.IsTrue(r1.completed);
+            using (JsonDocument d1 = JsonDocument.Parse(r1.user_output))
+            {
+                StringAssert.Contains(d1.RootElement.GetProperty("error").GetString(), "Invalid parameters");
+            }
 
             using var malformed = new ServerJob(new ServerTask { id = "ssh-2", command = "ssh", parameters = "{bad" });
             await plugin.Execute(malformed);
             TaskResponse? r2 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r2);
             Assert.AreEqual("error", r2.status);
+            Assert.IsTrue(r2.completed);
+            using (JsonDocument d2 = JsonDocument.Parse(r2.user_output))
+            {
+                StringAssert.Contains(d2.RootElement.GetProperty("error").GetString(), "Failed to parse parameters");
+            }
         }
     }
 }

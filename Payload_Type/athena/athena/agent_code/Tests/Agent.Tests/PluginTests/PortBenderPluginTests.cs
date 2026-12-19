@@ -42,7 +42,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(badResp);
             Assert.AreEqual("error", badResp.status);
-            StringAssert.Contains(badResp.user_output, "Failed to parse parameters");
+            Assert.IsTrue(badResp.completed);
+            using (JsonDocument err = JsonDocument.Parse(badResp.user_output))
+            {
+                Assert.AreEqual("invalid_parameters", err.RootElement.GetProperty("code").GetString());
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse parameters");
+            }
 
             // Missing destination
             using var missingDest = MakeJob(new Dictionary<string, object> { ["port"] = 12345 }, "pb-nodest");
@@ -50,7 +55,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? noDestResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(noDestResp);
             Assert.AreEqual("error", noDestResp.status);
-            StringAssert.Contains(noDestResp.user_output, "Destination is required");
+            Assert.IsTrue(noDestResp.completed);
+            using (JsonDocument err = JsonDocument.Parse(noDestResp.user_output))
+            {
+                Assert.AreEqual("missing_destination", err.RootElement.GetProperty("code").GetString());
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Destination is required");
+            }
 
             // Malformed destination port
             using var badDest = MakeJob(new Dictionary<string, object> { ["port"] = 12345, ["destination"] = "127.0.0.1:99999" }, "pb-baddest");
@@ -58,7 +68,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? badDestResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(badDestResp);
             Assert.AreEqual("error", badDestResp.status);
-            StringAssert.Contains(badDestResp.user_output, "Failed to parse destination");
+            Assert.IsTrue(badDestResp.completed);
+            using (JsonDocument err = JsonDocument.Parse(badDestResp.user_output))
+            {
+                Assert.AreEqual("invalid_destination", err.RootElement.GetProperty("code").GetString());
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse destination");
+            }
 
             // Invalid local port
             using var badPort = MakeJob(new Dictionary<string, object> { ["port"] = 0, ["destination"] = "127.0.0.1:8080" }, "pb-badport");
@@ -66,7 +81,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? badPortResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(badPortResp);
             Assert.AreEqual("error", badPortResp.status);
-            StringAssert.Contains(badPortResp.user_output, "Failed to parse local port");
+            Assert.IsTrue(badPortResp.completed);
+            using (JsonDocument err = JsonDocument.Parse(badPortResp.user_output))
+            {
+                Assert.AreEqual("invalid_port", err.RootElement.GetProperty("code").GetString());
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse local port");
+            }
         }
 
         [TestMethod]
@@ -122,7 +142,15 @@ namespace Agent.Tests.PluginTests
 
                 TaskResponse? startResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(startResp);
-                Assert.AreEqual("Started Listener.", startResp.user_output);
+                Assert.IsFalse(startResp.completed);
+                using (JsonDocument startDoc = JsonDocument.Parse(startResp.user_output.Trim()))
+                {
+                    Assert.AreEqual("start", startDoc.RootElement.GetProperty("action").GetString());
+                    Assert.IsTrue(startDoc.RootElement.GetProperty("running").GetBoolean());
+                    Assert.AreEqual(localPort, startDoc.RootElement.GetProperty("port").GetInt32());
+                    Assert.AreEqual($"127.0.0.1:{remotePort}", startDoc.RootElement.GetProperty("destination").GetString());
+                    Assert.AreEqual("127.0.0.1", startDoc.RootElement.GetProperty("resolved_ip").GetString());
+                }
 
                 // Retry connect briefly while background Task.Run binds the listening socket
                 using var client = new TcpClient();
@@ -171,8 +199,17 @@ namespace Agent.Tests.PluginTests
                     .ToList();
 
                 Assert.IsFalse(stopResponses.Any(r => r.status == "error"), "Stopping port-bender should not emit socket errors.");
-                Assert.IsTrue(stopResponses.Any(r => r.task_id == "pb-start" && r.user_output == "Listener Stopped."));
-                Assert.IsTrue(stopResponses.Any(r => r.task_id == "pb-stop" && r.user_output == "Listener Stopped."));
+                TaskResponse startTaskStop = stopResponses.Single(r => r.task_id == "pb-start");
+                TaskResponse stopTaskStop = stopResponses.Single(r => r.task_id == "pb-stop");
+                Assert.IsTrue(startTaskStop.completed);
+                Assert.IsTrue(stopTaskStop.completed);
+                foreach (TaskResponse stopResp in new[] { startTaskStop, stopTaskStop })
+                {
+                    using JsonDocument stopDoc = JsonDocument.Parse(stopResp.user_output.Trim());
+                    Assert.AreEqual("stop", stopDoc.RootElement.GetProperty("action").GetString());
+                    Assert.IsFalse(stopDoc.RootElement.GetProperty("running").GetBoolean());
+                    Assert.AreEqual(localPort, stopDoc.RootElement.GetProperty("port").GetInt32());
+                }
             }
             finally
             {

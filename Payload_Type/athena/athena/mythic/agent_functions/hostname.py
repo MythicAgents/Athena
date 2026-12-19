@@ -20,6 +20,7 @@ class HostnameCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1082"]
     argument_class = HostnameArguments
+    browser_script = BrowserScript(script_name="hostname", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

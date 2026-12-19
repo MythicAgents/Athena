@@ -47,6 +47,7 @@ keylogger stop"""
     author = "@checkymander"
     attackmapping = ["T1056.001"]
     argument_class = KeyloggerArguments
+    browser_script = BrowserScript(script_name="keylogger", author="@checkymander")
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
     )

@@ -47,6 +47,7 @@ class ZipCommand(CommandBase):
     author = "@checkymander"
     argument_class = ZipArguments
     attackmapping = ["T1560.001"]
+    browser_script = BrowserScript(script_name="zip", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

@@ -47,7 +47,11 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(response);
                 Assert.IsTrue(response.completed);
-                Assert.AreEqual(string.Join(Environment.NewLine, new[] { "line4", "line5", "line6" }), response.user_output);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual(tempFile, doc.RootElement.GetProperty("path").GetString());
+                string[] lines = doc.RootElement.GetProperty("lines").EnumerateArray().Select(e => e.GetString()!).ToArray();
+                CollectionAssert.AreEqual(new[] { "line4", "line5", "line6" }, lines);
             }
             finally
             {
@@ -82,7 +86,11 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(response);
                 Assert.IsTrue(response.completed);
-                Assert.AreEqual($"only1{Environment.NewLine}only2", response.user_output);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                Assert.AreEqual(tempFile, doc.RootElement.GetProperty("path").GetString());
+                string[] lines = doc.RootElement.GetProperty("lines").EnumerateArray().Select(e => e.GetString()!).ToArray();
+                CollectionAssert.AreEqual(new[] { "only1", "only2" }, lines);
             }
             finally
             {
@@ -113,7 +121,10 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(response);
             Assert.AreEqual("error", response.status);
             Assert.IsTrue(response.completed);
-            Assert.AreEqual("File doesn't exist!", response.user_output);
+
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual("File doesn't exist!", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -143,7 +154,24 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(final);
                 Assert.IsTrue(final.completed);
-                Assert.AreEqual("Stopped watching file.", final.user_output);
+                Assert.AreEqual(string.Empty, final.user_output);
+
+                List<JsonDocument> docs = mm.GetNdJsonDocuments();
+                try
+                {
+                    Assert.AreEqual(2, docs.Count);
+                    Assert.AreEqual(tempFile, docs[0].RootElement.GetProperty("path").GetString());
+                    Assert.AreEqual("initial-1", docs[0].RootElement.GetProperty("line").GetString());
+                    Assert.AreEqual(tempFile, docs[1].RootElement.GetProperty("path").GetString());
+                    Assert.AreEqual("initial-2", docs[1].RootElement.GetProperty("line").GetString());
+                }
+                finally
+                {
+                    foreach (JsonDocument doc in docs)
+                    {
+                        doc.Dispose();
+                    }
+                }
             }
             finally
             {

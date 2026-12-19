@@ -1,58 +1,74 @@
-﻿using Agent.Interfaces;
-using System;
-using System.Collections.Generic;
-using System.Collections;
-using System.Text;
-using System.Text.Json;
+﻿using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
 
 namespace Agent
 {
+    internal sealed class CatOutput
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("content")]
+        public string Content { get; set; } = string.Empty;
+
+        [JsonPropertyName("bytes")]
+        public long Bytes { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(CatOutput))]
+    internal partial class CatJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "cat";
-        private IMessageManager messageManager { get; set; }
-        private ITokenManager tokenManager { get; set; }
+        private readonly IMessageManager _messageManager;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.tokenManager = tokenManager;
+            _messageManager = messageManager;
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             try
             {
                 Dictionary<string, string>? args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                if (args is null || !args.TryGetValue("path", out var rawPath) || string.IsNullOrWhiteSpace(rawPath))
+                if (args is null || !args.TryGetValue("path", out string? rawPath) || string.IsNullOrWhiteSpace(rawPath))
                 {
-                    messageManager.Write("Missing path parameter", job.task.id, true, "error");
-                    return;
+                    _messageManager.WriteError(job.task.id, "Missing path parameter", "invalid_arguments");
+                    return Task.CompletedTask;
                 }
 
                 string cleanPath = PathHelper.ExpandPath(rawPath);
-
                 if (!File.Exists(cleanPath))
                 {
-                    messageManager.Write("File does not exist", job.task.id, true, "error");
-                    return;
+                    _messageManager.WriteError(job.task.id, "File does not exist", "not_found");
+                    return Task.CompletedTask;
                 }
 
-                string fileContents = File.ReadAllText(cleanPath);
+                long fileBytes = new FileInfo(cleanPath).Length;
+                string fileContents = File.ReadAllText(cleanPath) ?? string.Empty;
 
-                if (string.IsNullOrEmpty(fileContents))
+                var output = new CatOutput
                 {
-                    fileContents = string.Empty;
-                }
+                    Path = cleanPath,
+                    Content = fileContents,
+                    Bytes = fileBytes,
+                };
 
-                messageManager.Write(fileContents, job.task.id, true);
+                _messageManager.WriteJson(job.task.id, output, CatJsonContext.Default.CatOutput);
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                _messageManager.WriteError(job.task.id, e.Message, "cat_error");
             }
+
+            return Task.CompletedTask;
         }
     }
 }

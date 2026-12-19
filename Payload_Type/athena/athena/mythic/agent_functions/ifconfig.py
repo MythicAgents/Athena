@@ -19,6 +19,7 @@ class IfconfigCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1016", "T1082"]
     argument_class = IfconfigArguments
+    browser_script = BrowserScript(script_name="ifconfig", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

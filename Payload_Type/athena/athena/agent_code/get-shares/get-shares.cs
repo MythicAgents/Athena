@@ -3,6 +3,7 @@ using Agent.Models;
 using Agent.Utilities;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace get_shares
 {
@@ -11,6 +12,36 @@ namespace get_shares
 
 namespace Agent
 {
+    internal sealed class ShareEntryOutput
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("type")]
+        public uint Type { get; set; }
+
+        [JsonPropertyName("remark")]
+        public string Remark { get; set; } = string.Empty;
+    }
+
+    internal sealed class HostSharesOutput
+    {
+        [JsonPropertyName("host")]
+        public string Host { get; set; } = string.Empty;
+
+        [JsonPropertyName("shares")]
+        public List<ShareEntryOutput> Shares { get; set; } = new();
+
+        [JsonPropertyName("error")]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(HostSharesOutput))]
+    internal partial class GetSharesJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "get-shares";
@@ -68,53 +99,77 @@ namespace Agent
 
         public Task Execute(ServerJob job)
         {
+            string[] targets;
             try
             {
                 Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                if (!TryParseTargets(args, out string[] targets, out string? errorMessage))
+                if (!TryParseTargets(args, out targets, out string? errorMessage))
                 {
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        completed = true,
-                        user_output = errorMessage ?? "No hosts found.",
-                        task_id = job.task.id,
-                        status = "error",
-                    });
+                    messageManager.WriteError(job.task.id, errorMessage ?? "No hosts found.", "invalid_arguments");
                     return Task.CompletedTask;
-                }
-
-                foreach (string server in targets)
-                {
-                    var sb = new StringBuilder();
-                    try
-                    {
-                        IReadOnlyList<get_shares.ShareRecord> shares = _shareEnumerator(server);
-                        sb.AppendLine($"List of Shares on {server}:\r\n");
-                        sb.AppendLine("Share Name\tComment\t\tType");
-                        sb.AppendLine("--------------------------------------------");
-                        foreach (var s in shares)
-                        {
-                            sb.AppendLine($"{s.NetName}\t\t{s.Remark}\t{s.ShareType}");
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        sb.AppendLine(server);
-                        sb.AppendLine(e.ToString());
-                    }
-
-                    sb.AppendLine();
-                    messageManager.Write(sb.ToString(), job.task.id, false);
                 }
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, e.Message, "get_shares_error");
                 return Task.CompletedTask;
             }
 
-            messageManager.Write("Finished executing.", job.task.id, true);
+            try
+            {
+                foreach (string server in targets)
+                {
+                    HostSharesOutput record = QueryHostShares(server);
+                    messageManager.WriteNdJson(job.task.id, record, GetSharesJsonContext.Default.HostSharesOutput);
+                }
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new ErrorOutput { Error = e.ToString(), Code = "get_shares_error" },
+                    StructuredOutputJsonContext.Default.ErrorOutput,
+                    completed: true,
+                    status: "error");
+                return Task.CompletedTask;
+            }
+
+            messageManager.WriteComplete(job.task.id);
             return Task.CompletedTask;
+        }
+
+        private HostSharesOutput QueryHostShares(string server)
+        {
+            try
+            {
+                IReadOnlyList<get_shares.ShareRecord> shares = _shareEnumerator(server);
+                var entries = new List<ShareEntryOutput>(shares.Count);
+                foreach (get_shares.ShareRecord share in shares)
+                {
+                    entries.Add(new ShareEntryOutput
+                    {
+                        Name = share.NetName ?? string.Empty,
+                        Type = share.ShareType,
+                        Remark = share.Remark ?? string.Empty,
+                    });
+                }
+
+                return new HostSharesOutput
+                {
+                    Host = server,
+                    Shares = entries,
+                    Error = null,
+                };
+            }
+            catch (Exception e)
+            {
+                return new HostSharesOutput
+                {
+                    Host = server,
+                    Shares = new List<ShareEntryOutput>(),
+                    Error = e.Message,
+                };
+            }
         }
 
         private static bool TryParseTargets(Dictionary<string, string> args, out string[] targets, out string? errorMessage)
@@ -161,8 +216,7 @@ namespace Agent
                 int ret = NetShareEnum(server, 1, ref bufPtr, MaxPreferredLength, ref entriesread, ref totalentries, ref resumeHandle);
                 if (ret != NerrSuccess)
                 {
-                    shareInfos.Add(new get_shares.ShareRecord($"ERROR CODE = {ret}", 0, string.Empty));
-                    return shareInfos;
+                    throw new InvalidOperationException($"NetShareEnum failed with error code {ret}");
                 }
 
                 IntPtr currentPtr = bufPtr;

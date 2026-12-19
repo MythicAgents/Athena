@@ -19,6 +19,7 @@ class EchoCommand(CommandBase):
     supported_ui_features = ["task_response:interactive"]
     argument_class = EchoArguments
     attackmapping = ["T1005", "T1552.001"]
+    browser_script = BrowserScript(script_name="echo", author="@checkymander")
     attributes = CommandAttributes(
     )
 

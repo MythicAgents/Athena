@@ -1,11 +1,50 @@
-﻿using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 
 namespace Agent
 {
+    internal sealed class KillProcessResult
+    {
+        [JsonPropertyName("pid")]
+        public int Pid { get; set; }
+
+        [JsonPropertyName("killed")]
+        public bool Killed { get; set; }
+
+        [JsonPropertyName("tree")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Tree { get; set; }
+
+        [JsonPropertyName("error")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Error { get; set; }
+    }
+
+    internal sealed class KillByNameOutput
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("matched")]
+        public int Matched { get; set; }
+
+        [JsonPropertyName("killed")]
+        public int Killed { get; set; }
+
+        [JsonPropertyName("results")]
+        public List<KillProcessResult> Results { get; set; } = new();
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(KillProcessResult))]
+    [JsonSerializable(typeof(KillByNameOutput))]
+    internal partial class KillJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "kill";
@@ -18,81 +57,129 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            KillArgs args = WireJson.Deserialize<KillArgs>(job.task.parameters);
-            if(args is null){
+            KillArgs? args;
+            try
+            {
+                args = WireJson.Deserialize<KillArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
                 return;
             }
-            if(args.id < 1 && string.IsNullOrEmpty(args.name))
+
+            if (args is null || (args.id < 1 && string.IsNullOrEmpty(args.name)))
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = "No ID or name specified.",
-                    task_id = job.task.id,
-                    status = "error"
-                });
+                messageManager.WriteError(job.task.id, "No ID or name specified.", "invalid_arguments");
+                return;
             }
-            
-            if(args.id > 0)
+
+            if (args.id > 0)
             {
                 await KillById(args, job.task.id);
             }
             else
             {
-                await KillByName(args.name, job.task.id);
+                await KillByName(args.name, args.tree, job.task.id);
             }
         }
-        public async Task KillByName(string name, string task_id)
-        {
-            StringBuilder sb = new StringBuilder();
-            Process[] processes = Process.GetProcessesByName(name);
 
-            if(processes.Length == 0)
+        public Task KillByName(string name, string task_id) => KillByName(name, false, task_id);
+
+        public Task KillByName(string name, bool tree, string task_id)
+        {
+            Process[] processes;
+            try
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = "No processes found.",
-                    task_id = task_id,
-                });
-                return;
+                processes = Process.GetProcessesByName(name);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(task_id, e.Message, "kill_error");
+                return Task.CompletedTask;
             }
 
+            if (processes.Length == 0)
+            {
+                messageManager.WriteJson(
+                    task_id,
+                    new KillByNameOutput
+                    {
+                        Name = name,
+                        Matched = 0,
+                        Killed = 0,
+                        Results = new List<KillProcessResult>(),
+                    },
+                    KillJsonContext.Default.KillByNameOutput);
+                return Task.CompletedTask;
+            }
+
+            var results = new ConcurrentBag<KillProcessResult>();
             Parallel.ForEach(processes, proc =>
             {
-                try
+                using (proc)
                 {
-                    proc.Kill();
-                    proc.WaitForExit();
-                    sb.AppendLine(proc.Id+ ": exited.");
-                }
-                catch (Exception e)
-                {
-                    sb.AppendLine(proc.Id+ ": " + e);
+                    int pid = proc.Id;
+                    try
+                    {
+                        proc.Kill(tree);
+                        proc.WaitForExit();
+                        results.Add(new KillProcessResult
+                        {
+                            Pid = pid,
+                            Killed = true,
+                            Tree = tree,
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        results.Add(new KillProcessResult
+                        {
+                            Pid = pid,
+                            Killed = false,
+                            Tree = tree,
+                            Error = e.Message,
+                        });
+                    }
                 }
             });
 
-            messageManager.AddTaskResponse(new TaskResponse
-            {
-                completed = true,
-                user_output = sb.ToString(),
-                task_id = task_id,
-            });
+            var resultList = results.OrderBy(r => r.Pid).ToList();
+            messageManager.WriteJson(
+                task_id,
+                new KillByNameOutput
+                {
+                    Name = name,
+                    Matched = processes.Length,
+                    Killed = resultList.Count(r => r.Killed),
+                    Results = resultList,
+                },
+                KillJsonContext.Default.KillByNameOutput);
 
+            return Task.CompletedTask;
         }
+
         public async Task KillById(KillArgs args, string task_id)
         {
-            using (var proc = Process.GetProcessById(args.id))
+            try
             {
+                using var proc = Process.GetProcessById(args.id);
                 proc.Kill(args.tree);
                 await proc.WaitForExitAsync();
 
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = "Process ID " + proc.Id + " killed.",
-                    task_id = task_id,
-                });
+                messageManager.WriteJson(
+                    task_id,
+                    new KillProcessResult
+                    {
+                        Pid = proc.Id,
+                        Killed = true,
+                        Tree = args.tree,
+                    },
+                    KillJsonContext.Default.KillProcessResult);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(task_id, e.Message, "kill_error");
             }
         }
     }

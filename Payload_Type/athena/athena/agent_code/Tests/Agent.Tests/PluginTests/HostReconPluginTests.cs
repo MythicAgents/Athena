@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 
@@ -27,7 +27,7 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task PwdPlugin_ReturnsCurrentWorkingDirectory()
+        public async Task PwdPlugin_ReturnsStructuredCurrentWorkingDirectory()
         {
             // Arrange
             var (plugin, mm, _) = LoadPlugin("pwd");
@@ -40,11 +40,12 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            Assert.AreEqual(Directory.GetCurrentDirectory(), response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual(Directory.GetCurrentDirectory(), doc.RootElement.GetProperty("path").GetString());
         }
 
         [TestMethod]
-        public async Task HostnamePlugin_ReturnsMachineHostName()
+        public async Task HostnamePlugin_ReturnsStructuredMachineHostName()
         {
             // Arrange
             var (plugin, mm, _) = LoadPlugin("hostname");
@@ -57,15 +58,21 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            Assert.AreEqual(Dns.GetHostName(), response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual(Dns.GetHostName(), doc.RootElement.GetProperty("hostname").GetString());
         }
 
         [TestMethod]
-        public async Task WhoamiPlugin_ReturnsDomainAndUserName()
+        public async Task WhoamiPlugin_ReturnsStructuredDomainAndUserName()
         {
             // Arrange
             var (plugin, mm, _) = LoadPlugin("whoami");
             using var job = MakeJob("whoami");
+            string expectedDomain = Environment.UserDomainName;
+            string expectedUser = Environment.UserName;
+            string expectedFullName = string.IsNullOrEmpty(expectedDomain)
+                ? expectedUser
+                : $"{expectedDomain}\\{expectedUser}";
 
             // Act
             await plugin.Execute(job);
@@ -74,7 +81,11 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            Assert.AreEqual($"{Environment.UserDomainName}\\{Environment.UserName}", response.user_output);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            JsonElement root = doc.RootElement;
+            Assert.AreEqual(expectedUser, root.GetProperty("user").GetString());
+            Assert.AreEqual(expectedDomain, root.GetProperty("domain").GetString());
+            Assert.AreEqual(expectedFullName, root.GetProperty("full_name").GetString());
         }
 
         [TestMethod]
@@ -97,7 +108,7 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task UptimePlugin_ReturnsFormattedCurrentTimeAndUptime()
+        public async Task UptimePlugin_ReturnsStructuredCurrentTimeAndUptime()
         {
             // Arrange
             var (plugin, mm, _) = LoadPlugin("uptime");
@@ -110,34 +121,66 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            StringAssert.Contains(response.user_output, "Current Time:");
-            StringAssert.Contains(response.user_output, "Days");
-            StringAssert.Contains(response.user_output, "Hours");
-            StringAssert.Contains(response.user_output, "Mins");
-            StringAssert.Contains(response.user_output, "Seconds");
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            JsonElement root = doc.RootElement;
+            string? currentTimeUtc = root.GetProperty("current_time_utc").GetString();
+            Assert.IsFalse(string.IsNullOrEmpty(currentTimeUtc));
+            Assert.IsTrue(
+                DateTimeOffset.TryParse(currentTimeUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _),
+                $"Expected valid ISO 8601 timestamp, got '{currentTimeUtc}'.");
+            Assert.IsTrue(root.GetProperty("uptime_ms").GetInt64() >= 0);
+            Assert.IsTrue(root.GetProperty("days").GetInt32() >= 0);
+            int hours = root.GetProperty("hours").GetInt32();
+            int minutes = root.GetProperty("minutes").GetInt32();
+            int seconds = root.GetProperty("seconds").GetInt32();
+            Assert.IsTrue(hours >= 0 && hours < 24);
+            Assert.IsTrue(minutes >= 0 && minutes < 60);
+            Assert.IsTrue(seconds >= 0 && seconds < 60);
         }
 
         [TestMethod]
-        public async Task DrivesPlugin_PrettyOutput_ReturnsValidDriveJsonList()
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task DrivesPlugin_AlwaysReturnsStructuredDriveJsonList(bool prettyOutput)
         {
             // Arrange
-            var (prettyPlugin, prettyMm, _) = LoadPlugin("drives", prettyOutput: true);
+            var (plugin, mm, _) = LoadPlugin("drives", prettyOutput: prettyOutput);
             using var job = MakeJob("drives", taskId: "drv-1");
 
             // Act
-            await prettyPlugin.Execute(job);
-            TaskResponse? prettyResp = JsonSerializer.Deserialize<TaskResponse>(prettyMm.GetRecentOutput());
+            await plugin.Execute(job);
+            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
-            Assert.IsNotNull(prettyResp);
-            Assert.IsTrue(prettyResp.completed);
-            List<DriveObject>? drives = JsonSerializer.Deserialize<List<DriveObject>>(prettyResp.user_output);
-            Assert.IsNotNull(drives);
-            Assert.IsTrue(drives.Count > 0, "Expected at least one drive in pretty JSON output.");
+            Assert.IsNotNull(response);
+            Assert.IsTrue(response.completed);
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual(JsonValueKind.Array, doc.RootElement.ValueKind);
+            Assert.IsTrue(doc.RootElement.GetArrayLength() > 0, "Expected at least one drive in JSON output.");
+
+            bool foundReadyDrive = false;
+            foreach (JsonElement drive in doc.RootElement.EnumerateArray())
+            {
+                Assert.IsFalse(string.IsNullOrEmpty(drive.GetProperty("name").GetString()));
+                Assert.IsFalse(string.IsNullOrEmpty(drive.GetProperty("type").GetString()));
+                Assert.AreEqual(JsonValueKind.String, drive.GetProperty("label").ValueKind);
+                Assert.AreEqual(JsonValueKind.String, drive.GetProperty("format").ValueKind);
+                long freeBytes = drive.GetProperty("free_bytes").GetInt64();
+                long totalBytes = drive.GetProperty("total_bytes").GetInt64();
+                bool isReady = drive.GetProperty("is_ready").GetBoolean();
+                Assert.IsTrue(freeBytes >= 0);
+                Assert.IsTrue(totalBytes >= 0);
+                if (isReady && totalBytes > 0)
+                {
+                    foundReadyDrive = true;
+                }
+            }
+
+            Assert.IsTrue(foundReadyDrive, "Expected at least one ready drive with total_bytes > 0.");
         }
 
         [TestMethod]
-        public async Task PsPlugin_IncludesCurrentProcessInProcessTaskResponse()
+        public async Task PsPlugin_IncludesCurrentProcessInProcessTaskResponseAndUserOutputJson()
         {
             // Arrange
             var (plugin, mm, _) = LoadPlugin("ps");
@@ -154,11 +197,29 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(response.processes);
             Assert.IsTrue(
                 response.processes.Any(p => p.process_id == currentPid),
-                $"Expected current process PID {currentPid} in ps output.");
+                $"Expected current process PID {currentPid} in ps ProcessTaskResponse.processes.");
+
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual(JsonValueKind.Array, doc.RootElement.ValueKind);
+            bool foundInJson = false;
+            foreach (JsonElement proc in doc.RootElement.EnumerateArray())
+            {
+                int pid = proc.GetProperty("process_id").GetInt32();
+                _ = proc.GetProperty("parent_process_id").GetInt32();
+                Assert.AreEqual(JsonValueKind.String, proc.GetProperty("name").ValueKind);
+                _ = proc.GetProperty("start_time").GetInt64();
+                Assert.AreEqual(JsonValueKind.String, proc.GetProperty("description").ValueKind);
+                if (pid == currentPid)
+                {
+                    foundInJson = true;
+                }
+            }
+
+            Assert.IsTrue(foundInJson, $"Expected current process PID {currentPid} in ps user_output JSON.");
         }
 
         [TestMethod]
-        public async Task IfconfigPlugin_ReturnsNetworkInterfaceDetails()
+        public async Task IfconfigPlugin_ReturnsStructuredNetworkInterfaceDetails()
         {
             // Arrange
             var (plugin, mm, _) = LoadPlugin("ifconfig");
@@ -171,20 +232,28 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            StringAssert.Contains(response.user_output, "Description:");
-            StringAssert.Contains(response.user_output, "Addresses:");
-            StringAssert.Contains(response.user_output, "Default Gateway:");
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            Assert.AreEqual(JsonValueKind.Array, doc.RootElement.ValueKind);
+            Assert.IsTrue(doc.RootElement.GetArrayLength() > 0, "Expected at least one network interface.");
+
+            foreach (JsonElement iface in doc.RootElement.EnumerateArray())
+            {
+                Assert.AreEqual(JsonValueKind.String, iface.GetProperty("name").ValueKind);
+                Assert.AreEqual(JsonValueKind.String, iface.GetProperty("description").ValueKind);
+                Assert.AreEqual(JsonValueKind.String, iface.GetProperty("type").ValueKind);
+                Assert.AreEqual(JsonValueKind.String, iface.GetProperty("status").ValueKind);
+                Assert.AreEqual(JsonValueKind.String, iface.GetProperty("mac_address").ValueKind);
+                Assert.AreEqual(JsonValueKind.Array, iface.GetProperty("ipv4_addresses").ValueKind);
+                Assert.AreEqual(JsonValueKind.Array, iface.GetProperty("ipv6_addresses").ValueKind);
+                Assert.AreEqual(JsonValueKind.Array, iface.GetProperty("subnet_masks").ValueKind);
+                Assert.AreEqual(JsonValueKind.Array, iface.GetProperty("gateways").ValueKind);
+                Assert.AreEqual(JsonValueKind.Array, iface.GetProperty("dns_servers").ValueKind);
+            }
         }
 
         [TestMethod]
-        public async Task NetstatPlugin_OnWindows_ReturnsTcpTableHeader()
+        public async Task NetstatPlugin_ReturnsStructuredTcpConnectionsOrPlatformError()
         {
-            if (!OperatingSystem.IsWindows())
-            {
-                Assert.Inconclusive("netstat uses Windows iphlpapi.dll.");
-                return;
-            }
-
             // Arrange
             var (plugin, mm, _) = LoadPlugin("netstat");
             using var job = MakeJob("netstat");
@@ -196,7 +265,27 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            StringAssert.StartsWith(response.user_output, "Proto Local Address Foreign Address State PID");
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.AreEqual("error", response.status);
+                Assert.AreEqual("unsupported_platform", doc.RootElement.GetProperty("code").GetString());
+                Assert.IsFalse(string.IsNullOrEmpty(doc.RootElement.GetProperty("error").GetString()));
+                return;
+            }
+
+            Assert.AreEqual(JsonValueKind.Array, doc.RootElement.ValueKind);
+            foreach (JsonElement conn in doc.RootElement.EnumerateArray())
+            {
+                Assert.AreEqual("TCP", conn.GetProperty("protocol").GetString());
+                Assert.IsFalse(string.IsNullOrEmpty(conn.GetProperty("local_address").GetString()));
+                Assert.IsTrue(conn.GetProperty("local_port").GetInt32() >= 0);
+                Assert.IsFalse(string.IsNullOrEmpty(conn.GetProperty("remote_address").GetString()));
+                Assert.IsTrue(conn.GetProperty("remote_port").GetInt32() >= 0);
+                Assert.IsFalse(string.IsNullOrEmpty(conn.GetProperty("state").GetString()));
+                Assert.IsTrue(conn.GetProperty("pid").GetInt32() >= 0);
+            }
         }
     }
 }

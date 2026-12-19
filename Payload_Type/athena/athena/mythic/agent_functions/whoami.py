@@ -18,6 +18,7 @@ class WhoamiCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1033"]
     argument_class = WhoamiArguments
+    browser_script = BrowserScript(script_name="whoami", author="@checkymander")
     attributes = CommandAttributes(
     )
     

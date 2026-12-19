@@ -66,6 +66,7 @@ zip-dl /path/to/folder -force true
     author = "@checkymander"
     argument_class = ZipDlArguments
     attackmapping = ["T1560.001", "T1041"]
+    browser_script = BrowserScript(script_name="zip-dl", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

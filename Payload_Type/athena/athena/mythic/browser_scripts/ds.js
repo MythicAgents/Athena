@@ -1,152 +1,203 @@
 function(task, responses){
-    if(task.status.includes("error")){
-        var combined = responses.reduce( (prev, cur) => {
-            return prev + cur;
-        }, "");
-        return {'plaintext': combined};
-    }else if(responses.length > 0){
-        var task_output = "";
-        for(let i = 0; i < responses.length; i++)
-        {
-            var task_data = responses[i];
-            try{
-                var data = JSON.parse(task_data);
-            }catch(error){
-               var combined = responses.reduce( (prev, cur) => {
-                    return prev + cur;
-                }, "");
-                return {'plaintext': combined};
+    if(responses.length === 0){
+        return {"plaintext": task.completed ? "No output from command." : "Waiting for response..."};
+    }
+    let combined = responses.join("").trim();
+    if(!combined){
+        return {"plaintext": task.completed ? "No output from command." : "Waiting for response..."};
+    }
+
+    let pad2 = function(hex){
+        return hex.length < 2 ? "0" + hex : hex;
+    };
+
+    let decodeBase64Bytes = function(b64){
+        try{
+            let binary = atob(b64);
+            let bytes = new Uint8Array(binary.length);
+            for(let i = 0; i < binary.length; i++){
+                bytes[i] = binary.charCodeAt(i);
             }
-
-            data.forEach(item => 
-            {
-                task_output += item["DistinguishedName"] + "\n";
-                var attribs = item["Attributes"];
-                var attribKeys = Object.keys(attribs);
-                attribKeys.forEach(function(key){
-                    var value = "";
-                    var attribute = attribs[key];
-                    if(key == "objectguid"){
-                        String.prototype.padLeft = function( len, str ) {
-                            //return Array( len - String(this).length + 1 ).join(str) + this;
-                            var s = this;
-                            str = str || '0';
-                            if ( str.length > 0 ) {
-                                while ( s.length < len ) {
-                                    s = ( str + s );
-                                };
-                            }
-                            return s;
-                        }
-                        var binaryString = atob(attribute[0]);
-                        var buf = new Uint8Array(binaryString.length);
-                        for (var i = 0; i < binaryString.length; i++) {
-                            buf[i] = binaryString.charCodeAt(i);
-                        }
-                        
-                        var guidValueArr = buf;
-                        var guid = "";
-                        for ( i = 0; i < guidValueArr.length; i ++ ) {
-                            guid += guidValueArr[i].toString(16).padLeft(2,"0");
-                        }
-                        var guidFormatted = guid.replace(/(.{2})(.{2})(.{2})(.{2})(.{2})(.{2})(.{2})(.{2})(.{4})(.{12})/, "$4$3$2$1-$6$5-$8$7-$9-$10");
-                        value = guidFormatted;
-                    }
-                    else if(key == "objectsid"){
-                        let pad = function(s) { if (s.length < 2) { return `0${s}`; } else { return s; } };
-                        var binaryString = atob(attribute[0]);
-                        var buf = new Uint8Array(binaryString.length);
-                        for (var i = 0; i < binaryString.length; i++) {
-                            buf[i] = binaryString.charCodeAt(i);
-                        }
-                        
-                        var asc, end;
-                        var i;
-                        
-                        var version = buf[0];
-                        var subAuthorityCount   = buf[1];
-                        var identifierAuthority = parseInt(((() => {
-                            var result = [];
-                            for (i = 2; i <= 7; i++) {
-                              result.push(buf[i].toString(16));
-                            }
-                            return result;
-                        })()).join(''), 16);
-                        
-                        var sidString = `S-${version}-${identifierAuthority}`;
-                        
-                        for (i = 0, end = subAuthorityCount-1, asc = 0 <= end; asc ? i <= end : i >= end; asc ? i++ : i--) {
-                            var subAuthOffset = i * 4;
-                            var tmp =
-                            pad(buf[11 + subAuthOffset].toString(16)) +
-                            pad(buf[10 + subAuthOffset].toString(16)) +
-                            pad(buf[9  + subAuthOffset].toString(16)) +
-                            pad(buf[8  + subAuthOffset].toString(16));
-                            sidString += `-${parseInt(tmp, 16)}`;
-                        }
-                        
-                        value = sidString;
-                        //var binaryString = atob(attribute[0]);
-                        //var revision = binaryString.charCodeAt(0);
-                        //var subAuthorityCount = binaryString.charCodeAt(1);
-                        //var subAuthorities = [];
-                        //for (let i = 0; i < subAuthorityCount; i++) {
-                        //    var start = 2 + i * 4;
-                        //    var subAuthorityBytes = binaryString.slice(start, start + 4);
-                        //    var subAuthorityValue = (subAuthorityBytes.charCodeAt(0))
-                        //      + (subAuthorityBytes.charCodeAt(1) << 8)
-                        //      + (subAuthorityBytes.charCodeAt(2) << 16)
-                        //      + (subAuthorityBytes.charCodeAt(3) << 24);
-                        //    subAuthorities.push(subAuthorityValue);
-                        //}
-                        //var objectSid = `S-${revision}-${subAuthorities.join('')}`;
-                        //value = objectSid + " " + attribute[0]; 
-                    }
-                    else if(key == "pwdlastset" || key == "lastlogontimestamp" || key == "lastlogon" || key == "badpasswordtime" || key == "accountexpires"){
-                        var binaryString = atob(attribute[0]);
-                        var decimalValue = binaryString.charCodeAt(0)
-                            + (binaryString.charCodeAt(1) << 8)
-                            + (binaryString.charCodeAt(2) << 16)
-                            + (binaryString.charCodeAt(3) << 24);
-                        
-                        var date = new Date(binaryString/1e4-1.16444736e13);
-                        value = date.toISOString();
-                        
-                    }
-                    else if (key == "memberof" || key == "member"){
-                        //value += "\n"
-                    attribute.forEach(function(attr){
-                        value += "\n\t\t" + atob(attr) + " "; 
-                    });  
-                    }
-                    else if(key == "whencreated" || key == "whenchanged" || key == "dscorepropagationdata" ){
-                        attribute.forEach(function(attr){
-                            var fullstamp = atob(attr)
-                            var timestamp = fullstamp.split('.')[0]
-                            var year = timestamp.substr(0, 4);
-                            var month = timestamp.substr(4, 2) - 1; // JavaScript months are zero-based
-                            var day = timestamp.substr(6, 2);
-                            var hour = timestamp.substr(8, 2);
-                            var minute = timestamp.substr(10, 2);
-                            var second = timestamp.substr(12, 2);
-                            var date = new Date(year, month, day, hour, minute, second);
-                            value += "\n\t\t" + date.toISOString() + " "; 
-                        }); 
-                    }
-                    else{
-                       attribute.forEach(function(attr){
-                       value += atob(attr) + " "; 
-                    });  
-                    }
-                    task_output += "    " + key + ": " + value + "\n";
-                });
-                task_output += "\n";
-            });
-
-
+            return bytes;
+        }catch(e){
+            return null;
         }
-        return {"plaintext" : task_output};
-    }else{
-        return {"plaintext": "Task Not Returned."};
+    };
+
+    let decodeBase64Text = function(b64){
+        let bytes = decodeBase64Bytes(b64);
+        if(!bytes){
+            return "(binary data)";
+        }
+        try{
+            if(typeof TextDecoder !== "undefined"){
+                return new TextDecoder("utf-8", {fatal: false}).decode(bytes);
+            }
+            return atob(b64);
+        }catch(e){
+            return "(binary data)";
+        }
+    };
+
+    let decodeGuid = function(b64){
+        let buf = decodeBase64Bytes(b64);
+        if(!buf || buf.length < 16){
+            return "(invalid guid)";
+        }
+        let hex = "";
+        for(let i = 0; i < 16; i++){
+            hex += pad2(buf[i].toString(16));
+        }
+        return hex.replace(/(.{2})(.{2})(.{2})(.{2})(.{2})(.{2})(.{2})(.{2})(.{4})(.{12})/, "$4$3$2$1-$6$5-$8$7-$9-$10");
+    };
+
+    let decodeSid = function(b64){
+        let buf = decodeBase64Bytes(b64);
+        if(!buf || buf.length < 8){
+            return "(invalid sid)";
+        }
+        let version = buf[0];
+        let subAuthorityCount = buf[1];
+        if(buf.length < 8 + subAuthorityCount * 4){
+            return "(invalid sid)";
+        }
+        let idAuthHex = "";
+        for(let i = 2; i <= 7; i++){
+            idAuthHex += pad2(buf[i].toString(16));
+        }
+        let identifierAuthority = parseInt(idAuthHex, 16);
+        let sid = `S-${version}-${identifierAuthority}`;
+        for(let i = 0; i < subAuthorityCount; i++){
+            let off = 8 + i * 4;
+            let subHex = pad2(buf[off + 3].toString(16))
+                + pad2(buf[off + 2].toString(16))
+                + pad2(buf[off + 1].toString(16))
+                + pad2(buf[off].toString(16));
+            sid += `-${parseInt(subHex, 16)}`;
+        }
+        return sid;
+    };
+
+    let decodeFiletime = function(b64){
+        let text = decodeBase64Text(b64).trim();
+        let ticks = Number(text);
+        if(isNaN(ticks)){
+            let buf = decodeBase64Bytes(b64);
+            if(!buf || buf.length !== 8){
+                return "(invalid filetime)";
+            }
+            let low = (buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24)) >>> 0;
+            let high = (buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24)) >>> 0;
+            ticks = high * 4294967296 + low;
+        }
+        if(ticks <= 0 || ticks >= 9223372036854775807){
+            return "Never";
+        }
+        let ms = ticks / 10000 - 11644473600000;
+        let date = new Date(ms);
+        return isNaN(date.getTime()) ? "Never" : date.toISOString();
+    };
+
+    let decodeGeneralizedTimes = function(values){
+        let out = "";
+        for(let i = 0; i < values.length; i++){
+            let fullstamp = decodeBase64Text(values[i]);
+            let stamp = fullstamp.split(".")[0].replace(/[Zz]$/, "");
+            if(stamp.length < 14){
+                out += "\n\t\t(binary timestamp data) ";
+                continue;
+            }
+            let year = Number(stamp.substring(0, 4));
+            let month = Number(stamp.substring(4, 6)) - 1;
+            let day = Number(stamp.substring(6, 8));
+            let hour = Number(stamp.substring(8, 10));
+            let minute = Number(stamp.substring(10, 12));
+            let second = Number(stamp.substring(12, 14));
+            let date = new Date(Date.UTC(year, month, day, hour, minute, second));
+            out += isNaN(date.getTime()) ? "\n\t\t(binary timestamp data) " : `\n\t\t${date.toISOString()} `;
+        }
+        return out;
+    };
+
+    const filetimeKeys = new Set([
+        "pwdlastset",
+        "lastlogontimestamp",
+        "lastlogon",
+        "badpasswordtime",
+        "accountexpires",
+        "lockouttime",
+    ]);
+    const generalizedTimeKeys = new Set([
+        "whencreated",
+        "whenchanged",
+        "dscorepropagationdata",
+    ]);
+
+    try{
+        let data = JSON.parse(combined);
+        if(data && typeof data === "object" && !Array.isArray(data)){
+            if(data.error){
+                return {"plaintext": data.code ? `[${data.code}] ${data.error}` : data.error};
+            }
+            if(data.action){
+                let domainPart = data.domain ? ` (${data.domain})` : "";
+                let statusPart = data.connected !== undefined ? ` [connected=${Boolean(data.connected)}]` : "";
+                let msg = data.message || "";
+                return {"plaintext": `[${data.action}]${domainPart}${statusPart}${msg ? ": " + msg : ""}`};
+            }
+            return {"plaintext": combined};
+        }
+
+        if(!Array.isArray(data)){
+            return {"plaintext": combined};
+        }
+
+        if(data.length === 0){
+            return {"plaintext": "No LDAP entries returned."};
+        }
+
+        let taskOutput = "";
+        for(let i = 0; i < data.length; i++){
+            let item = data[i];
+            if(!item || typeof item !== "object"){
+                continue;
+            }
+            let dn = item.distinguished_name !== undefined ? item.distinguished_name : (item.DistinguishedName || "(unknown)");
+            let attribs = item.attributes !== undefined ? item.attributes : item.Attributes;
+            taskOutput += dn + "\n";
+            if(attribs && typeof attribs === "object"){
+                let keys = Object.keys(attribs);
+                for(let k = 0; k < keys.length; k++){
+                    let key = keys[k];
+                    let keyLower = key.toLowerCase();
+                    let attribute = attribs[key];
+                    let value = "";
+                    if(Array.isArray(attribute) && attribute.length > 0){
+                        if(keyLower === "objectguid"){
+                            value = decodeGuid(attribute[0]);
+                        }else if(keyLower === "objectsid"){
+                            value = decodeSid(attribute[0]);
+                        }else if(filetimeKeys.has(keyLower)){
+                            value = decodeFiletime(attribute[0]);
+                        }else if(keyLower === "memberof" || keyLower === "member"){
+                            for(let m = 0; m < attribute.length; m++){
+                                value += "\n\t\t" + decodeBase64Text(attribute[m]) + " ";
+                            }
+                        }else if(generalizedTimeKeys.has(keyLower)){
+                            value = decodeGeneralizedTimes(attribute);
+                        }else{
+                            for(let m = 0; m < attribute.length; m++){
+                                value += decodeBase64Text(attribute[m]) + " ";
+                            }
+                        }
+                    }
+                    taskOutput += `    ${key}: ${value}\n`;
+                }
+            }
+            taskOutput += "\n";
+        }
+        return {"plaintext": taskOutput};
+    }catch(e){
+        return {"plaintext": combined};
     }
 }

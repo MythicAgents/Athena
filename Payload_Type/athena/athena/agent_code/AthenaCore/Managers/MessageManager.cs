@@ -4,6 +4,7 @@ using Agent.Utilities;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Agent.Managers
 {
@@ -247,7 +248,22 @@ namespace Agent.Managers
             {
                 activeJobs.TryRemove(res.task_id, out _);
             }
-            this.responseStrings.Enqueue(res.ToJson());
+
+            string payload = res.ToJson();
+            lock (responseUpdateLock)
+            {
+                if (!string.IsNullOrEmpty(res.task_id) && responseResults.TryRemove(res.task_id, out var existing))
+                {
+                    if (existing.completed)
+                    {
+                        activeJobs.TryRemove(res.task_id, out _);
+                    }
+                    this.responseStrings.Enqueue(existing.ToJson());
+                }
+
+                this.responseStrings.Enqueue(payload);
+            }
+
             SignalResponsesAvailable();
         }
 
@@ -255,9 +271,19 @@ namespace Agent.Managers
         {
             if (string.IsNullOrEmpty(res.task_id))
             {
-                this.responseStrings.Enqueue(res.ToJson());
+                string payload = res.ToJson();
+                lock (responseUpdateLock)
+                {
+                    this.responseStrings.Enqueue(payload);
+                }
+
                 SignalResponsesAvailable();
                 return;
+            }
+
+            if (res.completed)
+            {
+                activeJobs.TryRemove(res.task_id, out _);
             }
 
             lock (responseUpdateLock)
@@ -265,41 +291,41 @@ namespace Agent.Managers
                 if (!responseResults.TryGetValue(res.task_id, out var existingValue))
                 {
                     responseResults[res.task_id] = res;
-                    SignalResponsesAvailable();
-                    return;
                 }
-
-                if (!string.IsNullOrEmpty(res.user_output))
+                else
                 {
-                    existingValue.user_output = string.IsNullOrEmpty(existingValue.user_output)
-                        ? res.user_output
-                        : $"{existingValue.user_output}{Environment.NewLine}{res.user_output}";
-                }
-
-                existingValue.completed |= res.completed;
-                if (!string.IsNullOrEmpty(res.status))
-                {
-                    existingValue.status = res.status;
-                }
-
-                if (!string.IsNullOrEmpty(res.file_id))
-                {
-                    existingValue.file_id = res.file_id;
-                }
-
-                if (res.process_response is { Count: > 0 })
-                {
-                    existingValue.process_response ??= new Dictionary<string, string>();
-
-                    foreach (var kvp in res.process_response)
+                    if (!string.IsNullOrEmpty(res.user_output))
                     {
-                        if (existingValue.process_response.TryGetValue(kvp.Key, out var existingValueString))
+                        existingValue.user_output = string.IsNullOrEmpty(existingValue.user_output)
+                            ? res.user_output
+                            : $"{existingValue.user_output}{Environment.NewLine}{res.user_output}";
+                    }
+
+                    existingValue.completed |= res.completed;
+                    if (!string.IsNullOrEmpty(res.status))
+                    {
+                        existingValue.status = res.status;
+                    }
+
+                    if (!string.IsNullOrEmpty(res.file_id))
+                    {
+                        existingValue.file_id = res.file_id;
+                    }
+
+                    if (res.process_response is { Count: > 0 })
+                    {
+                        existingValue.process_response ??= new Dictionary<string, string>();
+
+                        foreach (var kvp in res.process_response)
                         {
-                            existingValue.process_response[kvp.Key] = $"{existingValueString}{Environment.NewLine}{kvp.Value}";
-                        }
-                        else
-                        {
-                            existingValue.process_response[kvp.Key] = kvp.Value;
+                            if (existingValue.process_response.TryGetValue(kvp.Key, out var existingValueString))
+                            {
+                                existingValue.process_response[kvp.Key] = $"{existingValueString}{Environment.NewLine}{kvp.Value}";
+                            }
+                            else
+                            {
+                                existingValue.process_response[kvp.Key] = kvp.Value;
+                            }
                         }
                     }
                 }
@@ -312,7 +338,11 @@ namespace Agent.Managers
         {
             if (!string.IsNullOrWhiteSpace(res))
             {
-                responseStrings.Enqueue(res);
+                lock (responseUpdateLock)
+                {
+                    responseStrings.Enqueue(res);
+                }
+
                 SignalResponsesAvailable();
             }
         }
@@ -321,9 +351,15 @@ namespace Agent.Managers
         {
             var returnResults = new List<string>();
 
+            var drainedStrings = new List<string>();
             List<TaskResponse> drainedResponses;
             lock (responseUpdateLock)
             {
+                while (responseStrings.TryDequeue(out var raw))
+                {
+                    drainedStrings.Add(raw);
+                }
+
                 drainedResponses = new List<TaskResponse>(responseResults.Count);
                 foreach (var key in responseResults.Keys)
                 {
@@ -334,18 +370,15 @@ namespace Agent.Managers
                 }
             }
 
+            returnResults.AddRange(drainedStrings);
+
             foreach (var response in drainedResponses)
             {
-                if (response.completed)
+                if (response.completed && !string.IsNullOrEmpty(response.task_id))
                 {
                     activeJobs.TryRemove(response.task_id, out _);
                 }
                 returnResults.Add(response.ToJson());
-            }
-
-            while (responseStrings.TryDequeue(out var raw))
-            {
-                returnResults.Add(raw);
             }
 
             KeyPressTaskResponse? keyPressResponse = null;
@@ -373,6 +406,16 @@ namespace Agent.Managers
 
         public void Write(string? output, string task_id, bool completed, string status)
         {
+            if (string.IsNullOrEmpty(task_id))
+            {
+                return;
+            }
+
+            if (completed)
+            {
+                activeJobs.TryRemove(task_id, out _);
+            }
+
             lock (responseUpdateLock)
             {
                 if (!responseResults.TryGetValue(task_id, out var existingResponse))
@@ -384,16 +427,16 @@ namespace Agent.Managers
                         status = status,
                         task_id = task_id
                     };
-                    SignalResponsesAvailable();
-                    return;
                 }
-
-                existingResponse.user_output += output;
-                existingResponse.completed |= completed;
-
-                if (!string.IsNullOrEmpty(status))
+                else
                 {
-                    existingResponse.status = status;
+                    existingResponse.user_output += output;
+                    existingResponse.completed |= completed;
+
+                    if (!string.IsNullOrEmpty(status))
+                    {
+                        existingResponse.status = status;
+                    }
                 }
             }
 
@@ -407,6 +450,16 @@ namespace Agent.Managers
 
         public void WriteLine(string? output, string task_id, bool completed, string status)
         {
+            if (string.IsNullOrEmpty(task_id))
+            {
+                return;
+            }
+
+            if (completed)
+            {
+                activeJobs.TryRemove(task_id, out _);
+            }
+
             string line = output + Environment.NewLine;
             lock (responseUpdateLock)
             {
@@ -419,16 +472,16 @@ namespace Agent.Managers
                         status = status,
                         task_id = task_id
                     };
-                    SignalResponsesAvailable();
-                    return;
                 }
-
-                existingResponse.user_output += line;
-                existingResponse.completed |= completed;
-
-                if (!string.IsNullOrEmpty(status))
+                else
                 {
-                    existingResponse.status = status;
+                    existingResponse.user_output += line;
+                    existingResponse.completed |= completed;
+
+                    if (!string.IsNullOrEmpty(status))
+                    {
+                        existingResponse.status = status;
+                    }
                 }
             }
 
@@ -440,6 +493,85 @@ namespace Agent.Managers
             WriteLine(output, task_id, completed, "");
         }
 
+        public void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
+        {
+            if (completed && !string.IsNullOrEmpty(task_id))
+            {
+                activeJobs.TryRemove(task_id, out _);
+            }
+
+            string payload = new TaskResponse
+            {
+                task_id = task_id,
+                user_output = json ?? string.Empty,
+                completed = completed,
+                status = status,
+            }.ToJson();
+
+            lock (responseUpdateLock)
+            {
+                if (!string.IsNullOrEmpty(task_id) && responseResults.TryRemove(task_id, out var existing))
+                {
+                    if (existing.completed)
+                    {
+                        activeJobs.TryRemove(task_id, out _);
+                    }
+                    this.responseStrings.Enqueue(existing.ToJson());
+                }
+
+                this.responseStrings.Enqueue(payload);
+            }
+
+            SignalResponsesAvailable();
+        }
+
+        public void WriteJson<T>(string task_id, T payload, JsonTypeInfo<T> typeInfo, bool completed = true, string status = "")
+        {
+            ArgumentNullException.ThrowIfNull(typeInfo);
+            WriteRawJson(task_id, JsonSerializer.Serialize(payload, typeInfo), completed, status);
+        }
+
+        public void WriteRawNdJson(string task_id, string jsonLine, bool completed = false, string status = "")
+        {
+            if (string.IsNullOrWhiteSpace(jsonLine))
+            {
+                return;
+            }
+
+            string normalized = jsonLine.TrimEnd('\r', '\n')
+                .Replace("\r\n", " ", StringComparison.Ordinal)
+                .Replace('\r', ' ')
+                .Replace('\n', ' ');
+            Write(normalized + "\n", task_id, completed, status);
+        }
+
+        public void WriteNdJson<T>(string task_id, T record, JsonTypeInfo<T> typeInfo, bool completed = false, string status = "")
+        {
+            ArgumentNullException.ThrowIfNull(typeInfo);
+            WriteRawNdJson(task_id, JsonSerializer.Serialize(record, typeInfo), completed, status);
+        }
+
+        public void WriteComplete(string task_id, string status = "")
+        {
+            Write(string.Empty, task_id, true, status);
+        }
+
+        public void WriteError(string task_id, string error, string? code = null, bool completed = true)
+        {
+            string json = JsonSerializer.Serialize(
+                new ErrorOutput { Error = error ?? string.Empty, Code = code },
+                StructuredOutputJsonContext.Default.ErrorOutput);
+            WriteRawJson(task_id, json, completed, "error");
+        }
+
+        public void WriteNdJsonError(string task_id, string error, string? code = null, bool completed = true)
+        {
+            string json = JsonSerializer.Serialize(
+                new ErrorOutput { Error = error ?? string.Empty, Code = code },
+                StructuredOutputJsonContext.Default.ErrorOutput);
+            WriteRawNdJson(task_id, json, completed, "error");
+        }
+
         public void AddJob(ServerJob job)
         {
             this.activeJobs.TryAdd(job.task.id, job);
@@ -447,6 +579,12 @@ namespace Agent.Managers
 
         public bool TryGetJob(string task_id, out ServerJob? job)
         {
+            if (string.IsNullOrEmpty(task_id))
+            {
+                job = null;
+                return false;
+            }
+
             return this.activeJobs.TryGetValue(task_id, out job);
         }
 
@@ -457,7 +595,10 @@ namespace Agent.Managers
 
         public void CompleteJob(string task_id)
         {
-            activeJobs.TryRemove(task_id, out _);
+            if (!string.IsNullOrEmpty(task_id))
+            {
+                activeJobs.TryRemove(task_id, out _);
+            }
         }
 
         public string GetAgentResponseString()

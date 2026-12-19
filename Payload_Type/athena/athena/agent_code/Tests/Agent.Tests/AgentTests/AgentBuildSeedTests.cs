@@ -1,7 +1,10 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using Agent.Interfaces;
 using Agent.Models;
 
 namespace Agent.Tests.AgentTests
@@ -205,6 +208,234 @@ namespace Agent.Tests.AgentTests
 
             // Non-PE bytes return null so AssemblyLoadContext reports the normal BadImageFormatException.
             Assert.IsNull(AgentBuildSeed.CompatibilityProblem(Encoding.UTF8.GetBytes("not a pe"), requireContract: true));
+        }
+
+        [TestMethod]
+        public void StructuredOutputAndPluginJsonContexts_AllSerializablePropertiesDeclareExplicitJsonPropertyName()
+        {
+            var violations = new List<string>();
+            var visitedTypes = new HashSet<Type>();
+            int checkedContexts = 0;
+            int checkedDtoTypes = 0;
+            var discoveredPluginAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var auditedContextPluginAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void ValidateContext(Type contextType)
+            {
+                checkedContexts++;
+                PropertyInfo? defaultProp = contextType.GetProperty("Default", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                if (defaultProp?.GetValue(null) is not JsonSerializerContext defaultContext)
+                {
+                    violations.Add($"{contextType.Assembly.GetName().Name}:{contextType.FullName} missing static Default JsonSerializerContext instance.");
+                    return;
+                }
+
+                PropertyInfo[] typeInfoProps = contextType
+                    .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Where(p => p.PropertyType.IsGenericType
+                        && p.PropertyType.GetGenericTypeDefinition() == typeof(JsonTypeInfo<>))
+                    .ToArray();
+
+                if (typeInfoProps.Length == 0)
+                {
+                    violations.Add($"{contextType.Assembly.GetName().Name}:{contextType.FullName} has no source-generated JsonTypeInfo<T> properties.");
+                    return;
+                }
+
+                var contextDtoTypes = new HashSet<Type>();
+                foreach (PropertyInfo typeInfoProp in typeInfoProps)
+                {
+                    if (typeInfoProp.GetValue(defaultContext) is null)
+                    {
+                        violations.Add($"{contextType.FullName}.{typeInfoProp.Name} returned null JsonTypeInfo.");
+                        continue;
+                    }
+
+                    Type targetType = typeInfoProp.PropertyType.GetGenericArguments()[0];
+                    CollectDtoTypes(targetType, visitedTypes, contextDtoTypes);
+                }
+
+                foreach (Type dtoType in contextDtoTypes)
+                {
+                    checkedDtoTypes++;
+                    ValidateDtoProperties(dtoType, violations);
+                }
+            }
+
+            // 1. Validate Agent.Models structured output and custom browser contexts.
+            ValidateContext(typeof(StructuredOutputJsonContext));
+            ValidateContext(typeof(CustomBrowserResponseJsonContext));
+
+            // 2. Load and validate every project assembly referenced by Agent.Tests without swallowing load failures.
+            HashSet<string> referencedProjects = GetReferencedProjectAssemblyNames();
+            foreach (string projectName in referencedProjects.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+            {
+                string dllPath = Path.Combine(AppContext.BaseDirectory, $"{projectName}.dll");
+                Assert.IsTrue(File.Exists(dllPath), $"Referenced project assembly '{projectName}' was not found at '{dllPath}'.");
+
+                AssemblyName asmName = AssemblyName.GetAssemblyName(dllPath);
+                Assembly asm = Assembly.Load(asmName);
+                Type[] types = asm.GetTypes();
+
+                bool isPluginAssembly = types.Any(t =>
+                    t.IsClass && !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
+                if (!isPluginAssembly)
+                {
+                    continue;
+                }
+
+                discoveredPluginAssemblies.Add(projectName);
+                foreach (Type contextType in types.Where(t =>
+                    t.IsClass && !t.IsAbstract && typeof(JsonSerializerContext).IsAssignableFrom(t)))
+                {
+                    ValidateContext(contextType);
+                    auditedContextPluginAssemblies.Add(projectName);
+                }
+            }
+
+            string[] requiredPlatformPlugins = ["entitlements", "inject-shellcode-linux", "jxa", "keychain"];
+            foreach (string requiredPlugin in requiredPlatformPlugins)
+            {
+                Assert.IsTrue(
+                    discoveredPluginAssemblies.Contains(requiredPlugin),
+                    $"Expected plugin assembly '{requiredPlugin}' to be discovered.");
+                Assert.IsTrue(
+                    auditedContextPluginAssemblies.Contains(requiredPlugin),
+                    $"Expected plugin assembly '{requiredPlugin}' to have an audited JsonSerializerContext.");
+            }
+
+            Assert.IsTrue(discoveredPluginAssemblies.Count >= 60, $"Expected at least 60 plugin assemblies, found {discoveredPluginAssemblies.Count}.");
+            Assert.IsTrue(checkedContexts >= 60, $"Expected at least 60 JsonSerializerContext types, found {checkedContexts}.");
+            Assert.IsTrue(checkedDtoTypes >= 50, $"Expected at least 50 DTO types, found {checkedDtoTypes}.");
+            Assert.AreEqual(
+                0,
+                violations.Count,
+                $"Obfuscation-safety JSON contract violations:{Environment.NewLine}{string.Join(Environment.NewLine, violations)}");
+        }
+
+        private static HashSet<string> GetReferencedProjectAssemblyNames()
+        {
+            string testAssemblyName = typeof(AgentBuildSeedTests).Assembly.GetName().Name!;
+            string depsJsonPath = Path.Combine(AppContext.BaseDirectory, $"{testAssemblyName}.deps.json");
+            Assert.IsTrue(File.Exists(depsJsonPath), $"Expected test dependency manifest at '{depsJsonPath}'.");
+
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(depsJsonPath));
+            var projectAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (doc.RootElement.TryGetProperty("libraries", out JsonElement libraries))
+            {
+                foreach (JsonProperty library in libraries.EnumerateObject())
+                {
+                    if (!library.Value.TryGetProperty("type", out JsonElement typeProp)
+                        || !string.Equals(typeProp.GetString(), "project", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    int slashIndex = library.Name.IndexOf('/');
+                    string assemblyName = slashIndex >= 0 ? library.Name[..slashIndex] : library.Name;
+                    if (!string.Equals(assemblyName, testAssemblyName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        projectAssemblies.Add(assemblyName);
+                    }
+                }
+            }
+
+            return projectAssemblies;
+        }
+
+        private static void CollectDtoTypes(Type type, HashSet<Type> globalVisited, HashSet<Type> collected)
+        {
+            if (type.IsArray)
+            {
+                if (type.GetElementType() is Type elementType)
+                {
+                    CollectDtoTypes(elementType, globalVisited, collected);
+                }
+                return;
+            }
+
+            if (Nullable.GetUnderlyingType(type) is Type underlying)
+            {
+                CollectDtoTypes(underlying, globalVisited, collected);
+                return;
+            }
+
+            if (type.IsGenericType)
+            {
+                foreach (Type arg in type.GetGenericArguments())
+                {
+                    CollectDtoTypes(arg, globalVisited, collected);
+                }
+
+                if (IsFrameworkType(type))
+                {
+                    return;
+                }
+            }
+
+            if (type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal)
+                || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan)
+                || type == typeof(Guid) || type == typeof(object) || IsFrameworkType(type))
+            {
+                return;
+            }
+
+            if (!globalVisited.Add(type))
+            {
+                return;
+            }
+
+            collected.Add(type);
+
+            foreach (PropertyInfo prop in GetSerializableDtoProperties(type))
+            {
+                CollectDtoTypes(prop.PropertyType, globalVisited, collected);
+            }
+        }
+
+        private static IEnumerable<PropertyInfo> GetSerializableDtoProperties(Type dtoType)
+        {
+            foreach (PropertyInfo prop in dtoType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (prop.GetIndexParameters().Length > 0 || !prop.CanRead)
+                {
+                    continue;
+                }
+
+                if (prop.DeclaringType == typeof(TaskResponse))
+                {
+                    continue;
+                }
+
+                JsonIgnoreAttribute? ignoreAttr = prop.GetCustomAttribute<JsonIgnoreAttribute>();
+                if (ignoreAttr is not null && ignoreAttr.Condition == JsonIgnoreCondition.Always)
+                {
+                    continue;
+                }
+
+                yield return prop;
+            }
+        }
+
+        private static void ValidateDtoProperties(Type dtoType, List<string> violations)
+        {
+            foreach (PropertyInfo prop in GetSerializableDtoProperties(dtoType))
+            {
+                JsonPropertyNameAttribute? nameAttr = prop.GetCustomAttribute<JsonPropertyNameAttribute>();
+                if (nameAttr is null || string.IsNullOrWhiteSpace(nameAttr.Name))
+                {
+                    violations.Add($"{dtoType.Assembly.GetName().Name}:{dtoType.FullName}.{prop.Name} is missing [JsonPropertyName].");
+                }
+            }
+        }
+
+        private static bool IsFrameworkType(Type type)
+        {
+            string? ns = type.Namespace;
+            return ns is not null
+                && (ns.StartsWith("System", StringComparison.Ordinal)
+                    || ns.StartsWith("Microsoft", StringComparison.Ordinal));
         }
 
         private static byte[] BuildMarkerEnvelope(string seed, byte version, Dictionary<string, string> entries)

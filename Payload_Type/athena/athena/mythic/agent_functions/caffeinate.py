@@ -19,6 +19,7 @@ class CaffeinateCommand(CommandBase):
     author = "@checkymander"
     argument_class = CaffeinateArguments
     attackmapping = ["T1005", "T1552.001"]
+    browser_script = BrowserScript(script_name="caffeinate", author="@checkymander")
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
     )

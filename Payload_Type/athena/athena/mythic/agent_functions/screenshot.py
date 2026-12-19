@@ -42,6 +42,7 @@ class ScreenshotCommand(CommandBase):
     author = "@tr41nwr3ck"
     attackmapping = ["T1113"]
     argument_class = ScreenshotArguments
+    browser_script = BrowserScript(script_name="screenshot", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False,

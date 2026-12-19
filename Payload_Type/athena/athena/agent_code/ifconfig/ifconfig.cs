@@ -1,88 +1,148 @@
-﻿using Agent.Interfaces;
-using Agent.Models;
-using System.Net.NetworkInformation;
+﻿using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Text;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
+using Agent.Models;
 
 namespace Agent
 {
+    internal sealed class NetworkInterfaceOutput
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("description")]
+        public string Description { get; set; } = string.Empty;
+
+        [JsonPropertyName("type")]
+        public string Type { get; set; } = string.Empty;
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        [JsonPropertyName("mac_address")]
+        public string MacAddress { get; set; } = string.Empty;
+
+        [JsonPropertyName("ipv4_addresses")]
+        public List<string> Ipv4Addresses { get; set; } = new();
+
+        [JsonPropertyName("ipv6_addresses")]
+        public List<string> Ipv6Addresses { get; set; } = new();
+
+        [JsonPropertyName("subnet_masks")]
+        public List<string> SubnetMasks { get; set; } = new();
+
+        [JsonPropertyName("gateways")]
+        public List<string> Gateways { get; set; } = new();
+
+        [JsonPropertyName("dns_servers")]
+        public List<string> DnsServers { get; set; } = new();
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(List<NetworkInterfaceOutput>))]
+    internal partial class IfconfigJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "ifconfig";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            _messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
-            StringBuilder sb = new StringBuilder();
-            foreach (NetworkInterface netInterface in NetworkInterface.GetAllNetworkInterfaces())
+            try
             {
-                sb.Append(netInterface.Name + Environment.NewLine + Environment.NewLine);
-                sb.Append("\tDescription: " + netInterface.Description + Environment.NewLine + Environment.NewLine);
-                IPInterfaceProperties ipProps = netInterface.GetIPProperties();
-                int i = 0;
+                NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
+                var output = new List<NetworkInterfaceOutput>(interfaces.Length);
 
-                foreach (UnicastIPAddressInformation unicastIPAddressInformation in netInterface.GetIPProperties().UnicastAddresses)
+                foreach (NetworkInterface netInterface in interfaces)
                 {
-                    if (unicastIPAddressInformation.Address.AddressFamily == AddressFamily.InterNetwork)
-                    {
-                        if (i == 0)
-                        {
-                            sb.Append("\tSubnet Mask: " + unicastIPAddressInformation.IPv4Mask + Environment.NewLine);
-                        }
-                        else
-                        {
-                            sb.Append("\t\t\t" + unicastIPAddressInformation.IPv4Mask + Environment.NewLine);
-                        }
-                        i++;
-                    }
+                    output.Add(MapInterface(netInterface));
                 }
-                i = 0;
-                sb.Append(Environment.NewLine);
 
-                foreach (UnicastIPAddressInformation addr in ipProps.UnicastAddresses)
-                {
-                    if (i == 0)
-                    {
-                        sb.Append("\t\tAddresses: " + addr.Address.ToString() + Environment.NewLine);
-                    }
-                    else
-                    {
-                        sb.Append("\t\t\t" + addr.Address.ToString() + Environment.NewLine);
-                    }
-                    i++;
-                }
-                i = 0;
-                sb.AppendLine();
-                if (ipProps.GatewayAddresses.Count == 0)
-                {
-                    sb.Append("\tDefault Gateway:" + Environment.NewLine);
-                }
-                else
-                {
-                    foreach (var gateway in ipProps.GatewayAddresses)
-                    {
-                        if (i == 0)
-                        {
-                            sb.Append("\tDefault Gateway: " + gateway.Address.ToString() + Environment.NewLine);
-                        }
-                        else
-                        {
-                            sb.Append("\t\t\t" + gateway.Address.ToString() + Environment.NewLine);
-                        }
-                    }
-                }
-                sb.Append(Environment.NewLine + Environment.NewLine + Environment.NewLine);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    IfconfigJsonContext.Default.ListNetworkInterfaceOutput);
             }
-            messageManager.AddTaskResponse(new TaskResponse
+            catch (Exception e)
             {
-                completed = true,
-                user_output = sb.ToString(),
-                task_id = job.task.id,
-            });
+                _messageManager.WriteError(job.task.id, e.Message, "ifconfig_error");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        private static NetworkInterfaceOutput MapInterface(NetworkInterface netInterface)
+        {
+            byte[]? macBytes = netInterface.GetPhysicalAddress()?.GetAddressBytes();
+            string macAddress = macBytes is { Length: > 0 }
+                ? string.Join(":", macBytes.Select(b => b.ToString("X2")))
+                : string.Empty;
+
+            var item = new NetworkInterfaceOutput
+            {
+                Name = netInterface.Name ?? string.Empty,
+                Description = netInterface.Description ?? string.Empty,
+                Type = netInterface.NetworkInterfaceType.ToString(),
+                Status = netInterface.OperationalStatus.ToString(),
+                MacAddress = macAddress,
+            };
+
+            PopulateIpProperties(netInterface, item);
+            return item;
+        }
+
+        private static void PopulateIpProperties(NetworkInterface netInterface, NetworkInterfaceOutput item)
+        {
+            IPInterfaceProperties ipProps;
+            try
+            {
+                ipProps = netInterface.GetIPProperties();
+            }
+            catch
+            {
+                return;
+            }
+
+            foreach (UnicastIPAddressInformation unicast in ipProps.UnicastAddresses)
+            {
+                if (unicast.Address.AddressFamily == AddressFamily.InterNetwork)
+                {
+                    item.Ipv4Addresses.Add(unicast.Address.ToString());
+                    if (unicast.IPv4Mask is not null)
+                    {
+                        item.SubnetMasks.Add(unicast.IPv4Mask.ToString());
+                    }
+                }
+                else if (unicast.Address.AddressFamily == AddressFamily.InterNetworkV6)
+                {
+                    item.Ipv6Addresses.Add(unicast.Address.ToString());
+                }
+            }
+
+            foreach (GatewayIPAddressInformation gateway in ipProps.GatewayAddresses)
+            {
+                if (gateway?.Address is not null)
+                {
+                    item.Gateways.Add(gateway.Address.ToString());
+                }
+            }
+
+            foreach (var dns in ipProps.DnsAddresses)
+            {
+                if (dns is not null)
+                {
+                    item.DnsServers.Add(dns.ToString());
+                }
+            }
         }
     }
 }

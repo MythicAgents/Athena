@@ -44,6 +44,7 @@ class ZipInspectCommand(CommandBase):
     author = "@checkymander"
     argument_class = ZipInspectArguments
     attackmapping = ["T1083"]
+    browser_script = BrowserScript(script_name="zip-inspect", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

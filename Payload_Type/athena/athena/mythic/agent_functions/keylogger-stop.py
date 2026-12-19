@@ -27,6 +27,7 @@ class KeyloggerStopCommand(DirectSubcommandBase):
     author = "@checkymander"
     attackmapping = ["T1056.001"]
     argument_class = KeyloggerStopArguments
+    browser_script = BrowserScript(script_name="keylogger", author="@checkymander")
     attributes = CommandAttributes(
         load_only=True,
         supported_os=[SupportedOS.Windows],

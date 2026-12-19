@@ -26,13 +26,13 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.Write($"Failed to parse arguments: {e.Message}", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
                 return;
             }
 
             if (args is null || !args.Validate())
             {
-                messageManager.Write("Failed to parse arguments", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, "Failed to parse arguments", "invalid_arguments");
                 return;
             }
 

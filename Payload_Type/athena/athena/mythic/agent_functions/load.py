@@ -55,6 +55,7 @@ class LoadCommand(CommandBase):
     parameters = []
     attackmapping = ["T1129", "T1059.002", "T1620"]
     argument_class = LoadArguments
+    browser_script = BrowserScript(script_name="load", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=True

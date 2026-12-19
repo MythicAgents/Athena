@@ -26,6 +26,7 @@ class TokenListCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = TokenListArguments
+    browser_script = BrowserScript(script_name="token", author="@checkymander")
     attackmapping = ["T1134"]
     attributes = CommandAttributes(
         load_only=True,

@@ -1,9 +1,5 @@
-﻿using System.Linq;
-using System.Net;
-using System.Net.Sockets;
-using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
+﻿using System.Net;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
@@ -11,6 +7,37 @@ using nslookup;
 
 namespace Agent
 {
+    internal sealed class NsLookupResultOutput
+    {
+        [JsonPropertyName("query")]
+        public string Query { get; set; } = string.Empty;
+
+        [JsonPropertyName("lookup_type")]
+        public string LookupType { get; set; } = string.Empty;
+
+        [JsonPropertyName("host_name")]
+        public string HostName { get; set; } = string.Empty;
+
+        [JsonPropertyName("addresses")]
+        public List<string> Addresses { get; set; } = new();
+
+        [JsonPropertyName("aliases")]
+        public List<string> Aliases { get; set; } = new();
+
+        [JsonPropertyName("found")]
+        public bool Found { get; set; }
+
+        [JsonPropertyName("error")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(List<NsLookupResultOutput>))]
+    internal partial class NsLookupJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "nslookup";
@@ -20,7 +47,8 @@ namespace Agent
         {
             this.messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
             NsLookupArgs? args;
             try
@@ -29,38 +57,20 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = $"Failed to parse parameters: {ex.Message}",
-                    task_id = job.task.id,
-                    status = "error",
-                });
-                return;
+                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_parameters");
+                return Task.CompletedTask;
             }
 
             if (args is null)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = "Invalid parameters.",
-                    task_id = job.task.id,
-                    status = "error",
-                });
-                return;
+                messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_parameters");
+                return Task.CompletedTask;
             }
 
             if (!args.Validate(out var message))
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = message,
-                    task_id = job.task.id,
-                    status = "error",
-                });
-                return;
+                messageManager.WriteError(job.task.id, message, "invalid_parameters");
+                return Task.CompletedTask;
             }
 
             IEnumerable<string> hosts;
@@ -68,7 +78,7 @@ namespace Agent
             {
                 if (!string.IsNullOrEmpty(args.targetlist))
                 {
-                    hosts = GetTargetsFromFile(Misc.Base64DecodeToByteArray(args.targetlist));
+                    hosts = GetTargetsFromFile(Convert.FromBase64String(args.targetlist));
                 }
                 else
                 {
@@ -77,17 +87,11 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    completed = true,
-                    user_output = $"Failed to parse target list: {ex.Message}",
-                    task_id = job.task.id,
-                    status = "error",
-                });
-                return;
+                messageManager.WriteError(job.task.id, $"Failed to parse target list: {ex.Message}", "invalid_targetlist");
+                return Task.CompletedTask;
             }
 
-            StringBuilder sb = new StringBuilder();
+            var results = new List<NsLookupResultOutput>();
             foreach (var rawHost in hosts)
             {
                 string host = rawHost.Trim();
@@ -96,87 +100,98 @@ namespace Agent
                     continue;
                 }
 
-                try
-                {
-                    if (IPAddress.TryParse(host, out IPAddress? ipAddy))
-                    {
-                        sb.AppendLine(ReverseLookup(ipAddy));
-                    }
-                    else
-                    {
-                        sb.AppendLine(LookUpByHost(host));
-                    }
-                }
-                catch
-                {
-                    sb.AppendLine($"{host}\t\tNOTFOUND");
-                }
+                results.Add(IPAddress.TryParse(host, out IPAddress? ipAddy)
+                    ? ReverseLookup(host, ipAddy)
+                    : LookUpByHost(host));
             }
 
-            messageManager.AddTaskResponse(new TaskResponse
-            {
-                completed = true,
-                user_output = sb.ToString(),
-                task_id = job.task.id,
-            });
+            messageManager.WriteJson(job.task.id, results, NsLookupJsonContext.Default.ListNsLookupResultOutput);
+            return Task.CompletedTask;
         }
-        private IEnumerable<string> GetTargetsFromFile(byte[] b)
+
+        private static IEnumerable<string> GetTargetsFromFile(byte[] b)
         {
             string allData = Misc.GetEncoding(b).GetString(b);
-
-            return allData.Split(Environment.NewLine);
+            return allData.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        private string ReverseLookup(IPAddress ip)
+        private static NsLookupResultOutput ReverseLookup(string query, IPAddress ip)
         {
-            StringBuilder sb = new StringBuilder();
+            var result = new NsLookupResultOutput
+            {
+                Query = query,
+                LookupType = "reverse",
+            };
+
             try
             {
                 IPHostEntry hostInfo = Dns.GetHostEntry(ip);
-
-                if (!string.IsNullOrEmpty(hostInfo.HostName))
+                result.HostName = hostInfo.HostName ?? string.Empty;
+                result.Addresses = hostInfo.AddressList
+                    .Select(a => a.ToString())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (result.Addresses.Count == 0)
                 {
-                    sb.AppendLine($"{ip}\t\t{hostInfo.HostName}");
+                    result.Addresses.Add(ip.ToString());
                 }
 
-                foreach (var alias in hostInfo.Aliases)
-                {
-                    if (!string.IsNullOrEmpty(alias) &&
-                        !string.Equals(alias, hostInfo.HostName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        sb.AppendLine($"{ip}\t\t{alias}");
-                    }
-                }
+                result.Aliases = hostInfo.Aliases
+                    .Where(alias => !string.IsNullOrEmpty(alias) &&
+                        !string.Equals(alias, result.HostName, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
 
-                if (sb.Length == 0)
+                result.Found = !string.IsNullOrEmpty(result.HostName) || result.Aliases.Count > 0;
+                if (!result.Found)
                 {
-                    sb.AppendLine($"{ip}\t\tNOTFOUND");
+                    result.Error = "Not found";
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                sb.AppendLine($"{ip}\t\tNOTFOUND");
+                result.Addresses.Add(ip.ToString());
+                result.Found = false;
+                result.Error = ex.Message;
             }
 
-            return sb.ToString();
+            return result;
         }
 
-        private string LookUpByHost(string host)
+        private static NsLookupResultOutput LookUpByHost(string host)
         {
-            StringBuilder sb = new StringBuilder(); 
+            var result = new NsLookupResultOutput
+            {
+                Query = host,
+                LookupType = "forward",
+            };
+
             try
             {
-                foreach (var ip in Dns.GetHostEntry(host).AddressList)
+                IPHostEntry hostInfo = Dns.GetHostEntry(host);
+                result.HostName = hostInfo.HostName ?? string.Empty;
+                result.Addresses = hostInfo.AddressList
+                    .Select(ip => ip.ToString())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                result.Aliases = hostInfo.Aliases
+                    .Where(alias => !string.IsNullOrEmpty(alias))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                result.Found = result.Addresses.Count > 0;
+                if (!result.Found)
                 {
-                    sb.AppendLine(String.Format($"{host}\t\t{ip}"));
+                    result.Error = "Not found";
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                sb.AppendLine(String.Format($"{host}\t\tNOTFOUND"));
+                result.Found = false;
+                result.Error = ex.Message;
             }
 
-            return sb.ToString();
+            return result;
         }
     }
 }

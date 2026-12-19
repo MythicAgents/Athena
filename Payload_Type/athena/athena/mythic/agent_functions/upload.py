@@ -103,6 +103,7 @@ class UploadCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1132", "T1030", "T1105"]
     argument_class = UploadArguments
+    browser_script = BrowserScript(script_name="upload", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
         builtin=False,

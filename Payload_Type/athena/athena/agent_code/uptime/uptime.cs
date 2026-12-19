@@ -1,34 +1,72 @@
-﻿using Agent.Interfaces;
+﻿using System.Globalization;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
-using System.Text;
 
 namespace Agent
 {
+    internal sealed class UptimeOutput
+    {
+        [JsonPropertyName("current_time_utc")]
+        public string CurrentTimeUtc { get; set; } = string.Empty;
+
+        [JsonPropertyName("uptime_ms")]
+        public long UptimeMs { get; set; }
+
+        [JsonPropertyName("days")]
+        public int Days { get; set; }
+
+        [JsonPropertyName("hours")]
+        public int Hours { get; set; }
+
+        [JsonPropertyName("minutes")]
+        public int Minutes { get; set; }
+
+        [JsonPropertyName("seconds")]
+        public int Seconds { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(UptimeOutput))]
+    internal partial class UptimeJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "uptime";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            _messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
-        {
-            var Uptime64 = TimeSpan.FromMilliseconds(Environment.TickCount64);
-            string UptimeD = Uptime64.Days.ToString();
-            string UptimeH = Uptime64.Hours.ToString();
-            string UptimeM = Uptime64.Minutes.ToString();
-            string UptimeS = Uptime64.Seconds.ToString();
 
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("Current Time: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            sb.AppendLine(UptimeD + " Days " + UptimeH + " Hours " + UptimeM + " Mins " + UptimeS + " Seconds ");
-            messageManager.AddTaskResponse(new TaskResponse
+        public Task Execute(ServerJob job)
+        {
+            try
             {
-                completed = true,
-                user_output = sb.ToString(),
-                task_id = job.task.id,
-            });
+                long uptimeMs = Environment.TickCount64;
+                TimeSpan uptime = TimeSpan.FromMilliseconds(uptimeMs);
+
+                var output = new UptimeOutput
+                {
+                    CurrentTimeUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                    UptimeMs = uptimeMs,
+                    Days = uptime.Days,
+                    Hours = uptime.Hours,
+                    Minutes = uptime.Minutes,
+                    Seconds = uptime.Seconds,
+                };
+
+                _messageManager.WriteJson(job.task.id, output, UptimeJsonContext.Default.UptimeOutput);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(job.task.id, e.Message, "uptime_error");
+            }
+
+            return Task.CompletedTask;
         }
     }
 }

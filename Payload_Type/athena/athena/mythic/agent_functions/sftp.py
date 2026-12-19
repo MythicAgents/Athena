@@ -146,6 +146,7 @@ class SftpCommand(CommandBase):
     author = "@checkymander"
     argument_class = SftpArguments
     attackmapping = ["T1071.002"]
+    browser_script = BrowserScript(script_name="sftp", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

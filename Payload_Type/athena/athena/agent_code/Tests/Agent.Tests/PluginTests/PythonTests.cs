@@ -71,7 +71,10 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(loaded);
             Assert.IsTrue(loaded.completed);
-            Assert.AreEqual("Loaded.", loaded.user_output);
+            using JsonDocument loadedDoc = JsonDocument.Parse(loaded.user_output);
+            Assert.IsTrue(loadedDoc.RootElement.GetProperty("loaded").GetBoolean());
+            Assert.AreEqual("123", loadedDoc.RootElement.GetProperty("file_id").GetString());
+            Assert.IsTrue(loadedDoc.RootElement.GetProperty("bytes").GetInt32() > 0);
         }
 
         [TestMethod]
@@ -102,9 +105,105 @@ print('|'.join(sys.argv))
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            StringAssert.Contains(response.user_output, "myarg1");
-            StringAssert.Contains(response.user_output, "myarg3");
-            StringAssert.Contains(response.user_output, "my arg 4");
+            using JsonDocument outputDoc = JsonDocument.Parse(response.user_output);
+            string output = outputDoc.RootElement.GetProperty("output").GetString() ?? string.Empty;
+            StringAssert.Contains(output, "myarg1");
+            StringAssert.Contains(output, "myarg3");
+            StringAssert.Contains(output, "my arg 4");
+        }
+
+        [TestMethod]
+        public async Task PythonLoad_InvalidChunkErrors_CleanUpTrackedUploadJob()
+        {
+            // Arrange
+            var (_, pythonLoad, mm) = CreateHarness();
+
+            using var zeroChunksJob = new ServerJob(new ServerTask
+            {
+                id = "py-err-1",
+                command = "python-load",
+                parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["file"] = "f1" }),
+            });
+            await pythonLoad.Execute(zeroChunksJob);
+
+            // Act — total_chunks == 0 cleans up upload job
+            await pythonLoad.HandleNextMessage(new ServerTaskingResponse
+            {
+                task_id = "py-err-1",
+                file_id = "f1",
+                total_chunks = 0,
+                chunk_num = 1,
+                chunk_data = Misc.Base64Encode("x"),
+            });
+
+            TaskResponse? r1 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(r1);
+            Assert.AreEqual("error", r1.status);
+            Assert.IsTrue(r1.completed);
+            using (JsonDocument d1 = JsonDocument.Parse(r1.user_output))
+            {
+                Assert.AreEqual("invalid_chunks", d1.RootElement.GetProperty("code").GetString());
+            }
+
+            await pythonLoad.HandleNextMessage(new ServerTaskingResponse
+            {
+                task_id = "py-err-1",
+                file_id = "f1",
+                total_chunks = 1,
+                chunk_num = 1,
+                chunk_data = Misc.Base64Encode("x"),
+            });
+            TaskResponse? r1After = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(r1After);
+            Assert.AreEqual("error", r1After.status);
+            Assert.IsTrue(r1After.completed);
+            using (JsonDocument d1After = JsonDocument.Parse(r1After.user_output))
+            {
+                Assert.AreEqual("job_not_found", d1After.RootElement.GetProperty("code").GetString());
+            }
+
+            // Empty chunk_data cleans up upload job
+            using var emptyChunkJob = new ServerJob(new ServerTask
+            {
+                id = "py-err-2",
+                command = "python-load",
+                parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["file"] = "f2" }),
+            });
+            await pythonLoad.Execute(emptyChunkJob);
+            await pythonLoad.HandleNextMessage(new ServerTaskingResponse
+            {
+                task_id = "py-err-2",
+                file_id = "f2",
+                total_chunks = 1,
+                chunk_num = 1,
+                chunk_data = string.Empty,
+            });
+
+            TaskResponse? r2 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(r2);
+            Assert.AreEqual("error", r2.status);
+            Assert.IsTrue(r2.completed);
+            using (JsonDocument d2 = JsonDocument.Parse(r2.user_output))
+            {
+                Assert.AreEqual("missing_chunk_data", d2.RootElement.GetProperty("code").GetString());
+            }
+
+            await pythonLoad.HandleNextMessage(new ServerTaskingResponse
+            {
+                task_id = "py-err-2",
+                file_id = "f2",
+                total_chunks = 1,
+                chunk_num = 1,
+                chunk_data = Misc.Base64Encode("x"),
+            });
+            TaskResponse? r2After = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(r2After);
+            Assert.AreEqual("error", r2After.status);
+            Assert.IsTrue(r2After.completed);
+            using (JsonDocument d2After = JsonDocument.Parse(r2After.user_output))
+            {
+                Assert.AreEqual("job_not_found", d2After.RootElement.GetProperty("code").GetString());
+            }
         }
     }
 }

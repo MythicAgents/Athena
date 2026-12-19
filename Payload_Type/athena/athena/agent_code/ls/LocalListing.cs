@@ -27,7 +27,7 @@ namespace Agent
 
                 return new FileBrowserTaskResponse()
                 {
-                    user_output = "Path doesn't exist!",
+                    user_output = LsOutputSerializer.SerializeError("Path doesn't exist!", "not_found"),
                     status = "error",
                     completed = true,
                     task_id = task_id
@@ -38,7 +38,7 @@ namespace Agent
                 return new FileBrowserTaskResponse()
                 {
                     task_id = task_id,
-                    user_output = e.ToString(),
+                    user_output = LsOutputSerializer.SerializeError(e.Message, "listing_failed"),
                     status = "error",
                     completed = true,
                 };
@@ -68,14 +68,7 @@ namespace Agent
                 },
             };
 
-            if(file.Exists)
-            {
-                result.user_output = "Done, data sent to file browser.";
-            }
-            else
-            {
-                result.user_output = "No files returned.";
-            }
+            result.user_output = LsOutputSerializer.Serialize(result.file_browser, file.FullName);
 
             return result;
         }
@@ -104,7 +97,7 @@ namespace Agent
                 },
             };
 
-            result.user_output = $"Returned {files.Count} files in File Browser";
+            result.user_output = LsOutputSerializer.Serialize(result.file_browser, file.FullName);
             return result;
 
         }

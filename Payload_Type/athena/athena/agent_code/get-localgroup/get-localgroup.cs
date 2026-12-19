@@ -1,9 +1,48 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
+
+namespace get_localgroup
+{
+    internal sealed record LocalGroupRecord(string Name, string Comment);
+}
 
 namespace Agent
 {
+    internal sealed class LocalGroupEntryOutput
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("comment")]
+        public string Comment { get; set; } = string.Empty;
+    }
+
+    internal sealed class GetLocalGroupOutput
+    {
+        [JsonPropertyName("host")]
+        public string Host { get; set; } = string.Empty;
+
+        [JsonPropertyName("group")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Group { get; set; }
+
+        [JsonPropertyName("groups")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<LocalGroupEntryOutput>? Groups { get; set; }
+
+        [JsonPropertyName("members")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? Members { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(GetLocalGroupOutput))]
+    internal partial class GetLocalGroupJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private const int NerrSuccess = 0;
@@ -50,8 +89,8 @@ namespace Agent
         [DllImport("Netapi32.dll")]
         internal static extern int NetApiBufferFree(IntPtr buffer);
 
-        private readonly Func<string?, List<string>> _getAllLocalGroups;
-        private readonly Func<string?, string, List<string>> _getLocalGroupMembers;
+        private readonly Func<string?, IReadOnlyList<get_localgroup.LocalGroupRecord>> _getAllLocalGroups;
+        private readonly Func<string?, string, IReadOnlyList<string>> _getLocalGroupMembers;
         private IMessageManager messageManager { get; }
         private ITokenManager? tokenManager { get; }
 
@@ -63,8 +102,8 @@ namespace Agent
 
         internal Plugin(
             IMessageManager messageManager,
-            Func<string?, List<string>> getAllLocalGroups,
-            Func<string?, string, List<string>> getLocalGroupMembers)
+            Func<string?, IReadOnlyList<get_localgroup.LocalGroupRecord>> getAllLocalGroups,
+            Func<string?, string, IReadOnlyList<string>> getLocalGroupMembers)
         {
             ArgumentNullException.ThrowIfNull(messageManager);
             ArgumentNullException.ThrowIfNull(getAllLocalGroups);
@@ -83,31 +122,55 @@ namespace Agent
             }
             catch (Exception ex)
             {
-                messageManager.WriteLine($"Failed to parse parameters: {ex.Message}", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_arguments");
                 return Task.CompletedTask;
             }
 
             if (args is null)
             {
-                messageManager.WriteLine("Invalid parameters.", job.task.id, true, "error");
+                messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_arguments");
                 return Task.CompletedTask;
             }
 
             string? targetHost = string.IsNullOrEmpty(args.hostname) ? null : args.hostname;
-            List<string> lines = !string.IsNullOrEmpty(args.group)
-                ? _getLocalGroupMembers(targetHost, args.group)
-                : _getAllLocalGroups(targetHost);
-
-            messageManager.AddTaskResponse(new TaskResponse
+            try
             {
-                task_id = job.task.id,
-                user_output = string.Join(Environment.NewLine, lines),
-                completed = true,
-            });
+                GetLocalGroupOutput output;
+                if (!string.IsNullOrEmpty(args.group))
+                {
+                    IReadOnlyList<string> members = _getLocalGroupMembers(targetHost, args.group);
+                    output = new GetLocalGroupOutput
+                    {
+                        Host = targetHost ?? string.Empty,
+                        Group = args.group,
+                        Members = members.ToList(),
+                    };
+                }
+                else
+                {
+                    IReadOnlyList<get_localgroup.LocalGroupRecord> groups = _getAllLocalGroups(targetHost);
+                    output = new GetLocalGroupOutput
+                    {
+                        Host = targetHost ?? string.Empty,
+                        Groups = groups.Select(g => new LocalGroupEntryOutput
+                        {
+                            Name = g.Name ?? string.Empty,
+                            Comment = g.Comment ?? string.Empty,
+                        }).ToList(),
+                    };
+                }
+
+                messageManager.WriteJson(job.task.id, output, GetLocalGroupJsonContext.Default.GetLocalGroupOutput);
+            }
+            catch (Exception ex)
+            {
+                messageManager.WriteError(job.task.id, ex.Message, "get_localgroup_error");
+            }
+
             return Task.CompletedTask;
         }
 
-        private static List<string> GetLocalGroupMembersNative(string? serverName, string groupName)
+        private static IReadOnlyList<string> GetLocalGroupMembersNative(string? serverName, string groupName)
         {
             var members = new List<string>();
             IntPtr bufPtr = IntPtr.Zero;
@@ -116,7 +179,7 @@ namespace Agent
                 int val = NetLocalGroupGetMembers(serverName, groupName, 2, out bufPtr, MaxPreferredLength, out int entriesRead, out _, IntPtr.Zero);
                 if (val != NerrSuccess)
                 {
-                    return new List<string> { $"NetLocalGroupGetMembers failed: {val}" };
+                    throw new InvalidOperationException($"NetLocalGroupGetMembers failed: {val}");
                 }
 
                 int structSize = Marshal.SizeOf<LOCALGROUP_MEMBERS_INFO_2>();
@@ -125,7 +188,7 @@ namespace Agent
                 {
                     var member = Marshal.PtrToStructure<LOCALGROUP_MEMBERS_INFO_2>(iter);
                     iter = (IntPtr)((long)iter + structSize);
-                    members.Add(member.lgrmi2_domainandname);
+                    members.Add(member.lgrmi2_domainandname ?? string.Empty);
                 }
             }
             finally
@@ -139,18 +202,18 @@ namespace Agent
             return members;
         }
 
-        private static List<string> GetAllLocalGroupsNative(string? serverName)
+        private static IReadOnlyList<get_localgroup.LocalGroupRecord> GetAllLocalGroupsNative(string? serverName)
         {
             IntPtr buffer = IntPtr.Zero;
             int handle = 0;
-            var groups = new List<string>();
+            var groups = new List<get_localgroup.LocalGroupRecord>();
 
             try
             {
                 int res = NetLocalGroupEnum(serverName, 1, out buffer, MaxPreferredLength, out int read, out _, ref handle);
                 if (res != NerrSuccess)
                 {
-                    return new List<string> { $"NetLocalGroupEnum failed: {res}" };
+                    throw new InvalidOperationException($"NetLocalGroupEnum failed: {res}");
                 }
 
                 int structSize = Marshal.SizeOf<LOCALGROUP_USERS_INFO_1>();
@@ -158,7 +221,7 @@ namespace Agent
                 for (int i = 0; i < read; i++)
                 {
                     var group = Marshal.PtrToStructure<LOCALGROUP_USERS_INFO_1>(ptr);
-                    groups.Add($"{group.name}\t\t\t{group.comment}");
+                    groups.Add(new get_localgroup.LocalGroupRecord(group.name ?? string.Empty, group.comment ?? string.Empty));
                     ptr = (IntPtr)((long)ptr + structSize);
                 }
             }

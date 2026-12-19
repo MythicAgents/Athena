@@ -19,7 +19,7 @@ class EnvCommand(CommandBase):
     author = "@tr41nwr3ck"
     attackmapping = ["T1082"]
     argument_class = EnvArguments
-    browser_script = BrowserScript(script_name="env", author="@tr41nwr3ck")
+    browser_script = BrowserScript(script_name="env", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

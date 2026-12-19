@@ -98,6 +98,7 @@ class DsQueryCommand(SubtaskCommandBase):
     version = 1
     author = "@checkymander"
     argument_class = DsQueryArguments
+    browser_script = BrowserScript(script_name="ds", author="@checkymander")
     attackmapping = ["T1087.002", "T1069.002"]
     attributes = CommandAttributes(
         load_only=True,

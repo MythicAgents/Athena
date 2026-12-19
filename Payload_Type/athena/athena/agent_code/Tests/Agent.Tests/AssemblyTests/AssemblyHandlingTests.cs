@@ -38,7 +38,10 @@ namespace Agent.Tests.AssemblyTests
             TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
             Assert.IsNotNull(parsed);
             Assert.AreEqual("task-1", parsed.task_id);
-            Assert.AreEqual("Loaded.", parsed.user_output);
+            using (JsonDocument doc = JsonDocument.Parse(parsed.user_output))
+            {
+                Assert.IsTrue(doc.RootElement.GetProperty("loaded").GetBoolean());
+            }
             Assert.IsTrue(parsed.completed);
         }
 
@@ -58,7 +61,10 @@ namespace Agent.Tests.AssemblyTests
             TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
-            Assert.AreEqual("Assembly buffer is empty.", parsed.user_output);
+            using (JsonDocument doc = JsonDocument.Parse(parsed.user_output))
+            {
+                Assert.AreEqual("Assembly buffer is empty.", doc.RootElement.GetProperty("error").GetString());
+            }
             Assert.IsTrue(parsed.completed);
         }
 
@@ -79,6 +85,9 @@ namespace Agent.Tests.AssemblyTests
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
             Assert.IsTrue(parsed.completed);
+            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(errDoc.RootElement.GetProperty("error").GetString()));
+            Assert.AreEqual("load_error", errDoc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -89,22 +98,18 @@ namespace Agent.Tests.AssemblyTests
             byte[] pluginBytes = File.ReadAllBytes(GetBuiltAssemblyPath("cat.dll"));
 
             // Act
-            bool firstLoad = manager.LoadPluginAsync("task-1", "cat", pluginBytes);
-            bool duplicateLoad = manager.LoadPluginAsync("task-2", "cat", pluginBytes);
+            bool firstLoad = manager.LoadPluginAsync("task-1", "cat", pluginBytes, out string? firstError);
+            bool duplicateLoad = manager.LoadPluginAsync("task-2", "cat", pluginBytes, out string? duplicateError);
 
             // Assert
             Assert.IsTrue(firstLoad);
+            Assert.IsNull(firstError);
             Assert.IsFalse(duplicateLoad);
+            Assert.AreEqual("Plugin already loaded.", duplicateError);
             Assert.IsTrue(manager.TryGetPlugin("cat", out IPlugin? plugin));
             Assert.IsNotNull(plugin);
             Assert.AreEqual("cat", plugin.Name);
-
-            List<string> responses = mm.GetTaskResponses();
-            Assert.AreEqual(1, responses.Count);
-            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
-            Assert.IsNotNull(parsed);
-            Assert.AreEqual("error", parsed.status);
-            StringAssert.Contains(parsed.user_output, "Plugin already loaded.");
+            Assert.AreEqual(0, mm.GetTaskResponses().Count);
         }
 
         [TestMethod]

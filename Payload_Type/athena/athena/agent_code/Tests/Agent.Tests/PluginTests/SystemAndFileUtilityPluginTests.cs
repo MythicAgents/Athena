@@ -1,5 +1,7 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using reg;
 
 namespace Agent.Tests.PluginTests
 {
@@ -8,7 +10,12 @@ namespace Agent.Tests.PluginTests
     {
         private sealed class FakeListTokenManager : ITokenManager
         {
-            public string ListOutput { get; set; } = "{\"task_id\":\"tok-1\",\"user_output\":\"token-list-ok\",\"completed\":true}";
+            public string ListOutput { get; set; } = new TaskResponse
+            {
+                task_id = "tok-1",
+                user_output = "[{\"token_id\":1,\"name\":\"admin\",\"user\":\"CORP\\\\Administrator\"}]",
+                completed = true,
+            }.ToJson();
 
             public int getIntegrity() => 2;
             public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string task_id) => throw new NotImplementedException();
@@ -30,6 +37,17 @@ namespace Agent.Tests.PluginTests
                 parameters = JsonSerializer.Serialize(parameters),
             });
         }
+
+        private static JsonDocument ParseError(TaskResponse? response)
+        {
+            Assert.IsNotNull(response);
+            Assert.AreEqual("error", response.status);
+            Assert.IsTrue(response.completed);
+            return JsonDocument.Parse(response.user_output);
+        }
+
+        private static List<TaskResponse> ParseResponses(TestMessageManager mm) =>
+            mm.taskResponses.Select(json => JsonSerializer.Deserialize<TaskResponse>(json)!).ToList();
 
         [TestMethod]
         public async Task TimestompPlugin_CopiesTimestampsFromSourceToDestination()
@@ -64,13 +82,28 @@ namespace Agent.Tests.PluginTests
                 // Assert
                 Assert.IsNotNull(response);
                 Assert.IsTrue(response.completed);
-                StringAssert.Contains(response.user_output, "Time attributes applied");
+                using (JsonDocument doc = JsonDocument.Parse(response.user_output))
+                {
+                    Assert.AreEqual(src, doc.RootElement.GetProperty("source").GetString());
+                    Assert.AreEqual(dst, doc.RootElement.GetProperty("destination").GetString());
+                    Assert.IsTrue(doc.RootElement.GetProperty("timestomped").GetBoolean());
+                }
                 Assert.AreEqual(File.GetLastWriteTime(src), File.GetLastWriteTime(dst));
                 Assert.AreEqual(File.GetLastAccessTime(src), File.GetLastAccessTime(dst));
                 if (OperatingSystem.IsWindows())
                 {
                     Assert.AreEqual(File.GetCreationTime(src), File.GetCreationTime(dst));
                 }
+
+                // Missing destination returns structured error
+                using var badJob = MakeJob("timestomp", new Dictionary<string, string>
+                {
+                    ["source"] = src,
+                    ["destination"] = Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.txt"),
+                }, taskId: "ts-2");
+                await plugin.Execute(badJob);
+                using JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Destination file doesn't exist");
             }
             finally
             {
@@ -94,6 +127,7 @@ namespace Agent.Tests.PluginTests
             try
             {
                 // Create .url file
+                int beforeCreate = mm.taskResponses.Count;
                 using var createJob = MakeJob("crop", new Dictionary<string, string>
                 {
                     ["recurse"] = "false",
@@ -109,7 +143,21 @@ namespace Agent.Tests.PluginTests
                 StringAssert.Contains(content, "[InternetShortcut]");
                 StringAssert.Contains(content, @"\\example.invalid\share");
 
+                List<TaskResponse> createResps = ParseResponses(mm).Skip(beforeCreate).ToList();
+                Assert.AreEqual(2, createResps.Count);
+                Assert.IsFalse(createResps[0].completed);
+                Assert.IsTrue(createResps[1].completed);
+                Assert.AreEqual(string.Empty, createResps[1].user_output);
+                using (JsonDocument createDoc = JsonDocument.Parse(createResps[0].user_output.Trim()))
+                {
+                    Assert.AreEqual("create", createDoc.RootElement.GetProperty("action").GetString());
+                    Assert.AreEqual(expectedUrlPath, createDoc.RootElement.GetProperty("path").GetString());
+                    Assert.IsTrue(createDoc.RootElement.GetProperty("success").GetBoolean());
+                    Assert.AreEqual(JsonValueKind.Null, createDoc.RootElement.GetProperty("error").ValueKind);
+                }
+
                 // Clean .url file
+                int beforeClean = mm.taskResponses.Count;
                 using var cleanJob = MakeJob("crop", new Dictionary<string, string>
                 {
                     ["recurse"] = "false",
@@ -121,6 +169,18 @@ namespace Agent.Tests.PluginTests
                 await plugin.Execute(cleanJob);
                 Assert.IsFalse(File.Exists(expectedUrlPath));
 
+                List<TaskResponse> cleanResps = ParseResponses(mm).Skip(beforeClean).ToList();
+                Assert.AreEqual(2, cleanResps.Count);
+                Assert.IsTrue(cleanResps[1].completed);
+                Assert.AreEqual(string.Empty, cleanResps[1].user_output);
+                using (JsonDocument cleanDoc = JsonDocument.Parse(cleanResps[0].user_output.Trim()))
+                {
+                    Assert.AreEqual("clean", cleanDoc.RootElement.GetProperty("action").GetString());
+                    Assert.AreEqual(expectedUrlPath, cleanDoc.RootElement.GetProperty("path").GetString());
+                    Assert.IsTrue(cleanDoc.RootElement.GetProperty("success").GetBoolean());
+                    Assert.AreEqual(JsonValueKind.Null, cleanDoc.RootElement.GetProperty("error").ValueKind);
+                }
+
                 // Missing targetIcon for .lnk
                 using var missingIcon = MakeJob("crop", new Dictionary<string, string>
                 {
@@ -131,10 +191,10 @@ namespace Agent.Tests.PluginTests
                     ["targetPath"] = @"\\example.invalid\share",
                 }, taskId: "crop-3");
                 await plugin.Execute(missingIcon);
-                TaskResponse? lnkResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-                Assert.IsNotNull(lnkResp);
-                Assert.AreEqual("error", lnkResp.status);
-                StringAssert.Contains(lnkResp.user_output, "No Target Icon specified");
+                using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+                {
+                    StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "No Target Icon specified");
+                }
 
                 // Unsupported extension
                 using var badExt = MakeJob("crop", new Dictionary<string, string>
@@ -146,10 +206,10 @@ namespace Agent.Tests.PluginTests
                     ["targetPath"] = @"\\example.invalid\share",
                 }, taskId: "crop-4");
                 await plugin.Execute(badExt);
-                TaskResponse? extResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-                Assert.IsNotNull(extResp);
-                Assert.AreEqual("error", extResp.status);
-                StringAssert.Contains(extResp.user_output, "Not a valid file");
+                using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+                {
+                    StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Not a valid file");
+                }
             }
             finally
             {
@@ -181,31 +241,301 @@ namespace Agent.Tests.PluginTests
             await plugin.Execute(listJob);
             TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(listResp);
-            Assert.AreEqual("token-list-ok", listResp.user_output);
+            Assert.IsTrue(listResp.completed);
+            using (JsonDocument listDoc = JsonDocument.Parse(listResp.user_output))
+            {
+                Assert.AreEqual(JsonValueKind.Array, listDoc.RootElement.ValueKind);
+                Assert.AreEqual(1, listDoc.RootElement.GetArrayLength());
+                Assert.AreEqual(1, listDoc.RootElement[0].GetProperty("token_id").GetInt32());
+                Assert.AreEqual("admin", listDoc.RootElement[0].GetProperty("name").GetString());
+                Assert.AreEqual(@"CORP\Administrator", listDoc.RootElement[0].GetProperty("user").GetString());
+            }
 
             // missing action
             using var missingAction = MakeJob("token", new Dictionary<string, string>(), taskId: "tok-2");
             await plugin.Execute(missingAction);
-            TaskResponse? missingResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(missingResp);
-            Assert.AreEqual("error", missingResp.status);
-            Assert.AreEqual("Failed: No action specified.", missingResp.user_output);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                Assert.AreEqual("Failed: No action specified.", err.RootElement.GetProperty("error").GetString());
+            }
 
             // invalid action
             using var badAction = MakeJob("token", new Dictionary<string, string> { ["action"] = "unknown" }, taskId: "tok-3");
             await plugin.Execute(badAction);
-            TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(badResp);
-            Assert.AreEqual("error", badResp.status);
-            Assert.AreEqual("Failed: Invalid action specified.", badResp.user_output);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                Assert.AreEqual("Failed: Invalid action specified.", err.RootElement.GetProperty("error").GetString());
+            }
 
             // steal with invalid pid
             using var badPid = MakeJob("token", new Dictionary<string, string> { ["action"] = "steal", ["pid"] = "notanumber" }, taskId: "tok-4");
             await plugin.Execute(badPid);
-            TaskResponse? pidResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(pidResp);
-            Assert.AreEqual("error", pidResp.status);
-            StringAssert.Contains(pidResp.user_output, "invalid pid");
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "invalid pid");
+            }
+        }
+
+        private sealed class FakeRegistryKeyAdapter : IRegistryKeyAdapter
+        {
+            public List<string> Subkeys { get; } = new() { "ChildKey" };
+            public Dictionary<string, (object Value, RegValueKind Kind)> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public string[] GetSubKeyNames() => Subkeys.ToArray();
+            public string[] GetValueNames() => Values.Keys.ToArray();
+            public RegValueKind GetValueKind(string name) => Values[name].Kind;
+            public object? GetValue(string name) => Values.TryGetValue(name, out var entry) ? entry.Value : null;
+            public void SetValue(string name, object value, RegValueKind valueKind) => Values[name] = (value, valueKind);
+            public void DeleteValue(string name, bool throwOnMissingValue)
+            {
+                if (!Values.Remove(name) && throwOnMissingValue)
+                {
+                    throw new ArgumentException($"No value exists with that name: {name}");
+                }
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+
+        private static IPlugin CreateRegPluginWithStore(TestMessageManager mm, FakeRegistryKeyAdapter store)
+        {
+            Assembly regAsm = Assembly.Load("reg, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+            Type? pluginType = regAsm.GetTypes().FirstOrDefault(t => !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
+            Assert.IsNotNull(pluginType, "Failed to find reg plugin type.");
+
+            Func<string, string, string, string, bool, bool, (IRegistryKeyAdapter? Key, string Error)> opener =
+                (_, _, _, _, _, _) => (store, string.Empty);
+
+            object? instance = Activator.CreateInstance(
+                pluginType,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                binder: null,
+                args: new object[] { mm, opener },
+                culture: null);
+            Assert.IsNotNull(instance, "Failed to construct reg plugin with custom opener.");
+            return (IPlugin)instance;
+        }
+
+        [TestMethod]
+        public async Task RegPlugin_OnWindows_AddsQueriesAndDeletesRegistryValue()
+        {
+            var mm = new TestMessageManager();
+            var fakeStore = new FakeRegistryKeyAdapter();
+            IPlugin plugin = CreateRegPluginWithStore(mm, fakeStore);
+
+            string subKey = @"Software\AthenaRegTest";
+            string fullKeyPath = $@"HKCU\{subKey}";
+
+            // Add value
+            using var addJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "TestVal",
+                ["keyValue"] = "hello",
+                ["keyType"] = "string",
+                ["hostName"] = "",
+            }, taskId: "reg-1");
+            await plugin.Execute(addJob);
+            TaskResponse? addResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(addResp);
+            Assert.IsTrue(addResp.completed);
+            using (JsonDocument addDoc = JsonDocument.Parse(addResp.user_output))
+            {
+                Assert.AreEqual("add", addDoc.RootElement.GetProperty("action").GetString());
+                Assert.AreEqual("HKCU", addDoc.RootElement.GetProperty("hive").GetString());
+                Assert.AreEqual(subKey, addDoc.RootElement.GetProperty("key").GetString());
+                Assert.AreEqual("TestVal", addDoc.RootElement.GetProperty("name").GetString());
+                Assert.AreEqual("string", addDoc.RootElement.GetProperty("type").GetString());
+                Assert.IsTrue(addDoc.RootElement.GetProperty("added").GetBoolean());
+            }
+
+            // Add binary, multi_string, and dword values to verify formatting
+            using var addBinJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "BinaryVal",
+                ["keyValue"] = Convert.ToBase64String(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }),
+                ["keyType"] = "binary",
+                ["hostName"] = "",
+            }, taskId: "reg-1b");
+            await plugin.Execute(addBinJob);
+
+            using var addMultiJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "MultiVal",
+                ["keyValue"] = "one,two,three",
+                ["keyType"] = "multi_string",
+                ["hostName"] = "",
+            }, taskId: "reg-1c");
+            await plugin.Execute(addMultiJob);
+
+            using var addDwordJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "DwordVal",
+                ["keyValue"] = "42",
+                ["keyType"] = "dword",
+                ["hostName"] = "",
+            }, taskId: "reg-1d");
+            await plugin.Execute(addDwordJob);
+
+            // Query key
+            using var queryJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "query",
+                ["keyPath"] = fullKeyPath,
+                ["hostName"] = "",
+            }, taskId: "reg-2");
+            await plugin.Execute(queryJob);
+            TaskResponse? queryResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(queryResp);
+            Assert.IsTrue(queryResp.completed);
+            using (JsonDocument queryDoc = JsonDocument.Parse(queryResp.user_output))
+            {
+                Assert.AreEqual("query", queryDoc.RootElement.GetProperty("action").GetString());
+                Assert.AreEqual("HKCU", queryDoc.RootElement.GetProperty("hive").GetString());
+                Assert.AreEqual(subKey, queryDoc.RootElement.GetProperty("key").GetString());
+                Assert.AreEqual("ChildKey", queryDoc.RootElement.GetProperty("subkeys")[0].GetString());
+                JsonElement values = queryDoc.RootElement.GetProperty("values");
+                Assert.AreEqual(4, values.GetArrayLength());
+
+                Dictionary<string, (string Type, string Value)> byName = values.EnumerateArray().ToDictionary(
+                    v => v.GetProperty("name").GetString()!,
+                    v => (v.GetProperty("type").GetString()!, v.GetProperty("value").GetString()!));
+
+                Assert.AreEqual(("String", "hello"), byName["TestVal"]);
+                Assert.AreEqual(("Binary", "DE AD BE EF"), byName["BinaryVal"]);
+                Assert.AreEqual(("MultiString", "one, two, three"), byName["MultiVal"]);
+                Assert.AreEqual(("DWord", "42"), byName["DwordVal"]);
+            }
+
+            // Delete value
+            using var delJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "delete",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "TestVal",
+                ["hostName"] = "",
+            }, taskId: "reg-3");
+            await plugin.Execute(delJob);
+            TaskResponse? delResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(delResp);
+            Assert.IsTrue(delResp.completed);
+            using (JsonDocument delDoc = JsonDocument.Parse(delResp.user_output))
+            {
+                Assert.AreEqual("delete", delDoc.RootElement.GetProperty("action").GetString());
+                Assert.AreEqual("TestVal", delDoc.RootElement.GetProperty("name").GetString());
+                Assert.IsTrue(delDoc.RootElement.GetProperty("deleted").GetBoolean());
+            }
+
+            // Invalid action returns structured error
+            using var badActionJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "bogus",
+                ["keyPath"] = fullKeyPath,
+            }, taskId: "reg-4");
+            await plugin.Execute(badActionJob);
+            using JsonDocument badErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
+            Assert.AreEqual("invalid_action", badErr.RootElement.GetProperty("code").GetString());
+        }
+
+        [TestMethod]
+        public async Task FarmerPlugin_StartsAndStopsWithNdJsonEvents()
+        {
+            // Arrange
+            var mm = new TestMessageManager();
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("farmer");
+            Assert.IsNotNull(plugin, "Failed to load farmer plugin.");
+
+            // Start on ephemeral port 0
+            using var startJob = MakeJob("farmer", new Dictionary<string, object> { ["port"] = 0 }, taskId: "farm-1");
+            await plugin.Execute(startJob);
+
+            List<TaskResponse> afterStart = ParseResponses(mm);
+            Assert.IsTrue(afterStart.Count >= 1);
+            Assert.IsFalse(afterStart[0].completed);
+            int boundPort;
+            using (JsonDocument startedDoc = JsonDocument.Parse(afterStart[0].user_output.Trim()))
+            {
+                Assert.AreEqual("started", startedDoc.RootElement.GetProperty("event").GetString());
+                boundPort = startedDoc.RootElement.GetProperty("port").GetInt32();
+                Assert.IsTrue(boundPort > 0);
+            }
+
+            // Stop server
+            int beforeStop = mm.taskResponses.Count;
+            using var stopJob = MakeJob("farmer", new Dictionary<string, object> { ["port"] = boundPort }, taskId: "farm-2");
+            await plugin.Execute(stopJob);
+
+            List<TaskResponse> stopResps = ParseResponses(mm).Skip(beforeStop).Where(r => r.task_id == "farm-2").ToList();
+            Assert.AreEqual(2, stopResps.Count);
+            using (JsonDocument stoppedDoc = JsonDocument.Parse(stopResps[0].user_output.Trim()))
+            {
+                Assert.AreEqual("stopped", stoppedDoc.RootElement.GetProperty("event").GetString());
+                Assert.AreEqual(boundPort, stoppedDoc.RootElement.GetProperty("port").GetInt32());
+            }
+            Assert.IsTrue(stopResps[1].completed);
+            Assert.AreEqual(string.Empty, stopResps[1].user_output);
+
+            // Wait for background ListenerWorker on farm-1 to emit its stopped event and complete
+            List<TaskResponse> farm1Resps = new();
+            DateTime deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                string[] snapshot;
+                try
+                {
+                    snapshot = mm.taskResponses.ToArray();
+                }
+                catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException)
+                {
+                    await Task.Delay(25);
+                    continue;
+                }
+
+                farm1Resps = snapshot
+                    .Where(json => json is not null)
+                    .Select(json => JsonSerializer.Deserialize<TaskResponse>(json)!)
+                    .Where(r => r.task_id == "farm-1")
+                    .ToList();
+
+                if (farm1Resps.Any(r => r.completed))
+                {
+                    break;
+                }
+
+                await Task.Delay(25);
+            }
+
+            Assert.IsTrue(farm1Resps.Any(r => r.completed), "Expected farm-1 to receive completed == true after stop.");
+            Assert.IsFalse(farm1Resps.Any(r => r.status == "error"), "Stopping farmer should not emit error status on farm-1.");
+
+            List<JsonDocument> farm1Events = farm1Resps
+                .Where(r => !string.IsNullOrWhiteSpace(r.user_output))
+                .SelectMany(r => r.user_output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                .Select(line => JsonDocument.Parse(line.Trim()))
+                .ToList();
+            try
+            {
+                JsonElement stoppedEvent = farm1Events
+                    .Select(d => d.RootElement)
+                    .Single(e => e.GetProperty("event").GetString() == "stopped");
+                Assert.AreEqual(boundPort, stoppedEvent.GetProperty("port").GetInt32());
+            }
+            finally
+            {
+                foreach (JsonDocument d in farm1Events)
+                {
+                    d.Dispose();
+                }
+            }
         }
     }
 }

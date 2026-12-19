@@ -28,8 +28,8 @@ namespace Agent.Tests.PluginTests
         {
             // Arrange
             var (plugin, mm) = LoadPlugin("jobs");
-            using var jobA = new ServerJob(new ServerTask { id = "j-1", command = "sleep" });
-            using var jobB = new ServerJob(new ServerTask { id = "j-2", command = "tail" });
+            using var jobA = new ServerJob(new ServerTask { id = "j-1", command = "sleep" }) { started = true };
+            using var jobB = new ServerJob(new ServerTask { id = "j-2", command = "tail" }) { started = false };
             mm.AddJob(jobA);
             mm.AddJob(jobB);
             using var listJob = MakeJob("jobs", new Dictionary<string, string>(), taskId: "list-1");
@@ -41,11 +41,19 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNotNull(response);
             Assert.IsTrue(response.completed);
-            Dictionary<string, string>? jobs = JsonSerializer.Deserialize<Dictionary<string, string>>(response.user_output);
-            Assert.IsNotNull(jobs);
-            Assert.AreEqual(2, jobs.Count);
-            Assert.AreEqual("sleep", jobs["j-1"]);
-            Assert.AreEqual("tail", jobs["j-2"]);
+
+            using JsonDocument doc = JsonDocument.Parse(response.user_output);
+            JsonElement root = doc.RootElement;
+            Assert.AreEqual(JsonValueKind.Array, root.ValueKind);
+            Assert.AreEqual(2, root.GetArrayLength());
+
+            JsonElement entryA = root.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "j-1");
+            Assert.AreEqual("sleep", entryA.GetProperty("command").GetString());
+            Assert.AreEqual("started", entryA.GetProperty("status").GetString());
+
+            JsonElement entryB = root.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "j-2");
+            Assert.AreEqual("tail", entryB.GetProperty("command").GetString());
+            Assert.AreEqual("queued", entryB.GetProperty("status").GetString());
         }
 
         [TestMethod]
@@ -62,7 +70,11 @@ namespace Agent.Tests.PluginTests
             TaskResponse? missingRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(missingRes);
             Assert.AreEqual("error", missingRes.status);
-            Assert.AreEqual("Missing job id.", missingRes.user_output);
+            using (JsonDocument missingDoc = JsonDocument.Parse(missingRes.user_output))
+            {
+                Assert.AreEqual("Missing job id.", missingDoc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("invalid_arguments", missingDoc.RootElement.GetProperty("code").GetString());
+            }
 
             // Unknown id
             using var unknownIdJob = MakeJob("jobkill", new Dictionary<string, string> { ["id"] = "nope" }, taskId: "jk-2");
@@ -70,7 +82,11 @@ namespace Agent.Tests.PluginTests
             TaskResponse? unknownRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(unknownRes);
             Assert.AreEqual("error", unknownRes.status);
-            Assert.AreEqual("Job not found.", unknownRes.user_output);
+            using (JsonDocument unknownDoc = JsonDocument.Parse(unknownRes.user_output))
+            {
+                Assert.AreEqual("Job not found.", unknownDoc.RootElement.GetProperty("error").GetString());
+                Assert.AreEqual("not_found", unknownDoc.RootElement.GetProperty("code").GetString());
+            }
 
             // Valid id
             using var killJob = MakeJob("jobkill", new Dictionary<string, string> { ["id"] = "victim-1" }, taskId: "jk-3");
@@ -78,7 +94,12 @@ namespace Agent.Tests.PluginTests
             TaskResponse? okRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(okRes);
             Assert.IsTrue(okRes.completed);
-            Assert.AreEqual("Cancellation request sent.", okRes.user_output);
+            using (JsonDocument okDoc = JsonDocument.Parse(okRes.user_output))
+            {
+                Assert.AreEqual("victim-1", okDoc.RootElement.GetProperty("job_id").GetString());
+                Assert.IsTrue(okDoc.RootElement.GetProperty("cancelled").GetBoolean());
+            }
+
             Assert.IsTrue(targetJob.cancellationtokensource.IsCancellationRequested);
         }
 
@@ -106,6 +127,11 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? mkdirRes = JsonSerializer.Deserialize<TaskResponse>(mkdirMm.GetRecentOutput());
                 Assert.IsNotNull(mkdirRes);
                 Assert.IsTrue(mkdirRes.completed);
+                using (JsonDocument mkdirDoc = JsonDocument.Parse(mkdirRes.user_output))
+                {
+                    Assert.AreEqual(Path.GetFullPath(createdDir), mkdirDoc.RootElement.GetProperty("path").GetString());
+                    Assert.IsTrue(mkdirDoc.RootElement.GetProperty("created").GetBoolean());
+                }
 
                 // cp file
                 File.WriteAllText(fileA, "hello-cp");
@@ -120,6 +146,12 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? cpRes = JsonSerializer.Deserialize<TaskResponse>(cpMm.GetRecentOutput());
                 Assert.IsNotNull(cpRes);
                 Assert.IsTrue(cpRes.completed);
+                using (JsonDocument cpDoc = JsonDocument.Parse(cpRes.user_output))
+                {
+                    Assert.AreEqual(fileA, cpDoc.RootElement.GetProperty("source").GetString());
+                    Assert.AreEqual(fileCopied, cpDoc.RootElement.GetProperty("destination").GetString());
+                    Assert.IsTrue(cpDoc.RootElement.GetProperty("copied").GetBoolean());
+                }
 
                 // mv file
                 using var mvJob = MakeJob("mv", new Dictionary<string, string>
@@ -134,19 +166,43 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? mvRes = JsonSerializer.Deserialize<TaskResponse>(mvMm.GetRecentOutput());
                 Assert.IsNotNull(mvRes);
                 Assert.IsTrue(mvRes.completed);
+                using (JsonDocument mvDoc = JsonDocument.Parse(mvRes.user_output))
+                {
+                    Assert.AreEqual(fileCopied, mvDoc.RootElement.GetProperty("source").GetString());
+                    Assert.AreEqual(fileMoved, mvDoc.RootElement.GetProperty("destination").GetString());
+                    Assert.IsTrue(mvDoc.RootElement.GetProperty("moved").GetBoolean());
+                }
 
                 // rm file
                 using var rmFileJob = MakeJob("rm", new Dictionary<string, string> { ["path"] = fileMoved });
                 await rmPlugin.Execute(rmFileJob);
                 Assert.IsFalse(File.Exists(fileMoved));
-                TaskResponse? rmRes = JsonSerializer.Deserialize<TaskResponse>(rmMm.GetRecentOutput());
+                FileDeletedTaskResponse? rmRes = JsonSerializer.Deserialize<FileDeletedTaskResponse>(rmMm.GetRecentOutput());
                 Assert.IsNotNull(rmRes);
                 Assert.IsTrue(rmRes.completed);
+                Assert.AreEqual(1, rmRes.removed_files.Count);
+                Assert.AreEqual(Path.GetFullPath(fileMoved), rmRes.removed_files[0].path);
+                Assert.IsFalse(string.IsNullOrEmpty(rmRes.removed_files[0].host));
+                using (JsonDocument rmDoc = JsonDocument.Parse(rmRes.user_output))
+                {
+                    Assert.AreEqual(Path.GetFullPath(fileMoved), rmDoc.RootElement.GetProperty("path").GetString());
+                    Assert.AreEqual(rmRes.removed_files[0].host, rmDoc.RootElement.GetProperty("host").GetString());
+                    Assert.IsTrue(rmDoc.RootElement.GetProperty("removed").GetBoolean());
+                }
 
                 // rm directory recursively
                 using var rmDirJob = MakeJob("rm", new Dictionary<string, string> { ["path"] = root });
                 await rmPlugin.Execute(rmDirJob);
                 Assert.IsFalse(Directory.Exists(root));
+                FileDeletedTaskResponse? rmDirRes = JsonSerializer.Deserialize<FileDeletedTaskResponse>(rmMm.GetRecentOutput());
+                Assert.IsNotNull(rmDirRes);
+                Assert.IsTrue(rmDirRes.completed);
+                Assert.AreEqual(1, rmDirRes.removed_files.Count);
+                using (JsonDocument rmDirDoc = JsonDocument.Parse(rmDirRes.user_output))
+                {
+                    Assert.AreEqual(Path.GetFullPath(root), rmDirDoc.RootElement.GetProperty("path").GetString());
+                    Assert.IsTrue(rmDirDoc.RootElement.GetProperty("removed").GetBoolean());
+                }
             }
             finally
             {
@@ -175,6 +231,10 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(okRes);
                 Assert.IsTrue(okRes.completed);
                 Assert.AreEqual(Path.GetFullPath(tempDir), Path.GetFullPath(Directory.GetCurrentDirectory()));
+                using (JsonDocument cdDoc = JsonDocument.Parse(okRes.user_output))
+                {
+                    Assert.AreEqual(Path.GetFullPath(Directory.GetCurrentDirectory()), Path.GetFullPath(cdDoc.RootElement.GetProperty("path").GetString()!));
+                }
 
                 // Missing parameter
                 using var missingJob = MakeJob("cd", new Dictionary<string, string>());
@@ -182,7 +242,11 @@ namespace Agent.Tests.PluginTests
                 TaskResponse? errRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(errRes);
                 Assert.AreEqual("error", errRes.status);
-                Assert.AreEqual("Missing path parameter", errRes.user_output);
+                using (JsonDocument errDoc = JsonDocument.Parse(errRes.user_output))
+                {
+                    Assert.AreEqual("Missing path parameter", errDoc.RootElement.GetProperty("error").GetString());
+                    Assert.AreEqual("invalid_arguments", errDoc.RootElement.GetProperty("code").GetString());
+                }
             }
             finally
             {

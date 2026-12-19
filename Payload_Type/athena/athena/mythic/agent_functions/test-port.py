@@ -63,6 +63,7 @@ class TestportCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = TestportArguments
+    browser_script = BrowserScript(script_name="test-port", author="@checkymander")
     attackmapping = ["T1046","T1595"]
     attributes = CommandAttributes(
     )

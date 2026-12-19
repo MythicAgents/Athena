@@ -2,7 +2,7 @@
 using Agent.Models;
 using Agent.Utilities;
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Text.Json.Serialization;
 
 namespace get_sessions
 {
@@ -11,6 +11,42 @@ namespace get_sessions
 
 namespace Agent
 {
+    internal sealed class SessionEntryOutput
+    {
+        [JsonPropertyName("session_id")]
+        public int SessionId { get; set; }
+
+        [JsonPropertyName("username")]
+        public string Username { get; set; } = string.Empty;
+
+        [JsonPropertyName("client_name")]
+        public string ClientName { get; set; } = string.Empty;
+
+        [JsonPropertyName("active_seconds")]
+        public uint ActiveSeconds { get; set; }
+
+        [JsonPropertyName("idle_seconds")]
+        public uint IdleSeconds { get; set; }
+    }
+
+    internal sealed class HostSessionsOutput
+    {
+        [JsonPropertyName("host")]
+        public string Host { get; set; } = string.Empty;
+
+        [JsonPropertyName("sessions")]
+        public List<SessionEntryOutput> Sessions { get; set; } = new();
+
+        [JsonPropertyName("error")]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(HostSessionsOutput))]
+    internal partial class GetSessionsJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private const int DefaultDelayMs = 10000;
@@ -68,27 +104,29 @@ namespace Agent
 
         public Task Execute(ServerJob job)
         {
+            string[] targets;
             try
             {
                 Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                if (!TryParseTargets(args, out string[] targets, out string? errorMessage))
+                if (!TryParseTargets(args, out targets, out string? errorMessage))
                 {
-                    messageManager.Write(errorMessage, job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, errorMessage ?? "No targets provided.", "invalid_arguments");
                     return Task.CompletedTask;
                 }
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, e.Message, "get_sessions_error");
+                return Task.CompletedTask;
+            }
 
+            try
+            {
                 for (int idx = 0; idx < targets.Length; idx++)
                 {
                     string server = targets[idx];
-                    try
-                    {
-                        IReadOnlyList<get_sessions.SessionRecord> results = _sessionEnumerator(server);
-                        messageManager.Write(FormatSessions(server, results), job.task.id, false);
-                    }
-                    catch (Exception e)
-                    {
-                        messageManager.Write(e.ToString(), job.task.id, true, "error");
-                    }
+                    HostSessionsOutput record = QueryHostSessions(server);
+                    messageManager.WriteNdJson(job.task.id, record, GetSessionsJsonContext.Default.HostSessionsOutput);
 
                     if (_interTargetDelayMs > 0 && idx < targets.Length - 1)
                     {
@@ -98,12 +136,54 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new ErrorOutput { Error = e.ToString(), Code = "get_sessions_error" },
+                    StructuredOutputJsonContext.Default.ErrorOutput,
+                    completed: true,
+                    status: "error");
                 return Task.CompletedTask;
             }
 
-            messageManager.Write("Execution Finished.", job.task.id, true);
+            messageManager.WriteComplete(job.task.id);
             return Task.CompletedTask;
+        }
+
+        private HostSessionsOutput QueryHostSessions(string server)
+        {
+            try
+            {
+                IReadOnlyList<get_sessions.SessionRecord> results = _sessionEnumerator(server);
+                var entries = new List<SessionEntryOutput>(results.Count);
+                for (int sess = 0; sess < results.Count; sess++)
+                {
+                    get_sessions.SessionRecord result = results[sess];
+                    entries.Add(new SessionEntryOutput
+                    {
+                        SessionId = sess,
+                        Username = result.UserName ?? string.Empty,
+                        ClientName = result.ClientName ?? string.Empty,
+                        ActiveSeconds = result.ActiveSeconds,
+                        IdleSeconds = result.IdleSeconds,
+                    });
+                }
+
+                return new HostSessionsOutput
+                {
+                    Host = server,
+                    Sessions = entries,
+                    Error = null,
+                };
+            }
+            catch (Exception e)
+            {
+                return new HostSessionsOutput
+                {
+                    Host = server,
+                    Sessions = new List<SessionEntryOutput>(),
+                    Error = e.Message,
+                };
+            }
         }
 
         private static bool TryParseTargets(Dictionary<string, string> args, out string[] targets, out string? errorMessage)
@@ -135,26 +215,6 @@ namespace Agent
             return true;
         }
 
-        private static string FormatSessions(string server, IReadOnlyList<get_sessions.SessionRecord> results)
-        {
-            var sb = new StringBuilder();
-            sb.AppendLine("Sessions for: " + server);
-            for (int sess = 0; sess < results.Count; sess++)
-            {
-                var result = results[sess];
-                sb.AppendLine($"SessionID: {sess}");
-                sb.AppendLine("---------------------------------------");
-                sb.AppendLine($"Username: {result.UserName}");
-                sb.AppendLine($"From: {result.ClientName}");
-                sb.AppendLine($"Time Active: {result.ActiveSeconds}");
-                sb.AppendLine($"Time Idle: {result.IdleSeconds}");
-                sb.AppendLine("---------------------------------------\r\n");
-                sb.AppendLine();
-            }
-
-            return sb.ToString();
-        }
-
         private static IReadOnlyList<get_sessions.SessionRecord> EnumerateSessionsNative(string server)
         {
             var sessions = new List<get_sessions.SessionRecord>();
@@ -170,7 +230,12 @@ namespace Agent
                 try
                 {
                     res = NetSessionEnum(server, null, null, 10, out bufPtr, -1, ref entriesRead, ref totalEntries, ref resume);
-                    if ((res == ErrorMoreData || res == NerrSuccess) && bufPtr != IntPtr.Zero)
+                    if (res != ErrorMoreData && res != NerrSuccess)
+                    {
+                        throw new InvalidOperationException($"NetSessionEnum failed with error code {res}");
+                    }
+
+                    if (bufPtr != IntPtr.Zero)
                     {
                         long p = bufPtr.ToInt64();
                         for (int i = 0; i < entriesRead; i++)

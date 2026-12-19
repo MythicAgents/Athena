@@ -27,6 +27,7 @@ class KeyloggerStartCommand(DirectSubcommandBase):
     author = "@checkymander"
     attackmapping = ["T1056.001"]
     argument_class = KeyloggerStartArguments
+    browser_script = BrowserScript(script_name="keylogger", author="@checkymander")
     attributes = CommandAttributes(
         load_only=True,
         supported_os=[SupportedOS.Windows],

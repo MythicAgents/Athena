@@ -90,6 +90,7 @@ class TailCommand(CommandBase):
     author = "@checkymander"
     argument_class = TailArguments
     attackmapping = ["T1005", "T1039", "T1025"]
+    browser_script = BrowserScript(script_name="tail", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

@@ -75,6 +75,7 @@ class RPortFwdStartCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = RPortFwdStartArguments
+    browser_script = BrowserScript(script_name="rportfwd", author="@checkymander")
     attackmapping = ["T1090"]
     attributes = CommandAttributes(
         load_only=True,

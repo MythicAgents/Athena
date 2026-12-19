@@ -19,6 +19,7 @@ class PwdCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1005", "T1083"]
     argument_class = PwdArguments
+    browser_script = BrowserScript(script_name="pwd", author="@checkymander")
     attributes = CommandAttributes(
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

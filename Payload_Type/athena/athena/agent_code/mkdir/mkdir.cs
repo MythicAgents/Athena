@@ -1,54 +1,63 @@
-﻿
-
+﻿using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
 
 namespace Agent
 {
+    internal sealed class MkdirOutput
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("created")]
+        public bool Created { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(MkdirOutput))]
+    internal partial class MkdirJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "mkdir";
-        private IMessageManager messageManager { get; set; }
-        private ITokenManager tokenManager { get; set; }
+        private readonly IMessageManager _messageManager;
+
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.tokenManager = tokenManager;
+            _messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
             try
             {
-                if (args.ContainsKey("path"))
+                Dictionary<string, string>? args = Misc.ConvertJsonStringToDict(job.task.parameters);
+                if (args is null || !args.TryGetValue("path", out string? rawPath) || string.IsNullOrWhiteSpace(rawPath))
                 {
-                    string dirPath = PathHelper.ExpandPath(args["path"]);
-                    DirectoryInfo dir = Directory.CreateDirectory(dirPath);
+                    _messageManager.WriteError(job.task.id, "No path provided.", "invalid_arguments");
+                    return Task.CompletedTask;
+                }
 
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        completed = true,
-                        user_output = "Created directory " + dir.FullName,
-                        task_id = job.task.id,
-                    });
-                }
-                else
+                string dirPath = PathHelper.ExpandPath(rawPath);
+                DirectoryInfo dir = Directory.CreateDirectory(dirPath);
+
+                var output = new MkdirOutput
                 {
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        completed = true,
-                        user_output = "No path provided.",
-                        task_id = job.task.id,
-                        status = "error"
-                    });
-                }
+                    Path = dir.FullName,
+                    Created = true,
+                };
+
+                _messageManager.WriteJson(job.task.id, output, MkdirJsonContext.Default.MkdirOutput);
             }
             catch (Exception e)
             {
-                messageManager.Write(e.ToString(), job.task.id, true, "error");
-                return;
+                _messageManager.WriteError(job.task.id, e.Message, "mkdir_error");
             }
+
+            return Task.CompletedTask;
         }
     }
 }

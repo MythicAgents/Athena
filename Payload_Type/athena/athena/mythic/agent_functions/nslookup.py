@@ -44,6 +44,7 @@ class NsLookupCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = NslookupArguments
+    browser_script = BrowserScript(script_name="nslookup", author="@checkymander")
     attackmapping = ["T1106"]
     attributes = CommandAttributes()
 

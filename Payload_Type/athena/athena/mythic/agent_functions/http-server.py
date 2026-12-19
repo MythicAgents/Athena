@@ -93,6 +93,7 @@ http-server stop"""
     version = 1
     author = "@checkymander"
     argument_class = HttpServerArguments
+    browser_script = BrowserScript(script_name="http-server", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=False,

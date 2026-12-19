@@ -32,7 +32,7 @@ class ShellcodeCommand(CommandBase):
     author = "@checkymander"
     argument_class = Shellcoderguments
     attackmapping = ["T1620"]
-    browser_script = None
+    browser_script = BrowserScript(script_name="shellcode", author="@checkymander")
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
     )

@@ -1,29 +1,49 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Net;
-using Agent.Models;
+﻿using System.Net;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
-
+using Agent.Models;
 
 namespace Agent
 {
+    internal sealed class HostnameOutput
+    {
+        [JsonPropertyName("hostname")]
+        public string Hostname { get; set; } = string.Empty;
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(HostnameOutput))]
+    internal partial class HostnameJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "hostname";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            _messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
-            messageManager.AddTaskResponse(new TaskResponse
+            try
             {
-                completed = true,
-                user_output = Dns.GetHostName(),
-                task_id = job.task.id,
-            });
+                var output = new HostnameOutput
+                {
+                    Hostname = Dns.GetHostName(),
+                };
+
+                _messageManager.WriteJson(job.task.id, output, HostnameJsonContext.Default.HostnameOutput);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(job.task.id, e.Message, "hostname_error");
+            }
+
+            return Task.CompletedTask;
         }
     }
 }

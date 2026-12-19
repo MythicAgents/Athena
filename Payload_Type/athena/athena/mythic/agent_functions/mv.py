@@ -47,6 +47,7 @@ class MvCommand(CommandBase):
     author = "@checkymander"
     argument_class = MvArguments
     attackmapping = ["T1106"]
+    browser_script = BrowserScript(script_name="mv", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

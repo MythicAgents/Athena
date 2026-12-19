@@ -5,6 +5,7 @@ using H.Pipes;
 using H.Pipes.Args;
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Agent
@@ -16,6 +17,7 @@ namespace Agent
         private PipeClient<SmbMessage>? clientPipe;
         public bool connected { get; set; }
         private string task_id { get; set; }
+        private string link_id { get; set; }
         private SmbLinkArgs args { get; set; }
         private string agent_id { get; set; }
         public string linked_agent_id { get; set; } = string.Empty;
@@ -30,12 +32,13 @@ namespace Agent
         IMessageManager messageManager { get; set; }
         ILogger logger { get; set; }
 
-        public SmbLink(IMessageManager messageManager, ILogger logger, SmbLinkArgs args, string agent_id, string task_id)
+        public SmbLink(IMessageManager messageManager, ILogger logger, SmbLinkArgs args, string agent_id, string task_id, string link_id = "")
         {
             this.agent_id = agent_id;
             this.messageManager = messageManager;
             this.logger = logger;
             this.task_id = task_id;
+            this.link_id = link_id;
             this.args = args;
         }
 
@@ -69,10 +72,23 @@ namespace Agent
 
                         if (signaled == 0 && !this.unlinked && !string.IsNullOrEmpty(this.linked_agent_id))
                         {
+                            string userOutput = JsonSerializer.Serialize(
+                                new SmbActionOutput
+                                {
+                                    Action = "link",
+                                    Hostname = this.Hostname,
+                                    Pipename = this.Pipename,
+                                    LinkId = this.link_id,
+                                    LinkedAgentId = this.linked_agent_id,
+                                    SourceUuid = string.IsNullOrEmpty(this.agent_id) ? null : this.agent_id,
+                                    Success = true,
+                                },
+                                SmbJsonContext.Default.SmbActionOutput);
+
                             return new EdgeResponse
                             {
                                 task_id = task_id,
-                                user_output = $"Established link with pipe.\r\n{this.agent_id} -> {this.linked_agent_id}",
+                                user_output = userOutput,
                                 completed = true,
                                 edges = new List<Edge>
                                 {
@@ -97,10 +113,14 @@ namespace Agent
                 await CleanupPipeAsync();
                 logger.Debug($"[smb] Error in Link: {e.Message}");
 
+                string errorOutput = JsonSerializer.Serialize(
+                    new ErrorOutput { Error = e.Message, Code = "smb_link_error" },
+                    StructuredOutputJsonContext.Default.ErrorOutput);
+
                 return new EdgeResponse
                 {
                     task_id = task_id,
-                    user_output = e.ToString(),
+                    user_output = errorOutput,
                     status = "error",
                     completed = true,
                     edges = new List<Edge>()
@@ -108,10 +128,14 @@ namespace Agent
             }
 
             // Return a failure response if the link couldn't be established
+            string failureOutput = JsonSerializer.Serialize(
+                new ErrorOutput { Error = "Failed to establish link with pipe", Code = "smb_link_error" },
+                StructuredOutputJsonContext.Default.ErrorOutput);
+
             return new EdgeResponse
             {
                 task_id = task_id,
-                user_output = "Failed to establish link with pipe",
+                user_output = failureOutput,
                 status = "error",
                 completed = true,
                 edges = new List<Edge>()

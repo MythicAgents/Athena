@@ -83,6 +83,7 @@ class ExecCommand(CommandBase):
     author = "@checkymander"
     argument_class = ExecArguments
     attackmapping = ["T1059", "T1059.004", "T1059.003", "T1564.010", "T1134.004"]
+    browser_script = BrowserScript(script_name="exec", author="@checkymander")
     attributes = CommandAttributes(
         builtin=False
     )

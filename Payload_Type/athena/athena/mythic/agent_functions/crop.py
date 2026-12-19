@@ -109,6 +109,7 @@ Drop a .searchconnect-ms
 crop -targetLocation \\\\myserver\\shared\\ -targetFilename Athena.searchconnector-ms -targetPath \\MyCropServer:8080\\harvest -recurse """
     author = "@domchell, @checkymander"
     argument_class = FarmerArguments
+    browser_script = BrowserScript(script_name="crop", author="@checkymander")
     attackmapping = ["T1187"]
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],

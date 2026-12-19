@@ -75,6 +75,7 @@ class SmbLinkCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SmbLinkArguments
+    browser_script = BrowserScript(script_name="smb", author="@checkymander")
     attackmapping = ["T1572"]
     attributes = CommandAttributes(
         load_only=True,

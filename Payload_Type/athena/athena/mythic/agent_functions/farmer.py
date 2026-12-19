@@ -41,6 +41,7 @@ Usage: farmer [port]
     version = 1
     author = "@domchell, @checkymander"
     argument_class = FarmerArguments
+    browser_script = BrowserScript(script_name="farmer", author="@checkymander")
     attackmapping = ["T1187"]
     attributes = CommandAttributes(
     )

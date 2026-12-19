@@ -1,14 +1,32 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Net.Sockets;
-using System.Text;
+﻿using System.Net.Sockets;
+using System.Text.Json.Serialization;
 using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
 
 namespace Agent
 {
+    internal sealed class TestPortResultOutput
+    {
+        [JsonPropertyName("host")]
+        public string Host { get; set; } = string.Empty;
+
+        [JsonPropertyName("port")]
+        public int Port { get; set; }
+
+        [JsonPropertyName("open")]
+        public bool Open { get; set; }
+
+        [JsonPropertyName("error")]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(TestPortResultOutput))]
+    internal partial class TestPortJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         private const int ConnectTimeoutMs = 3000;
@@ -22,24 +40,20 @@ namespace Agent
         {
             this.messageManager = messageManager;
         }
+
         public async Task Execute(ServerJob job)
         {
+            string[] hosts;
+            string[] ports;
             try
             {
                 Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                string[] hosts;
 
                 if (args.TryGetValue("targetlist", out var targetList))
                 {
                     if (string.IsNullOrWhiteSpace(targetList))
                     {
-                        messageManager.AddTaskResponse(new TaskResponse
-                        {
-                            completed = true,
-                            user_output = "A file was provided but contained no data",
-                            task_id = job.task.id,
-                            status = "error",
-                        });
+                        messageManager.WriteError(job.task.id, "A file was provided but contained no data", "empty_targetlist");
                         return;
                     }
 
@@ -53,23 +67,32 @@ namespace Agent
                 }
                 else
                 {
-                    messageManager.WriteLine("No targets provided!", job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, "No targets provided!", "missing_targets");
                     return;
                 }
 
                 if (hosts.Length < 1)
                 {
-                    messageManager.WriteLine("No targets provided!", job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, "No targets provided!", "missing_targets");
                     return;
                 }
 
                 if (!args.TryGetValue("ports", out var portsArg) || string.IsNullOrWhiteSpace(portsArg))
                 {
-                    messageManager.WriteLine("No ports provided!", job.task.id, true, "error");
+                    messageManager.WriteError(job.task.id, "No ports provided!", "missing_ports");
                     return;
                 }
 
-                string[] ports = portsArg.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                ports = portsArg.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, e.Message, "test_port_error");
+                return;
+            }
+
+            try
+            {
                 CancellationToken jobToken = job.cancellationtokensource?.Token ?? CancellationToken.None;
 
                 await Parallel.ForEachAsync(hosts, jobToken, async (rawHost, ct) =>
@@ -80,67 +103,81 @@ namespace Agent
                         return;
                     }
 
-                    StringBuilder sb = new StringBuilder();
-                    sb.AppendLine("Host: " + host);
-                    sb.AppendLine("---------------------------");
                     foreach (var rawPort in ports)
                     {
                         string portStr = rawPort.Trim();
-                        if (!int.TryParse(portStr, out int portNum) || portNum < MinPort || portNum > MaxPort)
-                        {
-                            sb.AppendLine($"{portStr} - Invalid port");
-                            continue;
-                        }
-
-                        try
-                        {
-                            using var tcpClient = new TcpClient();
-                            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                            cts.CancelAfter(ConnectTimeoutMs);
-
-                            try
-                            {
-                                await tcpClient.ConnectAsync(host, portNum, cts.Token);
-
-                                if (tcpClient.Connected)
-                                {
-                                    sb.AppendLine($"{portNum} - Open");
-                                }
-                                else
-                                {
-                                    sb.AppendLine($"{portNum} - Closed");
-                                }
-                            }
-                            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                            {
-                                sb.AppendLine($"{portNum} - Closed");
-                            }
-                            catch (Exception e)
-                            {
-                                sb.AppendLine($"{portNum} - {e.GetType()}");
-                            }
-                        }
-                        catch (Exception e)
-                        {
-                            sb.AppendLine(e.ToString());
-                        }
+                        TestPortResultOutput result = await CheckPortAsync(host, portStr, ct);
+                        messageManager.WriteNdJson(job.task.id, result, TestPortJsonContext.Default.TestPortResultOutput);
                     }
-
-                    messageManager.WriteLine(sb.ToString(), job.task.id, false);
                 });
 
-                messageManager.WriteLine("", job.task.id, true);
+                messageManager.WriteComplete(job.task.id);
             }
             catch (Exception e)
             {
-                messageManager.WriteLine(e.ToString(), job.task.id, true, "error");
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new ErrorOutput { Error = e.ToString(), Code = "test_port_error" },
+                    StructuredOutputJsonContext.Default.ErrorOutput,
+                    completed: true,
+                    status: "error");
             }
         }
-        private IEnumerable<string> GetTargetsFromFile(byte[] b)
+
+        private static async Task<TestPortResultOutput> CheckPortAsync(string host, string portStr, CancellationToken ct)
+        {
+            if (!int.TryParse(portStr, out int portNum) || portNum < MinPort || portNum > MaxPort)
+            {
+                return new TestPortResultOutput
+                {
+                    Host = host,
+                    Port = portNum,
+                    Open = false,
+                    Error = $"Invalid port: {portStr}",
+                };
+            }
+
+            try
+            {
+                using var tcpClient = new TcpClient();
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(ConnectTimeoutMs);
+
+                await tcpClient.ConnectAsync(host, portNum, cts.Token);
+                return new TestPortResultOutput
+                {
+                    Host = host,
+                    Port = portNum,
+                    Open = tcpClient.Connected,
+                    Error = null,
+                };
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new TestPortResultOutput
+                {
+                    Host = host,
+                    Port = portNum,
+                    Open = false,
+                    Error = "Timeout",
+                };
+            }
+            catch (Exception e)
+            {
+                return new TestPortResultOutput
+                {
+                    Host = host,
+                    Port = portNum,
+                    Open = false,
+                    Error = e.Message,
+                };
+            }
+        }
+
+        private static IEnumerable<string> GetTargetsFromFile(byte[] b)
         {
             string allData = Misc.GetEncoding(b).GetString(b);
-
-            return allData.Split(Environment.NewLine);
+            return allData.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
         }
     }
 }

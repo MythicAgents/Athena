@@ -1,20 +1,31 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Text.Json.Serialization;
-using System.Threading.Tasks;
+﻿using System.Text.Json.Serialization;
 
 namespace Agent
 {
     public class ConfigUpdateArgs
     {
+        [JsonPropertyName("sleep")]
         public int sleep { get; set; } = -1;
+
+        [JsonPropertyName("jitter")]
         public int jitter { get; set; } = -1;
-        public string killdate { get; set; } = "01/01/0001";
+
+        [JsonPropertyName("killdate")]
+        public string? killdate { get; set; } = "01/01/0001";
+
+        [JsonPropertyName("chunk_size")]
         public int chunk_size { get; set; } = -1;
-        public string prettyOutput { get; set; }
+
+        [JsonPropertyName("prettyOutput")]
+        public string? prettyOutput { get; set; }
+
+        [JsonPropertyName("pretty_output")]
+        public string? pretty_output { get; set; }
+
+        [JsonPropertyName("inject")]
         public int inject { get; set; } = -1;
-        public string debug { get; set; }
+
+        [JsonPropertyName("debug")]
+        public string? debug { get; set; }
     }
 }

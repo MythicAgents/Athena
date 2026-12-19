@@ -1,10 +1,22 @@
-﻿using Agent.Interfaces;
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
-using Agent.Utilities;
 
 namespace Agent
 {
+    internal sealed class CaffeinateEvent
+    {
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(CaffeinateEvent))]
+    internal partial class CaffeinateJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "caffeinate";
@@ -14,8 +26,9 @@ namespace Agent
         private const int VK_F15 = 0x7E;
         private const int KEYEVENTF_EXTENDEDKEY = 0x0001;
         private const int KEYEVENTF_KEYUP = 0x0002;
-        private static bool running = false;
-        private CancellationTokenSource cts = new CancellationTokenSource();
+        private readonly object _stateLock = new();
+        private bool running = false;
+        private CancellationTokenSource? cts;
 
         private static void PressKey(byte keyCode)
         {
@@ -35,32 +48,83 @@ namespace Agent
 
         public async Task Execute(ServerJob job)
         {
+            CancellationTokenSource? localCts = null;
+            bool stopping = false;
 
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-            try
+            lock (_stateLock)
             {
                 if (running)
                 {
-                    cts.Cancel();
-                    messageManager.WriteLine("Letting computer sleep", job.task.id, true);
-
+                    cts?.Cancel();
+                    running = false;
+                    stopping = true;
                 }
                 else
                 {
-                    messageManager.WriteLine("Keeping PC awake", job.task.id, false);
+                    localCts = CancellationTokenSource.CreateLinkedTokenSource(job.cancellationtokensource.Token);
+                    cts = localCts;
                     running = true;
-                    while (!cts.IsCancellationRequested)
-                    {
-                        //PressKey(VK_F15);
-                        ReleaseKey(VK_F15);
-                        Thread.Sleep(59000); // Press the key every 59 seconds
-                    }
-                    messageManager.WriteLine("Done.", job.task.id, true);
                 }
+            }
+
+            if (stopping)
+            {
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new CaffeinateEvent { Active = false },
+                    CaffeinateJsonContext.Default.CaffeinateEvent,
+                    completed: true);
+                return;
+            }
+
+            try
+            {
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new CaffeinateEvent { Active = true },
+                    CaffeinateJsonContext.Default.CaffeinateEvent,
+                    completed: false);
+
+                CancellationToken token = localCts!.Token;
+                while (!token.IsCancellationRequested)
+                {
+                    ReleaseKey(VK_F15);
+                    try
+                    {
+                        await Task.Delay(59000, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new CaffeinateEvent { Active = false },
+                    CaffeinateJsonContext.Default.CaffeinateEvent,
+                    completed: true);
             }
             catch (Exception e)
             {
-                messageManager.WriteLine(e.ToString(), job.task.id, true, "error");
+                messageManager.WriteNdJson(
+                    job.task.id,
+                    new ErrorOutput { Error = e.ToString(), Code = "caffeinate_error" },
+                    StructuredOutputJsonContext.Default.ErrorOutput,
+                    completed: true,
+                    status: "error");
+            }
+            finally
+            {
+                lock (_stateLock)
+                {
+                    if (ReferenceEquals(cts, localCts))
+                    {
+                        running = false;
+                        cts = null;
+                    }
+                    localCts?.Dispose();
+                }
             }
         }
     }

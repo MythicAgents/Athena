@@ -9,11 +9,13 @@ namespace Agent.Utilities
     public class ProcessSpawner : ISpawner
     {
         private readonly IMessageManager messageManager;
+        private readonly ILogger logger;
         private readonly ConcurrentDictionary<string, Process> processes = new();
 
-        public ProcessSpawner(IMessageManager messageManager)
+        public ProcessSpawner(IMessageManager messageManager, ILogger logger)
         {
             this.messageManager = messageManager;
+            this.logger = logger;
         }
 
         public Task<bool> Spawn(SpawnOptions opts)
@@ -21,7 +23,7 @@ namespace Agent.Utilities
             string[] parts = Misc.SplitCommandLine(opts.commandline);
             if (parts.Length == 0)
             {
-                messageManager.WriteLine("Command line cannot be empty.", opts.task_id, true, "error");
+                logger?.Debug("Command line cannot be empty.");
                 return Task.FromResult(false);
             }
 
@@ -34,7 +36,9 @@ namespace Agent.Utilities
                 Arguments = arguments
             };
 
-            if (opts.output)
+            bool captureOutput = opts.output && !opts.suspended;
+
+            if (captureOutput)
             {
                 pInfo.RedirectStandardOutput = true;
                 pInfo.RedirectStandardError = true;
@@ -47,38 +51,43 @@ namespace Agent.Utilities
                 EnableRaisingEvents = false
             };
 
-            if (opts.output)
+            if (captureOutput)
             {
                 proc.OutputDataReceived += (sender, args) =>
                 {
                     if (args.Data is not null)
                     {
-                        messageManager.WriteLine(args.Data, opts.task_id, false);
+                        messageManager.WriteNdJson(
+                            opts.task_id,
+                            new StreamOutputChunk { Stream = "stdout", Text = args.Data + Environment.NewLine },
+                            StructuredOutputJsonContext.Default.StreamOutputChunk);
                     }
                 };
                 proc.ErrorDataReceived += (sender, args) =>
                 {
                     if (args.Data is not null)
                     {
-                        messageManager.WriteLine(args.Data, opts.task_id, false, "error");
+                        messageManager.WriteNdJson(
+                            opts.task_id,
+                            new StreamOutputChunk { Stream = "stderr", Text = args.Data + Environment.NewLine },
+                            StructuredOutputJsonContext.Default.StreamOutputChunk);
                     }
                 };
             }
 
             proc.Exited += (sender, args) =>
             {
-                if (opts.output)
+                if (captureOutput)
                 {
                     try
                     {
                         proc.WaitForExit();
+                        messageManager.WriteComplete(opts.task_id);
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // Process may already be disposed or exiting
+                        messageManager.WriteNdJsonError(opts.task_id, ex.Message, "process_output_error", completed: true);
                     }
-
-                    messageManager.WriteLine("Process Exited.", opts.task_id, true);
                 }
 
                 if (this.processes.TryRemove(opts.task_id, out var exitedProc))
@@ -95,7 +104,7 @@ namespace Agent.Utilities
             {
                 if (!proc.Start())
                 {
-                    messageManager.WriteLine("Failed to start process.", opts.task_id, true, "error");
+                    logger?.Debug("Failed to start process.");
                     proc.Dispose();
                     return Task.FromResult(false);
                 }
@@ -106,7 +115,7 @@ namespace Agent.Utilities
                     return proc;
                 });
 
-                if (opts.output)
+                if (captureOutput)
                 {
                     proc.BeginOutputReadLine();
                     proc.BeginErrorReadLine();
@@ -118,7 +127,7 @@ namespace Agent.Utilities
             {
                 this.processes.TryRemove(opts.task_id, out _);
                 proc.Dispose();
-                messageManager.WriteLine($"Failed to start process: {ex.Message}", opts.task_id, true, "error");
+                logger?.Debug($"Failed to start process: {ex.Message}");
                 return Task.FromResult(false);
             }
 

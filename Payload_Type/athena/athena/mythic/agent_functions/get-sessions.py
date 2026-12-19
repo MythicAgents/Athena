@@ -46,6 +46,7 @@ class GetSessionsCommand(CommandBase):
     version = 1
     author = "@checkymander"
     argument_class = GetSessionsArguments
+    browser_script = BrowserScript(script_name="get-sessions", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],

@@ -5,9 +5,34 @@ using Renci.SshNet;
 using Renci.SshNet.Sftp;
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace sftp
 {
+    internal sealed class SftpTransferOutput
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
+
+        [JsonPropertyName("file_id")]
+        public string FileId { get; set; } = string.Empty;
+
+        [JsonPropertyName("chunks")]
+        public int Chunks { get; set; }
+
+        [JsonPropertyName("completed")]
+        public bool Completed { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(SftpTransferOutput))]
+    internal partial class SftpJsonContext : JsonSerializerContext
+    {
+    }
     internal sealed record SftpFileEntry(
         string Name,
         long Size,
@@ -180,13 +205,13 @@ namespace sftp
             }
             catch (Exception ex)
             {
-                ReturnOutput($"Failed to parse parameters: {ex.Message}", job.task.id);
+                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_arguments");
                 return;
             }
 
             if (args is null || string.IsNullOrEmpty(args.hostname) || string.IsNullOrEmpty(args.username))
             {
-                ReturnOutput("Invalid parameters. Hostname and username are required.", job.task.id);
+                messageManager.WriteError(job.task.id, "Invalid parameters. Hostname and username are required.", "invalid_arguments");
                 return;
             }
 
@@ -195,6 +220,12 @@ namespace sftp
 
         public void Interact(InteractMessage message)
         {
+            if (message.message_type == InteractiveMessageType.Exit)
+            {
+                Disconnect(message.task_id);
+                return;
+            }
+
             if (!sessions.TryGetValue(message.task_id, out var client) || !client.IsConnected)
             {
                 ReturnOutput("Session is no longer valid. Please initiate a new session.", message.task_id);
@@ -360,7 +391,19 @@ namespace sftp
                     full_path = downloadJob.path,
                     chunk_num = downloadJob.chunk_num,
                 },
-                completed = isCompleted,
+                user_output = isCompleted
+                    ? JsonSerializer.Serialize(
+                        new SftpTransferOutput
+                        {
+                            Action = "download",
+                            Path = downloadJob.path,
+                            FileId = downloadJob.file_id,
+                            Chunks = downloadJob.total_chunks,
+                            Completed = true,
+                        },
+                        SftpJsonContext.Default.SftpTransferOutput)
+                    : string.Empty,
+                completed = false,
             };
 
             string chunk = await DownloadNextChunk(downloadJob);
@@ -375,7 +418,7 @@ namespace sftp
             messageManager.AddTaskResponse(downloadResponse.ToJson());
             ReturnOutput(GetStatusBar(downloadJob.chunk_num, downloadJob.total_chunks), downloadJob.task_id);
 
-            if (downloadResponse.completed)
+            if (isCompleted)
             {
                 ReturnOutput($"{downloadJob.path} downloaded", downloadJob.task_id);
                 CompleteFileJob(response.task_id);
@@ -454,7 +497,20 @@ namespace sftp
                 return;
             }
 
-            if (!await UploadNextChunk(Misc.Base64DecodeToByteArray(response.chunk_data), uploadJob))
+            byte[] decodedChunk;
+            try
+            {
+                decodedChunk = Convert.FromBase64String(response.chunk_data);
+            }
+            catch (FormatException ex)
+            {
+                ReturnOutput($"Failed to decode chunk data: {ex.Message}", response.task_id);
+                messageManager.WriteError(response.task_id, $"Failed to decode chunk data: {ex.Message}", "invalid_base64", completed: false);
+                CompleteFileJob(response.task_id);
+                return;
+            }
+
+            if (!await UploadNextChunk(decodedChunk, uploadJob))
             {
                 ReturnOutput("Failed to write chunk contents to stream.", response.task_id);
                 CompleteFileJob(response.task_id);
@@ -475,7 +531,17 @@ namespace sftp
                         file_id = uploadJob.file_id,
                         full_path = uploadJob.path,
                     },
-                    completed = true,
+                    user_output = JsonSerializer.Serialize(
+                        new SftpTransferOutput
+                        {
+                            Action = "upload",
+                            Path = uploadJob.path,
+                            FileId = uploadJob.file_id,
+                            Chunks = uploadJob.total_chunks,
+                            Completed = true,
+                        },
+                        SftpJsonContext.Default.SftpTransferOutput),
+                    completed = false,
                 };
                 CompleteFileJob(response.task_id);
                 ReturnOutput($"Successfully uploaded file to {uploadJob.path}", uploadJob.task_id);
@@ -502,13 +568,14 @@ namespace sftp
         {
             if (uploadJobs.TryRemove(task_id, out var uploadJob) && uploadJob?.stream is not null)
             {
-                uploadJob.stream.Close();
-                uploadJob.stream.Dispose();
+                try { uploadJob.stream.Close(); } catch { }
+                try { uploadJob.stream.Dispose(); } catch { }
             }
-            else if (downloadJobs.TryRemove(task_id, out var downloadJob) && downloadJob?.stream is not null)
+
+            if (downloadJobs.TryRemove(task_id, out var downloadJob) && downloadJob?.stream is not null)
             {
-                downloadJob.stream.Close();
-                downloadJob.stream.Dispose();
+                try { downloadJob.stream.Close(); } catch { }
+                try { downloadJob.stream.Dispose(); } catch { }
             }
         }
 
@@ -594,24 +661,32 @@ namespace sftp
                 }
 
                 session.Dispose();
-                ReturnOutput("Failed to establish SFTP session.", task_id);
+                messageManager.WriteError(task_id, "Failed to establish SFTP session.", "sftp_error");
             }
             catch (Exception e)
             {
                 session?.Dispose();
                 pkf?.Dispose();
-                ReturnOutput(e.ToString(), task_id);
+                messageManager.WriteError(task_id, e.ToString(), "sftp_error");
             }
         }
 
         private void Disconnect(string task_id)
         {
+            CompleteFileJob(task_id);
+
             if (sessions.TryRemove(task_id, out var client))
             {
                 client.Dispose();
             }
 
-            ReturnOutput("Goodbye.", task_id);
+            messageManager.AddInteractMessage(new InteractMessage
+            {
+                task_id = task_id,
+                data = Misc.Base64Encode("Goodbye." + Environment.NewLine),
+                message_type = InteractiveMessageType.Exit,
+            });
+            messageManager.WriteComplete(task_id);
         }
 
         private void ListDirectories(string task_id, string args)

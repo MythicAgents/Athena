@@ -68,6 +68,7 @@ class RmCommand(CommandBase):
     author = "@checkymander"
     attackmapping = ["T1070.004", "T1565"]
     argument_class = RmArguments
+    browser_script = BrowserScript(script_name="rm", author="@checkymander")
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:

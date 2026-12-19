@@ -1,32 +1,38 @@
-﻿using Agent.Models;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Threading.Tasks;
 
 namespace cursed.Models
 {
     public class RuntimeEvaluator
     {
+        [JsonPropertyName("id")]
         public int id { get; set; }
+
+        [JsonPropertyName("method")]
         public string method { get; set; }
-        public RuntimeEvaluatorParams @params {get; set;}
-        public RuntimeEvaluator(string jscode) {
+
+        [JsonPropertyName("params")]
+        public RuntimeEvaluatorParams @params { get; set; }
+
+        public RuntimeEvaluator(string jscode)
+        {
             this.@params = new RuntimeEvaluatorParams(jscode);
             this.id = 1;
             this.method = "Runtime.evaluate";
         }
+
         public string toJson()
         {
-            return WireJson.Serialize(this);
+            return JsonSerializer.Serialize(this, RuntimeEvaluatorJsonContext.Default.RuntimeEvaluator);
         }
     }
+
     public class RuntimeEvaluatorParams
     {
+        [JsonPropertyName("expression")]
         public string expression { get; set; }
+
+        [JsonPropertyName("returnByValue")]
         public bool returnByValue { get; set; }
 
         public RuntimeEvaluatorParams(string expression)
@@ -35,12 +41,11 @@ namespace cursed.Models
             this.returnByValue = true;
         }
     }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
     [JsonSerializable(typeof(RuntimeEvaluator))]
-    public partial class RuntimeEvaluatorJsonContext : JsonSerializerContext
-    {
-    }
     [JsonSerializable(typeof(RuntimeEvaluatorParams))]
-    public partial class RuntimeEvaluatorParamsJsonContext : JsonSerializerContext
+    public partial class RuntimeEvaluatorJsonContext : JsonSerializerContext
     {
     }
 }

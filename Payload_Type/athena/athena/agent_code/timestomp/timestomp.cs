@@ -1,10 +1,36 @@
-﻿using System.Text;
-using Agent.Interfaces;
+﻿using Agent.Interfaces;
 using Agent.Models;
-using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Agent
 {
+    internal sealed class TimestompOutput
+    {
+        [JsonPropertyName("source")]
+        public string Source { get; set; } = string.Empty;
+
+        [JsonPropertyName("destination")]
+        public string Destination { get; set; } = string.Empty;
+
+        [JsonPropertyName("timestomped")]
+        public bool Timestomped { get; set; }
+
+        [JsonPropertyName("creation_time_utc")]
+        public string CreationTimeUtc { get; set; } = string.Empty;
+
+        [JsonPropertyName("last_write_time_utc")]
+        public string LastWriteTimeUtc { get; set; } = string.Empty;
+
+        [JsonPropertyName("last_access_time_utc")]
+        public string LastAccessTimeUtc { get; set; } = string.Empty;
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(TimestompOutput))]
+    internal partial class TimestompJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IPlugin
     {
         public string Name => "timestomp";
@@ -14,21 +40,32 @@ namespace Agent
         {
             this.messageManager = messageManager;
         }
-        public async Task Execute(ServerJob job)
+
+        public Task Execute(ServerJob job)
         {
-            string response = String.Empty;
-            TimeStompArgs args = WireJson.Deserialize<TimeStompArgs>(job.task.parameters);
-            if(args is null){
-                return;
-            }
-            
-            if(!args.Validate(out response))
+            TimeStompArgs? args;
+            try
             {
-                messageManager.Write(response, job.task.id, true, "error");
-                return;
+                args = WireJson.Deserialize<TimeStompArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                return Task.CompletedTask;
             }
 
-            //StringBuilder sb = new StringBuilder();
+            if (args is null)
+            {
+                messageManager.WriteError(job.task.id, "Invalid arguments.", "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
+            if (!args.Validate(out string validationError))
+            {
+                messageManager.WriteError(job.task.id, validationError, "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
             try
             {
                 DateTime ct = File.GetCreationTime(args.source);
@@ -39,20 +76,25 @@ namespace Agent
                 File.SetLastWriteTime(args.destination, lwt);
                 File.SetLastAccessTime(args.destination, lat);
 
-                response = $"""
-                    Time attributes applied to{args.destination}
-                        Creation Time: {ct}
-                        Last Write Time: {lwt}
-                        Last access Time: {lat}
-                 """;
+                messageManager.WriteJson(
+                    job.task.id,
+                    new TimestompOutput
+                    {
+                        Source = args.source,
+                        Destination = args.destination,
+                        Timestomped = true,
+                        CreationTimeUtc = ct.ToUniversalTime().ToString("O"),
+                        LastWriteTimeUtc = lwt.ToUniversalTime().ToString("O"),
+                        LastAccessTimeUtc = lat.ToUniversalTime().ToString("O"),
+                    },
+                    TimestompJsonContext.Default.TimestompOutput);
             }
             catch (Exception e)
             {
-                response = $"Failed to timestomp: {args.destination} {e.ToString()}";
-                //sb.AppendFormat("Could not timestomp {0}: {1}", args.destination, e.ToString()).AppendLine();
+                messageManager.WriteError(job.task.id, $"Failed to timestomp '{args.destination}': {e.Message}", "timestomp_error");
             }
 
-            messageManager.Write(response, job.task.id, true);
+            return Task.CompletedTask;
         }
     }
 }

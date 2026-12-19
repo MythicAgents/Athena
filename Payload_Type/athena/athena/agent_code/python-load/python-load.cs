@@ -1,10 +1,34 @@
-﻿using Agent.Interfaces;
+﻿using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
-using System.Collections.Concurrent;
+
 namespace Agent
 {
+    internal sealed class PythonLoadOutput
+    {
+        [JsonPropertyName("loaded")]
+        public bool Loaded { get; set; }
+
+        [JsonPropertyName("file_id")]
+        public string FileId { get; set; } = string.Empty;
+
+        [JsonPropertyName("bytes")]
+        public int Bytes { get; set; }
+
+        [JsonPropertyName("error")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Error { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(WriteIndented = false)]
+    [JsonSerializable(typeof(PythonLoadOutput))]
+    internal partial class PythonLoadJsonContext : JsonSerializerContext
+    {
+    }
+
     public class Plugin : IFilePlugin
     {
         public string Name => "python-load";
@@ -12,7 +36,7 @@ namespace Agent
         private IPythonManager pythonManager { get; set; }
         private IAgentConfig agentConfig { get; set; }
         private ConcurrentDictionary<string, ServerUploadJob> uploadJobs { get; set; }
-        private Dictionary<string, List<byte>> _streams { get; set; }
+        private ConcurrentDictionary<string, List<byte>> _streams { get; set; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
@@ -20,24 +44,27 @@ namespace Agent
             this.pythonManager = pythonManager;
             this.agentConfig = config;
             this.uploadJobs = new ConcurrentDictionary<string, ServerUploadJob>();
-            this._streams = new Dictionary<string, List<byte>>();
+            this._streams = new ConcurrentDictionary<string, List<byte>>();
         }
 
         public async Task Execute(ServerJob job)
         {
-            PythonLoadArgs pyArgs = WireJson.Deserialize<PythonLoadArgs>(job.task.parameters);
-
-            if (pyArgs is null)
+            PythonLoadArgs? pyArgs;
+            try
             {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = job.task.id,
-                    user_output = "Failed to parse args.",
-                    completed = true
-                });
+                pyArgs = WireJson.Deserialize<PythonLoadArgs>(job.task.parameters);
+            }
+            catch (Exception e)
+            {
+                messageManager.WriteError(job.task.id, $"Failed to parse args: {e.Message}", "invalid_arguments");
                 return;
             }
 
+            if (pyArgs is null || string.IsNullOrEmpty(pyArgs.file))
+            {
+                messageManager.WriteError(job.task.id, "Failed to parse args.", "invalid_arguments");
+                return;
+            }
 
             //Start Download
             ServerUploadJob uploadJob = new ServerUploadJob(job, agentConfig.chunk_size);
@@ -46,17 +73,11 @@ namespace Agent
             //Add job to our tracker
             if (!uploadJobs.TryAdd(job.task.id, uploadJob))
             {
-                messageManager.AddTaskResponse(new DownloadTaskResponse
-                {
-                    status = "error",
-                    user_output = "failed to add job to tracker",
-                    completed = true,
-                    task_id = job.task.id
-                }.ToJson());
+                messageManager.WriteError(job.task.id, "Failed to add job to tracker.", "tracker_error");
                 return;
             }
 
-            _streams.Add(job.task.id, new List<byte>());
+            _streams[job.task.id] = new List<byte>();
 
             //Officially kick off file upload with Mythic
             messageManager.AddTaskResponse(new UploadTaskResponse
@@ -75,32 +96,20 @@ namespace Agent
 
         public async Task HandleNextMessage(ServerTaskingResponse response)
         {
-            ServerUploadJob uploadJob = this.GetJob(response.task_id);
+            ServerUploadJob? uploadJob = this.GetJob(response.task_id);
 
             //Did we get an upload job
             if (uploadJob is null)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Failed to get job",
-                }.ToJson());
+                messageManager.WriteError(response.task_id, "Failed to get job", "job_not_found");
                 return;
             }
 
             //Did user request cancellation of the job?
             if (uploadJob.cancellationtokensource.IsCancellationRequested)
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Cancellation Requested",
-                }.ToJson());
-                await this.CompleteUploadJob(response.task_id);
+                this.CleanupUploadJob(response.task_id);
+                messageManager.WriteError(response.task_id, "Cancellation Requested", "cancelled");
                 return;
             }
 
@@ -109,13 +118,8 @@ namespace Agent
             {
                 if (response.total_chunks == 0)
                 {
-                    messageManager.AddTaskResponse(new TaskResponse
-                    {
-                        status = "error",
-                        completed = true,
-                        task_id = response.task_id,
-                        user_output = "Failed to get number of chunks",
-                    }.ToJson());
+                    this.CleanupUploadJob(response.task_id);
+                    messageManager.WriteError(response.task_id, "Failed to get number of chunks", "invalid_chunks");
                     return;
                 }
 
@@ -125,27 +129,28 @@ namespace Agent
             //Did we get chunk data?
             if (String.IsNullOrEmpty(response.chunk_data)) //Handle our current chunk
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "No chunk data received.",
-                }.ToJson());
+                this.CleanupUploadJob(response.task_id);
+                messageManager.WriteError(response.task_id, "No chunk data received.", "missing_chunk_data");
+                return;
+            }
+
+            byte[] decodedChunk;
+            try
+            {
+                decodedChunk = Convert.FromBase64String(response.chunk_data);
+            }
+            catch (FormatException ex)
+            {
+                this.CleanupUploadJob(response.task_id);
+                messageManager.WriteError(response.task_id, $"Failed to decode chunk data: {ex.Message}", "invalid_base64");
                 return;
             }
 
             //Write the chunk data to our stream
-            if (!this.HandleNextChunk(Misc.Base64DecodeToByteArray(response.chunk_data), response.task_id))
+            if (!this.HandleNextChunk(decodedChunk, response.task_id))
             {
-                messageManager.AddTaskResponse(new TaskResponse
-                {
-                    status = "error",
-                    completed = true,
-                    task_id = response.task_id,
-                    user_output = "Failed to process message.",
-                }.ToJson());
-                await this.CompleteUploadJob(response.task_id);
+                this.CleanupUploadJob(response.task_id);
+                messageManager.WriteError(response.task_id, "Failed to process message.", "chunk_processing_failed");
                 return;
             }
 
@@ -169,6 +174,45 @@ namespace Agent
             //Check if we're done
             if (response.chunk_num == uploadJob.total_chunks)
             {
+                byte[] fContents = Array.Empty<byte>();
+                if (_streams.TryGetValue(response.task_id, out var buf))
+                {
+                    lock (buf)
+                    {
+                        fContents = buf.ToArray();
+                    }
+                }
+
+                bool loaded = false;
+                string? loadError = null;
+                try
+                {
+                    loaded = pythonManager.LoadPyLib(fContents);
+                    if (!loaded)
+                    {
+                        loadError = "Failed to load lib.";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    loaded = false;
+                    loadError = ex.Message;
+                }
+                finally
+                {
+                    this.CleanupUploadJob(response.task_id);
+                }
+
+                string outputJson = JsonSerializer.Serialize(
+                    new PythonLoadOutput
+                    {
+                        Loaded = loaded,
+                        FileId = uploadJob.file_id,
+                        Bytes = fContents.Length,
+                        Error = loadError,
+                    },
+                    PythonLoadJsonContext.Default.PythonLoadOutput);
+
                 ur = new UploadTaskResponse()
                 {
                     task_id = response.task_id,
@@ -177,10 +221,10 @@ namespace Agent
                         file_id = uploadJob.file_id,
                         full_path = uploadJob.path,
                     },
-                    user_output = "Loaded.",
+                    user_output = outputJson,
+                    status = loaded ? string.Empty : "error",
                     completed = true
                 };
-                await this.CompleteUploadJob(response.task_id);
             }
 
             //Return response
@@ -189,54 +233,28 @@ namespace Agent
 
         private bool HandleNextChunk(byte[] bytes, string task_id)
         {
-            this._streams[task_id].AddRange(bytes);
+            if (!_streams.TryGetValue(task_id, out var stream))
+            {
+                return false;
+            }
+
+            lock (stream)
+            {
+                stream.AddRange(bytes);
+            }
+
             return true;
         }
 
-        private ServerUploadJob GetJob(string task_id)
+        private ServerUploadJob? GetJob(string task_id)
         {
-            return this.uploadJobs[task_id];
+            return this.uploadJobs.TryGetValue(task_id, out var job) ? job : null;
         }
-        /// <summary>
-        /// Complete and remove the upload job from our tracker
-        /// </summary>
-        /// <param name="task_id">The task ID of the upload job to complete</param>
-        private async Task CompleteUploadJob(string task_id)
+
+        private void CleanupUploadJob(string task_id)
         {
-            if (!uploadJobs.ContainsKey(task_id))
-            {
-                return;
-            }
-
-            byte[] fContents = _streams[task_id].ToArray();
-            if (pythonManager.LoadPyLib(fContents))
-            {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = task_id,
-                    user_output = "Loaded.",
-                    completed = true
-                });
-            }
-            else
-            {
-                messageManager.AddTaskResponse(new TaskResponse()
-                {
-                    task_id = task_id,
-                    user_output = "Failed to load lib.",
-                    completed = true,
-                    status = "error"
-                });
-            }
-
-            uploadJobs.Remove(task_id, out _);
-
-
-            if (_streams.ContainsKey(task_id) && _streams[task_id] is not null)
-            {
-                _streams.Remove(task_id);
-            }
-
+            uploadJobs.TryRemove(task_id, out _);
+            _streams.TryRemove(task_id, out _);
             this.messageManager.CompleteJob(task_id);
         }
     }

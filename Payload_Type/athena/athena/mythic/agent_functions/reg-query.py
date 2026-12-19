@@ -62,6 +62,7 @@ class RegQueryCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = RegQueryArguments
+    browser_script = BrowserScript(script_name="reg", author="@checkymander")
     attackmapping = ["T1012"]
     attributes = CommandAttributes(
         load_only=True,
