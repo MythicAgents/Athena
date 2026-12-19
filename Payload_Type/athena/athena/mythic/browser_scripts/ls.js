@@ -16,7 +16,6 @@ function(task, responses){
         ];
         for(let i = 0; i < responses.length; i++)
         {
-            console.log(responses+[i])
             try{
                 data = JSON.parse(responses[i]);
             }catch(error){

@@ -32,7 +32,7 @@ namespace Agent
 
             if (includeServer)
             {
-                parentPath = FullPath.Substring(0, lastSeparatorIndex + 1); // Include the separator
+                parentPath = FullPath.Substring(0, lastSeparatorIndex).TrimEnd('\\');
                 return true;
             }
 

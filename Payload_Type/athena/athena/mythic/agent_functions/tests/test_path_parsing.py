@@ -107,6 +107,7 @@ class TestPathUtilities:
         assert path_utilities.parse_file_path(r"C:\Users\alice\doc.txt") == (None, r"C:\Users\alice", "doc.txt")
         assert path_utilities.parse_file_path("C:\\") == (None, "C:\\", None)
         assert path_utilities.parse_file_path("C:") == (None, "C:", None)
+        assert path_utilities.build_file_path(None, "C:", "Users") == r"C:\Users"
 
 
 class TestFileBrowserIntegration:
@@ -166,20 +167,23 @@ class TestFileBrowserIntegration:
         )
         assert cli_flag_td.args.get_arg("path") == "/tmp/junk.txt"
 
-    def test_upload_handles_whitespace_path_without_crashing(self):
+    def test_upload_handles_whitespace_path_and_remote_host(self):
         td = _make_task_data(
             upload_mod.UploadArguments,
             {
                 "file": "11111111-2222-4333-8444-555555555555",
                 "path": "   ",
                 "filename": '"drop.bin"',
+                "host": "DC01",
             },
         )
         assert td.args.get_arg("path") == ""
         assert td.args.get_arg("filename") == "drop.bin"
+        assert td.args.get_arg("host") == "DC01"
         with patch.object(upload_mod, "get_mythic_file_name", new=AsyncMock(return_value="orig.bin")):
             resp = asyncio.run(_make_cmd(upload_mod.UploadCommand).create_go_tasking(td))
         assert resp.Success is True
+        assert "on DC01" in resp.DisplayParams
 
 
 class TestFixedCliPathParsers:

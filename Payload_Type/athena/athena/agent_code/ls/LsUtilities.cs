@@ -1,5 +1,4 @@
-﻿
-using Agent.Models;
+﻿using Agent.Models;
 using System.Collections.Concurrent;
 
 namespace Agent
@@ -20,42 +19,69 @@ namespace Agent
                 is_file = true,
                 permissions = new Dictionary<string, string>(),
                 name = GetFileName(path),
-                access_time = GetTimeStamp(new DateTimeOffset(new FileInfo(path).LastAccessTime).ToUnixTimeMilliseconds()),
-                modify_time = GetTimeStamp(new DateTimeOffset(new FileInfo(path).LastWriteTime).ToUnixTimeMilliseconds()),
-                size = new FileInfo(path).Length,
+                access_time = GetTimeStamp(new DateTimeOffset(fInfo.LastAccessTime).ToUnixTimeMilliseconds()),
+                modify_time = GetTimeStamp(new DateTimeOffset(fInfo.LastWriteTime).ToUnixTimeMilliseconds()),
+                size = fInfo.Length,
             };
         }
 
-        //This should only be hit when we actually have a directory
+        // This should only be hit when we actually have a directory
         internal static ConcurrentBag<FileBrowserFile> GetFiles(string path)
         {
             ConcurrentBag<FileBrowserFile> files = new ConcurrentBag<FileBrowserFile>();
-            FileInfo parentFileInfo = new FileInfo(path);
-            DirectoryInfo parentDirectoryInfo = new DirectoryInfo(parentFileInfo.FullName);
+            DirectoryInfo parentDirectoryInfo = new DirectoryInfo(path);
             foreach (var fInfo in parentDirectoryInfo.GetFileSystemInfos())
             {
-                var file = new FileBrowserFile
+                bool isFile = true;
+                ulong accessTime = 0;
+                ulong modifyTime = 0;
+                long size = 0;
+
+                try
                 {
-                    is_file = !fInfo.Attributes.HasFlag(FileAttributes.Directory),
+                    isFile = fInfo is not DirectoryInfo && !fInfo.Attributes.HasFlag(FileAttributes.Directory);
+                }
+                catch
+                {
+                    isFile = fInfo is not DirectoryInfo;
+                }
+
+                try
+                {
+                    accessTime = GetTimeStamp(new DateTimeOffset(fInfo.LastAccessTime).ToUnixTimeMilliseconds());
+                    modifyTime = GetTimeStamp(new DateTimeOffset(fInfo.LastWriteTime).ToUnixTimeMilliseconds());
+                }
+                catch
+                {
+                    // Broken symlinks or restricted system files may not expose timestamps.
+                }
+
+                if (isFile && fInfo is FileInfo fileInfo)
+                {
+                    try
+                    {
+                        size = fileInfo.Length;
+                    }
+                    catch
+                    {
+                        // Broken symlinks or locked system entries (e.g. pagefile.sys) throw on Length.
+                        size = 0;
+                    }
+                }
+
+                files.Add(new FileBrowserFile
+                {
+                    is_file = isFile,
                     permissions = new Dictionary<string, string>(),
                     name = GetFileName(fInfo.FullName),
-                    access_time = GetTimeStamp(new DateTimeOffset(parentDirectoryInfo.LastAccessTime).ToUnixTimeMilliseconds()),
-                    modify_time = GetTimeStamp(new DateTimeOffset(parentDirectoryInfo.LastWriteTime).ToUnixTimeMilliseconds()),
-                };
-
-                if (file.is_file)
-                {
-                    file.size = new FileInfo(fInfo.FullName).Length;
-                }
-                else
-                {
-                    file.size = 0;
-                }
-
-                files.Add(file);
+                    access_time = accessTime,
+                    modify_time = modifyTime,
+                    size = size,
+                });
             }
             return files;
         }
+
         internal static string GetFileName(string path)
         {
             return System.IO.Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
@@ -72,6 +98,7 @@ namespace Agent
                 return 0;
             }
         }
+
         internal static string FormatDirectoryPath(DirectoryInfo? dir)
         {
             if (dir is null)
@@ -81,6 +108,17 @@ namespace Agent
 
             if (OperatingSystem.IsWindows())
             {
+                // Preserve Windows drive roots as "C:\\" (never "C:") so Mythic's File Browser
+                // doesn't send drive-relative "C:" on subsequent clicks.
+                if (dir.Parent is null &&
+                    dir.FullName.Length == 3 &&
+                    char.IsLetter(dir.FullName[0]) &&
+                    dir.FullName[1] == ':' &&
+                    dir.FullName[2] == Path.DirectorySeparatorChar)
+                {
+                    return dir.FullName;
+                }
+
                 return dir.FullName.TrimEnd(Path.DirectorySeparatorChar);
             }
 

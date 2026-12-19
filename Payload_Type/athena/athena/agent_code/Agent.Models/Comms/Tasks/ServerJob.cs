@@ -66,6 +66,7 @@ namespace Agent.Models
         public int chunk_num { get; set; }
         public int chunk_size { get; set; }
         public string path { get; set; }
+        public string host { get; set; } = string.Empty;
         public long bytesRead { get; set; }
 
         public ServerDownloadJob(ServerJob job, string path, int chunk_size)

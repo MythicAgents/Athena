@@ -140,6 +140,8 @@ def build_file_path(
         return str(path_cls(clean_file))
     if clean_folder == ".":
         return f".{sep}{clean_file}"
+    if use_windows and len(clean_folder) == 2 and clean_folder[0].isalpha() and clean_folder[1] == ":":
+        clean_folder = f"{clean_folder}\\"
     return str(path_cls(clean_folder) / clean_file)
 
 

@@ -51,6 +51,21 @@ class UploadArguments(TaskArguments):
                     )
                 ],
             ),
+            CommandParameter(
+                name="host",
+                cli_name="host",
+                display_name="Host",
+                type=ParameterType.String,
+                description="(Optional) Remote Windows host to upload to over UNC",
+                default_value="",
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        required=False,
+                        group_name="Default",
+                        ui_position=3,
+                    )
+                ],
+            ),
         ]
 
     def _clean_args(self) -> None:
@@ -60,6 +75,9 @@ class UploadArguments(TaskArguments):
         filename = self.get_arg("filename")
         if filename is not None:
             self.add_arg("filename", strip_matching_quotes(str(filename)))
+        host = self.get_arg("host")
+        if host is not None:
+            self.add_arg("host", str(host).strip())
 
     async def parse_arguments(self):
         raw = (self.command_line or "").strip()
@@ -98,7 +116,11 @@ class UploadCommand(CommandBase):
         original_file_name = await get_mythic_file_name(taskData.args.get_arg("file"))
         path = taskData.args.get_arg("path") or "."
         filename = taskData.args.get_arg("filename") or original_file_name
-        response.DisplayParams = f"Uploading {original_file_name} to {path} as {filename}"
+        host = (taskData.args.get_arg("host") or "").strip()
+        if host:
+            response.DisplayParams = f"Uploading {original_file_name} to {path} as {filename} on {host}"
+        else:
+            response.DisplayParams = f"Uploading {original_file_name} to {path} as {filename}"
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

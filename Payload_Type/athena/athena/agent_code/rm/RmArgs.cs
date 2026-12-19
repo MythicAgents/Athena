@@ -21,7 +21,7 @@ namespace rm
 
             if (!string.IsNullOrEmpty(this.file))
             {
-                this.path = Path.Combine(this.path, this.file);
+                this.path = PathHelper.CombineDirectoryAndFile(this.path, this.file);
             }
 
             if (PathHelper.IsRemoteWindowsHost(this.host))

@@ -17,7 +17,7 @@ namespace ls
 
             if (!string.IsNullOrEmpty(this.file))
             {
-                this.path = Path.Combine(this.path, this.file);
+                this.path = PathHelper.CombineDirectoryAndFile(this.path, this.file);
             }
             return true;
         }

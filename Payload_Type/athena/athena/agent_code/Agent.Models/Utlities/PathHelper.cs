@@ -53,10 +53,43 @@ namespace Agent.Utilities
                 }
 
                 string rest = cleaned[2..];
+                if (OperatingSystem.IsWindows())
+                {
+                    rest = rest.Replace('/', Path.DirectorySeparatorChar);
+                }
+
                 return string.IsNullOrEmpty(rest) ? home : Path.Combine(home, rest);
             }
 
             return cleaned;
+        }
+
+        /// <summary>
+        /// Safely combines a directory path and child name, normalizing bare Windows drive
+        /// roots (e.g. <c>"C:"</c> → <c>"C:\"</c>) so <see cref="Path.Combine(string, string)"/>
+        /// never produces a drive-relative path like <c>"C:Users"</c>.
+        /// </summary>
+        public static string CombineDirectoryAndFile(string directory, string file)
+        {
+            if (string.IsNullOrEmpty(directory))
+            {
+                return file;
+            }
+
+            if (string.IsNullOrEmpty(file))
+            {
+                return directory;
+            }
+
+            if (OperatingSystem.IsWindows() &&
+                directory.Length == 2 &&
+                char.IsLetter(directory[0]) &&
+                directory[1] == ':')
+            {
+                directory += Path.DirectorySeparatorChar;
+            }
+
+            return Path.Combine(directory, file);
         }
 
         /// <summary>

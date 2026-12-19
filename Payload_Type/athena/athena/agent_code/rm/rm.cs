@@ -2,7 +2,7 @@
 using Agent.Models;
 using Agent.Utilities;
 using rm;
-using System.Text.Json;
+using System.Net;
 
 namespace Agent
 {
@@ -16,13 +16,14 @@ namespace Agent
         }
         public async Task Execute(ServerJob job)
         {
-            RmArgs args = WireJson.Deserialize<RmArgs>(job.task.parameters);
+            RmArgs? args = WireJson.Deserialize<RmArgs>(job.task.parameters);
 
-            if(!args.Validate(out string message))
+            string message = string.Empty;
+            if (args is null || !args.Validate(out message))
             {
-                messageManager.Write(message, job.task.id, true, "error");
+                messageManager.Write(string.IsNullOrEmpty(message) ? "Invalid parameters." : message, job.task.id, true, "error");
                 return;
-            }   
+            }
 
             try
             {
@@ -35,15 +36,44 @@ namespace Agent
                 {
                     File.Delete(args.path);
                 }
-                messageManager.Write($"{args.path} removed.", job.task.id, true);
 
+                bool isRemote = PathHelper.IsRemoteWindowsHost(args.host);
+                string resolvedHost = isRemote
+                    ? args.host.Trim().TrimStart('\\')
+                    : Dns.GetHostName();
+                string reportedPath = isRemote
+                    ? StripUncHostPrefix(args.path, resolvedHost)
+                    : Path.GetFullPath(args.path);
+
+                messageManager.AddTaskResponse(new FileDeletedTaskResponse
+                {
+                    task_id = job.task.id,
+                    user_output = $"{args.path} removed.",
+                    completed = true,
+                    removed_files = new List<DeletedFile>
+                    {
+                        new DeletedFile
+                        {
+                            host = resolvedHost,
+                            path = reportedPath,
+                        }
+                    },
+                }.ToJson());
             }
             catch (Exception e)
             {
-
                 messageManager.Write(e.ToString(), job.task.id, true, "error");
-                return;
             }
+        }
+
+        private static string StripUncHostPrefix(string fullUncPath, string host)
+        {
+            string prefix = @"\\" + host + @"\";
+            if (fullUncPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return fullUncPath.Substring(prefix.Length);
+            }
+            return fullUncPath;
         }
     }
 }

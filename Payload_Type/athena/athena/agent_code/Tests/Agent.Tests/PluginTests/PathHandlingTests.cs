@@ -131,6 +131,120 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
+        public void PathHelper_CombineDirectoryAndFile_NormalizesBareWindowsDriveRoot()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.AreEqual("/etc/passwd", PathHelper.CombineDirectoryAndFile("/", "etc/passwd"));
+                return;
+            }
+
+            Assert.AreEqual(@"C:\Users", PathHelper.CombineDirectoryAndFile("C:", "Users"));
+            Assert.AreEqual(@"C:\boot.ini", PathHelper.CombineDirectoryAndFile("C:", "boot.ini"));
+            Assert.AreEqual(@"C:\Temp\a.txt", PathHelper.CombineDirectoryAndFile(@"C:\Temp", "a.txt"));
+        }
+
+        [TestMethod]
+        public async Task Ls_DirectoryEntriesUseChildTimestampsInsteadOfParentTimestamps()
+        {
+            var mm = new TestMessageManager();
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ls");
+            Assert.IsNotNull(plugin);
+
+            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ls_ts_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            string childFile = Path.Combine(tempDir, "aged.txt");
+            File.WriteAllText(childFile, "data");
+
+            DateTime oldTime = new DateTime(2020, 6, 15, 12, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(childFile, oldTime);
+
+            try
+            {
+                using var job = new ServerJob(new ServerTask
+                {
+                    id = "ls-ts",
+                    command = "ls",
+                    parameters = JsonSerializer.Serialize(new Dictionary<string, string> { ["path"] = tempDir }),
+                });
+
+                await plugin.Execute(job);
+                FileBrowserTaskResponse? response = JsonSerializer.Deserialize<FileBrowserTaskResponse>(mm.GetRecentOutput());
+
+                Assert.IsNotNull(response?.file_browser);
+                FileBrowserFile entry = response.file_browser.files.Single(f => f.name == "aged.txt");
+                ulong expectedMs = (ulong)new DateTimeOffset(oldTime).ToUnixTimeMilliseconds();
+                Assert.AreEqual(expectedMs, entry.modify_time);
+                Assert.AreNotEqual(response.file_browser.modify_time, entry.modify_time);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task Rm_ReturnsFileDeletedTaskResponseWithRemovedFiles()
+        {
+            var mm = new TestMessageManager();
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("rm");
+            Assert.IsNotNull(plugin);
+
+            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_rm_fb_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            string targetFile = Path.Combine(tempDir, "gone.txt");
+            File.WriteAllText(targetFile, "bye");
+
+            try
+            {
+                using var job = new ServerJob(new ServerTask
+                {
+                    id = "rm-fb",
+                    command = "rm",
+                    parameters = JsonSerializer.Serialize(new Dictionary<string, string> { ["path"] = targetFile }),
+                });
+
+                await plugin.Execute(job);
+                FileDeletedTaskResponse? response = JsonSerializer.Deserialize<FileDeletedTaskResponse>(mm.GetRecentOutput());
+
+                Assert.IsNotNull(response);
+                Assert.IsTrue(response.completed);
+                Assert.IsFalse(File.Exists(targetFile));
+                Assert.AreEqual(1, response.removed_files.Count);
+                Assert.AreEqual(Path.GetFullPath(targetFile), response.removed_files[0].path);
+                Assert.IsFalse(string.IsNullOrEmpty(response.removed_files[0].host));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        }
+
+        [TestMethod]
+        public void UploadArgs_RemoteHostResolvesUncPathAndRejectsTraversalFilename()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            var remote = new UploadArgs
+            {
+                host = "fileserver.local",
+                path = @"C$\missing_dir",
+                filename = "drop.bin",
+            };
+            Assert.IsFalse(remote.Validate(out string msg));
+            StringAssert.Contains(msg, @"\\fileserver.local\C$\missing_dir");
+        }
+
+        [TestMethod]
         public async Task CpAndMv_FileIntoExistingDirectory_PreservesFileName()
         {
             string root = Path.Combine(Path.GetTempPath(), $"athena_cpmv_{Guid.NewGuid():N}");

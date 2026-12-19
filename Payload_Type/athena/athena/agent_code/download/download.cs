@@ -77,7 +77,12 @@ namespace Agent
             }
 
             //Create our download job object
-            ServerDownloadJob downloadJob = new ServerDownloadJob(job, args.path, this.config.chunk_size);
+            ServerDownloadJob downloadJob = new ServerDownloadJob(job, args.path, this.config.chunk_size)
+            {
+                host = PathHelper.IsRemoteWindowsHost(args.host)
+                    ? args.host.Trim().TrimStart('\\')
+                    : (string.IsNullOrWhiteSpace(args.host) ? System.Net.Dns.GetHostName() : args.host.Trim()),
+            };
 
             //Figure out the total number of chunks required
             downloadJob.total_chunks = GetTotalChunks(downloadJob);
@@ -146,7 +151,7 @@ namespace Agent
                     chunk_num = 0,
                     chunk_data = string.Empty,
                     is_screenshot = false,
-                    host = "",
+                    host = downloadJob.host,
                 },
                 status = "processed",
                 task_id = job.task.id,
@@ -200,7 +205,7 @@ namespace Agent
                 download = new DownloadTaskResponseData
                 {
                     is_screenshot = false,
-                    host = string.Empty,
+                    host = downloadJob.host,
                     file_id = downloadJob.file_id,
                     full_path = downloadJob.path,
                     chunk_num = downloadJob.chunk_num,
