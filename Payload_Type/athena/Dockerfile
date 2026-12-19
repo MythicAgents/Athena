@@ -1,1 +1,1 @@
-FROM ghcr.io/mythicagents/athena:seeded-obfuscation-ffde954
+FROM ghcr.io/mythicagents/athena:seeded-obfuscation-32177bf
