@@ -1,11 +1,23 @@
-from .athena_utils import plugin_utilities, message_utilities, plugin_build
+from .athena_utils import plugin_utilities, message_utilities, mythicrpc_utilities, plugin_build
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 import asyncio
 import json
 import base64
 import os
+import shutil
 import subprocess
+import threading
+
+PYTHON_COMMANDS = frozenset({"python-exec", "python-load"})
+PYTHON_RUNTIME_LIBS = (
+    "System.CodeDom.dll",
+    "Microsoft.Scripting.Metadata.dll",
+    "Microsoft.Scripting.dll",
+    "Microsoft.Dynamic.dll",
+    "IronPython.dll",
+    "IronPython.Modules.dll",
+)
 
 class LoadArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -153,7 +165,7 @@ class LoadCommand(CommandBase):
 
         encodedBytes = base64.b64encode(dllBytes)
 
-        # Check if command requires 3rd party libraries        
+        # Check if command requires 3rd party libraries
         if command in command_libraries:
             for lib in command_libraries[command]:
                 print("Kicking off load-assembly for " + json.dumps(lib))
@@ -162,7 +174,10 @@ class LoadCommand(CommandBase):
                                                                         Params=json.dumps(lib),
                                                                         ParameterGroupName="InternalLib"
                                                                         )
-                subtask = await SendMythicRPCTaskCreateSubtask(createSubtaskMessage) 
+                subtask = await SendMythicRPCTaskCreateSubtask(createSubtaskMessage)
+
+        if command in PYTHON_COMMANDS:
+            await self._load_python_runtime(taskData, payload_obfuscated)
 
         if command in command_plugins:
             resp = await SendMythicRPCCallbackAddCommand(MythicRPCCallbackAddCommandMessage(
@@ -186,6 +201,64 @@ class LoadCommand(CommandBase):
 
     async def get_commands(self, response: AgentResponse):
         pass
+
+    async def _load_python_runtime(self, taskData: PTTaskMessageAllData, payload_obfuscated: bool) -> None:
+        """Stage IronPython runtime DLLs and dispatch load-assembly subtasks for Agent.Managers.Python."""
+        py_mgr_dir = os.path.join(self.agent_code_path, "Agent.Managers.Python")
+        py_mgr_bin = os.path.join(py_mgr_dir, "bin", "Release", "net10.0")
+        common_bin = os.path.join(self.agent_code_path, "bin", "common")
+        os.makedirs(common_bin, exist_ok=True)
+
+        missing_libs = [
+            lib for lib in PYTHON_RUNTIME_LIBS
+            if not os.path.isfile(os.path.join(common_bin, lib))
+        ]
+        if missing_libs or not payload_obfuscated:
+            await self.compile_command(py_mgr_dir, taskData.Payload.UUID)
+            for lib in missing_libs:
+                src = os.path.join(py_mgr_bin, lib)
+                if not os.path.isfile(src):
+                    raise FileNotFoundError(f"Expected IronPython runtime library not found at: {src}")
+                dst = os.path.join(common_bin, lib)
+                tmp_dst = os.path.join(common_bin, f".{lib}.{os.getpid()}.{threading.get_ident()}.tmp")
+                shutil.copy2(src, tmp_dst)
+                os.replace(tmp_dst, dst)
+
+        if payload_obfuscated:
+            py_mgr_bytes, py_mgr_name = await asyncio.to_thread(
+                plugin_build.build_plugin, self.agent_code_path, "Agent.Managers.Python", taskData.Payload.UUID
+            )
+        else:
+            py_mgr_dll = os.path.join(py_mgr_bin, "Agent.Managers.Python.dll")
+            if not os.path.isfile(py_mgr_dll):
+                raise FileNotFoundError(f"Failed to compile Agent.Managers.Python: {py_mgr_dll}")
+            with open(py_mgr_dll, "rb") as f:
+                py_mgr_bytes = f.read()
+            py_mgr_name = "Agent.Managers.Python.dll"
+
+        for lib in PYTHON_RUNTIME_LIBS:
+            subtask_msg = MythicRPCTaskCreateSubtaskMessage(
+                taskData.Task.ID,
+                CommandName="load-assembly",
+                Params=json.dumps({"libraryname": lib, "target": "plugin"}),
+                ParameterGroupName="InternalLib",
+            )
+            subtask = await SendMythicRPCTaskCreateSubtask(subtask_msg)
+            if not subtask.Success:
+                raise Exception(f"Failed to queue load-assembly subtask for {lib}: {subtask.Error}")
+
+        file_resp = await mythicrpc_utilities.create_mythic_file(
+            taskData.Task.ID, py_mgr_bytes, py_mgr_name, delete_after_fetch=True
+        )
+        mgr_subtask_msg = MythicRPCTaskCreateSubtaskMessage(
+            taskData.Task.ID,
+            CommandName="load-assembly",
+            Params=json.dumps({"library": file_resp.AgentFileId, "target": "plugin"}),
+            ParameterGroupName="Default",
+        )
+        mgr_subtask = await SendMythicRPCTaskCreateSubtask(mgr_subtask_msg)
+        if not mgr_subtask.Success:
+            raise Exception(f"Failed to queue load-assembly subtask for {py_mgr_name}: {mgr_subtask.Error}")
 
     async def compile_command(self, plugin_folder_path, uuid):
         p = subprocess.Popen(["dotnet", "build", "-c", "Release", "/p:PayloadUUID={}".format(uuid)], cwd=plugin_folder_path)

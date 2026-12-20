@@ -212,6 +212,60 @@ namespace Agent.Tests.AssemblyTests
             Assert.AreEqual(4, resolveCalls); // 3 failed attempts + 1 cached success
         }
 
+        [TestMethod]
+        public async Task HotLoadedPythonExec_WithLazyPythonManager_LoadsRuntimeAndExecutesScript()
+        {
+            // Arrange
+            var logger = new TestLogger();
+            var mm = new MessageManager(logger);
+            var lazyPython = new LazyPythonManager();
+            var manager = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), lazyPython);
+            lazyPython.SetResolver(() => manager.TryCreateLoadedService<IPythonManager>());
+
+            string[] runtimeDlls =
+            {
+                "System.CodeDom.dll",
+                "Microsoft.Scripting.Metadata.dll",
+                "Microsoft.Scripting.dll",
+                "Microsoft.Dynamic.dll",
+                "IronPython.dll",
+                "IronPython.Modules.dll",
+                "Agent.Managers.Python.dll",
+            };
+
+            // Act: load runtime libraries (and load once more to verify idempotent deduplication)
+            foreach (string dll in runtimeDlls)
+            {
+                byte[] bytes = File.ReadAllBytes(GetBuiltAssemblyPath(dll));
+                Assert.IsTrue(manager.LoadAssemblyAsync($"load-{dll}", bytes), $"Failed to load {dll}");
+                Assert.IsTrue(manager.LoadAssemblyAsync($"reload-{dll}", bytes), $"Failed idempotent reload of {dll}");
+            }
+
+            byte[] pluginBytes = File.ReadAllBytes(GetBuiltAssemblyPath("python-exec.dll"));
+            Assert.IsTrue(manager.LoadPluginAsync("load-pyexec", "python-exec", pluginBytes, out string? loadError), loadError);
+            Assert.IsTrue(manager.TryGetPlugin("python-exec", out IPlugin? plugin));
+            Assert.IsNotNull(plugin);
+
+            mm.GetTaskResponses(); // clear load-assembly responses
+            string scriptB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("print('hotloaded-ok')"));
+            var job = new ServerJob(new ServerTask
+            {
+                id = "py-exec-1",
+                command = "python-exec",
+                parameters = JsonSerializer.Serialize(new Dictionary<string, string> { ["file"] = scriptB64, ["args"] = "" }),
+            });
+            await plugin.Execute(job);
+
+            // Assert
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreNotEqual("error", parsed.status, $"Unexpected error: {parsed.user_output}");
+            using JsonDocument doc = JsonDocument.Parse(parsed.user_output);
+            StringAssert.Contains(doc.RootElement.GetProperty("output").GetString(), "hotloaded-ok");
+        }
+
         private sealed class StubPlugin : IPlugin
         {
             public string Name { get; }

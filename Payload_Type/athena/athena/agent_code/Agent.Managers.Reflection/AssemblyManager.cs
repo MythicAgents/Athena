@@ -3,6 +3,8 @@ using Agent.Models;
 using Agent.Utilities;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 
 namespace Agent.Managers
@@ -121,6 +123,44 @@ namespace Agent.Managers
             return null;
         }
 
+        private bool IsAssemblyLoadedInContext(string simpleName)
+        {
+            foreach (Assembly asm in this.loadContext.Assemblies)
+            {
+                if (string.Equals(asm.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string? TryReadAssemblySimpleName(byte[] assemblyBytes)
+        {
+            try
+            {
+                using var ms = new MemoryStream(assemblyBytes, writable: false);
+                using var peReader = new PEReader(ms);
+                if (!peReader.HasMetadata)
+                {
+                    return null;
+                }
+
+                MetadataReader reader = peReader.GetMetadataReader();
+                if (!reader.IsAssembly)
+                {
+                    return null;
+                }
+
+                return reader.GetString(reader.GetAssemblyDefinition().Name);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public bool LoadAssemblyAsync(string task_id, byte[] buf)
         {
             if (buf is null || buf.Length == 0)
@@ -134,6 +174,16 @@ namespace Agent.Managers
                 if (this.RejectIncompatibleAssembly(buf, task_id, requireContract: false, completeTask: true))
                 {
                     return false;
+                }
+
+                string? simpleName = TryReadAssemblySimpleName(buf);
+                if (!string.IsNullOrEmpty(simpleName) && IsAssemblyLoadedInContext(simpleName))
+                {
+                    messageManager.WriteJson(
+                        task_id,
+                        new LoadAssemblyResultOutput { Loaded = true },
+                        StructuredOutputJsonContext.Default.LoadAssemblyResultOutput);
+                    return true;
                 }
 
                 using var ms = new MemoryStream(buf);
