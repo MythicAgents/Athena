@@ -94,6 +94,7 @@ RUN dotnet new sln -n restore -o /tmp/restore \
 
 COPY . .
 
+COPY --from=bof-builder /bofs /opt/bofs
 COPY --from=bof-builder /bofs/misc_bofs ./athena/mythic/agent_functions/misc_bofs
 COPY --from=bof-builder /bofs/outflank_bofs ./athena/mythic/agent_functions/outflank_bofs
 COPY --from=bof-builder /bofs/trusted_sec_bofs ./athena/mythic/agent_functions/trusted_sec_bofs

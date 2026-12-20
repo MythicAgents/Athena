@@ -3,6 +3,7 @@ import asyncio
 import base64
 import binascii
 import json
+import os
 import struct
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from .mythicrpc_utilities import create_mythic_file
 from .plugin_utilities import default_completion_callback
 
 AGENT_FUNCTIONS_ROOT = Path(__file__).resolve().parent.parent
+PRECOMPILED_BOF_ROOT = Path(os.environ.get("ATHENA_PRECOMPILED_BOF_DIR", "/opt/bofs"))
 _SUPPORTED_BOF_ARCHS = frozenset({"x64", "x86"})
 _bof_build_locks: dict[Path, asyncio.Lock] = {}
 
@@ -87,12 +89,19 @@ def _get_bof_build_lock(bof_path: Path) -> asyncio.Lock:
 
 
 async def _run_make(target_dir: Path) -> None:
-    proc = await asyncio.create_subprocess_exec(
-        "make",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=str(target_dir),
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "make",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(target_dir),
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"Cannot compile BOF in {target_dir}: 'make' is not installed in this container "
+            f"and no precompiled BOF was found under {target_dir} or {PRECOMPILED_BOF_ROOT}. "
+            "Rebuild the Athena container image or precompile the BOF .o files."
+        ) from exc
     stdout, stderr = await proc.communicate()
     if proc.returncode != 0:
         err_output = stderr.decode("utf-8", errors="replace").strip()
@@ -112,6 +121,16 @@ async def compile_bof(bof_path: str | Path) -> None:
         await _run_make(target_dir)
 
 
+def _resolve_precompiled_bof(bof_folder: str, bof_name: str) -> Path | None:
+    precompiled_root = Path(os.environ.get("ATHENA_PRECOMPILED_BOF_DIR", str(PRECOMPILED_BOF_ROOT)))
+    candidate = (precompiled_root / bof_folder / bof_name).resolve()
+    try:
+        candidate.relative_to(precompiled_root.resolve())
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
+
+
 async def compile_and_upload_bof_to_mythic(
     task_id: int,
     bof_folder: str,
@@ -123,16 +142,20 @@ async def compile_and_upload_bof_to_mythic(
     if not folder_path.is_dir():
         raise FileNotFoundError(f"Folder not found: {folder_path}")
 
-    if not full_path.is_file():
+    resolved_bof = full_path if full_path.is_file() else _resolve_precompiled_bof(bof_folder, bof_name)
+    if resolved_bof is None:
         async with _get_bof_build_lock(folder_path):
-            if not full_path.is_file():
+            resolved_bof = full_path if full_path.is_file() else _resolve_precompiled_bof(bof_folder, bof_name)
+            if resolved_bof is None:
                 await _run_make(folder_path)
-            if not full_path.is_file():
+                if full_path.is_file():
+                    resolved_bof = full_path
+            if resolved_bof is None:
                 raise FileNotFoundError(
                     f"Failed to compile BOF; expected output at {full_path}"
                 )
 
-    coff_file = await asyncio.to_thread(full_path.read_bytes)
+    coff_file = await asyncio.to_thread(resolved_bof.read_bytes)
     file_resp = await create_mythic_file(task_id, coff_file, bof_name, delete_after_fetch=True)
     return file_resp.AgentFileId
 
