@@ -3,9 +3,9 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.4.33213.308
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "arp-scan", "arp-scan\arp-scan.csproj", "{85DAC37F-98A0-419E-988E-FEFD11106FBB}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "arp", "arp\arp.csproj", "{85DAC37F-98A0-419E-988E-FEFD11106FBB}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "keep-awake", "keep-awake\keep-awake.csproj", "{E76A30C9-DA8F-4B80-9B33-EC42D20746A7}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "caffeinate", "caffeinate\caffeinate.csproj", "{E76A30C9-DA8F-4B80-9B33-EC42D20746A7}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "cat", "cat\cat.csproj", "{1DD1E4AC-A5DB-48C5-BB15-D1D69F64E9FC}"
 EndProject
@@ -17,17 +17,17 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "config", "config\config.csp
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "cp", "cp\cp.csproj", "{1772FA76-93C7-45EE-913B-E07460D68C42}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ntlm-lure", "ntlm-lure\ntlm-lure.csproj", "{C1C4C876-C4EA-4E8C-8381-60AB07271DD0}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "crop", "crop\crop.csproj", "{C1C4C876-C4EA-4E8C-8381-60AB07271DD0}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "download", "download\download.csproj", "{D36BDA74-B4C5-4DC4-B85A-C0190D6229A3}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "drives", "drives\drives.csproj", "{F16AE31D-B570-4514-AF2E-7C38FE51868E}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ldap", "ldap\ldap.csproj", "{48D9C98D-6335-4B34-8088-A6C7944EFB27}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ds", "ds\ds.csproj", "{48D9C98D-6335-4B34-8088-A6C7944EFB27}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "env", "env\env.csproj", "{B58436CD-6F83-4644-B47B-BC4FA4F487AF}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ntlm-capture", "ntlm-capture\ntlm-capture.csproj", "{33EA8B80-3FC2-4D07-A791-3A4903F03F8A}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "farmer", "farmer\farmer.csproj", "{33EA8B80-3FC2-4D07-A791-3A4903F03F8A}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "get-clipboard", "get-clipboard\get-clipboard.csproj", "{1A6E9919-8522-41DA-8C56-663F73941075}"
 EndProject
@@ -65,11 +65,11 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "screenshot", "screenshot\sc
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "sftp", "sftp\sftp.csproj", "{254849DA-7EB0-4D9D-8E6D-3586C82F7489}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "interactive-shell", "interactive-shell\interactive-shell.csproj", "{16A7C4C7-989F-4186-B6AF-ED4868EE524D}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "shell", "shell\shell.csproj", "{16A7C4C7-989F-4186-B6AF-ED4868EE524D}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "inline-shellcode", "inline-shellcode\inline-shellcode.csproj", "{F6192843-D529-4466-B4A4-595D8DB1A8A9}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "shellcode", "shellcode\shellcode.csproj", "{F6192843-D529-4466-B4A4-595D8DB1A8A9}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "p2p-smb", "p2p-smb\p2p-smb.csproj", "{94D328A8-61A0-45C1-92B4-8B8941A8EC76}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "smb", "smb\smb.csproj", "{94D328A8-61A0-45C1-92B4-8B8941A8EC76}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "socks", "socks\socks.csproj", "{1CB195EA-02A1-43CA-B61B-64C8C4F5B57C}"
 EndProject
@@ -83,7 +83,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "token", "token\token.csproj
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "upload", "upload\upload.csproj", "{623B044E-03DF-4BF5-B2D6-44ACC570E435}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "http-request", "http-request\http-request.csproj", "{7E1793DC-8014-46DE-8E0B-ED2CB740BD76}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "wget", "wget\wget.csproj", "{7E1793DC-8014-46DE-8E0B-ED2CB740BD76}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "whoami", "whoami\whoami.csproj", "{B37B66C4-E205-4AD8-9706-08A70555759E}"
 EndProject
@@ -91,31 +91,31 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "uptime", "uptime\uptime.csp
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "tail", "tail\tail.csproj", "{60A0F877-85EA-4E0A-9CDF-78C883B57E9D}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "get-net-sessions", "get-net-sessions\get-net-sessions.csproj", "{1EA36B12-4F9B-4D59-99C1-8BC806E43317}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "get-sessions", "get-sessions\get-sessions.csproj", "{1EA36B12-4F9B-4D59-99C1-8BC806E43317}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Agent.Models", "Agent.Models\Agent.Models.csproj", "{C82D80F7-1748-4F9D-935C-CE59FE0B9AF3}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "http-server", "http-server\http-server.csproj", "{41DF749F-5548-4997-9ADE-E857E01DDAB1}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "read-info-plist", "read-info-plist\read-info-plist.csproj", "{FF1B18C5-3FE5-4FFA-8ACB-45B94B04D545}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "entitlements", "entitlements\entitlements.csproj", "{FF1B18C5-3FE5-4FFA-8ACB-45B94B04D545}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "exec", "exec\exec.csproj", "{BDA6A047-1CAB-4346-BAAE-F83CF7C5CB4D}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "browser-debug", "browser-debug\browser-debug.csproj", "{DC592335-A3AC-45B7-81BB-8A0E15C169F8}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "cursed", "cursed\cursed.csproj", "{DC592335-A3AC-45B7-81BB-8A0E15C169F8}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "interactive-echo", "interactive-echo\interactive-echo.csproj", "{11156F16-F087-429A-A6FF-54FAB26E08D6}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "echo", "echo\echo.csproj", "{11156F16-F087-429A-A6FF-54FAB26E08D6}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "applescript", "applescript\applescript.csproj", "{EA6FB0AF-28A9-4C84-9FB1-CEF2F3CFA719}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "jxa", "jxa\jxa.csproj", "{EA6FB0AF-28A9-4C84-9FB1-CEF2F3CFA719}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "keychain", "keychain\keychain.csproj", "{4B4CC910-DC26-4876-8988-1739A868B70D}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "job-kill", "job-kill\job-kill.csproj", "{8F70FF04-E7F2-4076-96DD-DE3540F7C091}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "jobkill", "jobkill\jobkill.csproj", "{8F70FF04-E7F2-4076-96DD-DE3540F7C091}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "jobs", "jobs\jobs.csproj", "{EACEFD9F-A277-4502-B046-F8FF4A2D2547}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "portfwd", "portfwd\portfwd.csproj", "{FB25EDD1-9897-4D5C-9934-483ACFD746FC}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "port-bender", "port-bender\port-bender.csproj", "{FB25EDD1-9897-4D5C-9934-483ACFD746FC}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "shortcut", "shortcut\shortcut.csproj", "{BF7538C5-FEF5-48A4-8298-9F05E24ED9F3}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "lnk", "lnk\lnk.csproj", "{BF7538C5-FEF5-48A4-8298-9F05E24ED9F3}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "rportfwd", "rportfwd\rportfwd.csproj", "{F907FF0F-5BF7-4667-A4B5-B61C00564836}"
 EndProject

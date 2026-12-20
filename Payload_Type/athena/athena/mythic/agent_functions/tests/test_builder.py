@@ -133,7 +133,7 @@ def _create_fake_agent_code(base_dir: pathlib.Path) -> pathlib.Path:
         (cdir / f"{crypto}.csproj").write_text("<Project />\n", encoding="utf-8")
 
     # Commands (including OS-specific variant)
-    for cmd in ("whoami", "ldap", "inject-shellcode", "inject-shellcode-linux"):
+    for cmd in ("whoami", "ds", "inject-shellcode", "inject-shellcode-linux"):
         cmd_dir = code_dir / cmd
         cmd_dir.mkdir(parents=True)
         (cmd_dir / f"{cmd}.csproj").write_text("<Project />\n", encoding="utf-8")
@@ -385,7 +385,7 @@ class TestProjectAndFileHelpers:
 
         builder._add_trimmer_root_assemblies(
             str(csproj),
-            ["Agent.Profiles.Http", "whoami", "whoami", "WHOAMI", "ldap"],
+            ["Agent.Profiles.Http", "whoami", "whoami", "WHOAMI", "ds"],
         )
         builder._add_trimmer_root_assemblies(str(csproj), ["Agent.Profiles.Http", "ls"])
 
@@ -393,7 +393,7 @@ class TestProjectAndFileHelpers:
         assert "<!-- Preserve this comment -->" in text
         root = ET.fromstring(text)
         includes = [el.get("Include") for el in root.iter("TrimmerRootAssembly")]
-        assert includes == ["Agent.Profiles.Http", "whoami", "ldap", "ls"]
+        assert includes == ["Agent.Profiles.Http", "whoami", "ds", "ls"]
 
     def test_resolve_command_project_prefers_os_specific(self, tmp_path: pathlib.Path):
         code_dir = _create_fake_agent_code(tmp_path)
@@ -503,7 +503,7 @@ class TestBuildEndToEnd:
         agent = _make_builder(
             selected_os="Windows",
             params={"assemblyname": "AthenaWin", "obfuscate": False},
-            commands=["whoami", "ldap"],
+            commands=["whoami", "ds"],
             agent_code_path=code_dir,
         )
 
@@ -529,7 +529,7 @@ class TestBuildEndToEnd:
             trimmer_roots = [el.get("Include") for el in csproj_root.iter("TrimmerRootAssembly")]
             assert "Agent.Profiles.Http" in trimmer_roots
             assert "whoami" in trimmer_roots
-            assert "ldap" in trimmer_roots
+            assert "ds" in trimmer_roots
             out_idx = args.index("-o") + 1
             out_dir = pathlib.Path(args[out_idx])
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -553,8 +553,8 @@ class TestBuildEndToEnd:
         assert dotnet_calls[0][0] == "publish"
         assert "AthenaWin" in resp.build_message
         assert "win-x64" in resp.build_message
-        assert "ldap-query" in resp.updated_command_list
-        assert "ldap-connect" in resp.updated_command_list
+        assert "ds-query" in resp.updated_command_list
+        assert "ds-connect" in resp.updated_command_list
         mock_patch_pe.assert_called_once()
         assert [name for name, ok in step_updates if ok] == [
             "Gather Files",

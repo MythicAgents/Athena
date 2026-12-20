@@ -67,7 +67,7 @@ class SmbLinkArguments(TaskArguments):
 
 class SmbLinkCommand(DirectSubcommandBase):
     cmd = "smb-link"
-    parent_command = "p2p-smb"
+    parent_command = "smb"
     needs_admin = False
     script_only = False
     help_cmd = "smb-link <hostname> <pipename>"
@@ -75,7 +75,7 @@ class SmbLinkCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SmbLinkArguments
-    browser_script = BrowserScript(script_name="p2p-smb", author="@checkymander")
+    browser_script = BrowserScript(script_name="smb", author="@checkymander")
     attackmapping = ["T1572"]
     attributes = CommandAttributes(
         load_only=True,

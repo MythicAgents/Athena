@@ -32,7 +32,7 @@ Valid commands that can be loaded
 * cd
 * cp
 * drives
-* ldap
+* dsquery
 * env
 * get-clipboard
 * hostname
@@ -48,5 +48,5 @@ Valid commands that can be loaded
 * sftp
 * ssh
 * uptime
-* http-request
+* wget
 * whoami

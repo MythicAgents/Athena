@@ -38,13 +38,13 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task GetNetSessionsPlugin_EnumeratesHostsAndTargetListAndValidatesInputs()
+        public async Task GetSessionsPlugin_EnumeratesHostsAndTargetListAndValidatesInputs()
         {
             // Arrange
             var queried = new List<string>();
             var mm = new TestMessageManager();
             var plugin = (IPlugin)Activator.CreateInstance(
-                GetPluginType("get-net-sessions"),
+                GetPluginType("get-sessions"),
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
                 binder: null,
                 args: new object[]
@@ -68,14 +68,14 @@ namespace Agent.Tests.PluginTests
                 culture: null)!;
 
             // Missing hosts / empty targetlist
-            using var emptyArgs = MakeJob("get-net-sessions", new Dictionary<string, string>(), "gs-0");
+            using var emptyArgs = MakeJob("get-sessions", new Dictionary<string, string>(), "gs-0");
             await plugin.Execute(emptyArgs);
             using (JsonDocument errDoc = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
             {
                 Assert.AreEqual("No targets provided.", errDoc.RootElement.GetProperty("error").GetString());
             }
 
-            using var emptyFile = MakeJob("get-net-sessions", new Dictionary<string, string> { ["targetlist"] = "" }, "gs-1");
+            using var emptyFile = MakeJob("get-sessions", new Dictionary<string, string> { ["targetlist"] = "" }, "gs-1");
             await plugin.Execute(emptyFile);
             using (JsonDocument errDoc = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
             {
@@ -84,7 +84,7 @@ namespace Agent.Tests.PluginTests
 
             // CSV hosts with whitespace and a failing target in the middle (must continue to remaining targets)
             int beforeCsv = mm.taskResponses.Count;
-            using var csvJob = MakeJob("get-net-sessions", new Dictionary<string, string> { ["hosts"] = "dc01, broken-host, fs01 " }, "gs-2");
+            using var csvJob = MakeJob("get-sessions", new Dictionary<string, string> { ["hosts"] = "dc01, broken-host, fs01 " }, "gs-2");
             await plugin.Execute(csvJob);
 
             CollectionAssert.AreEqual(new[] { "dc01", "broken-host", "fs01" }, queried);
@@ -125,7 +125,7 @@ namespace Agent.Tests.PluginTests
             // Base64 targetlist with mixed line endings and blank lines
             queried.Clear();
             string fileB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("srv-a\r\n\nsrv-b\n"));
-            using var fileJob = MakeJob("get-net-sessions", new Dictionary<string, string> { ["targetlist"] = fileB64 }, "gs-3");
+            using var fileJob = MakeJob("get-sessions", new Dictionary<string, string> { ["targetlist"] = fileB64 }, "gs-3");
             await plugin.Execute(fileJob);
             CollectionAssert.AreEqual(new[] { "srv-a", "srv-b" }, queried);
         }

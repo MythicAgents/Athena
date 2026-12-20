@@ -12,16 +12,16 @@ _PKG_NAME = "_athena_agent_functions"
 _AGENT_FUNCTIONS_DIR = pathlib.Path(__file__).resolve().parents[1]
 
 
-def _load_p2p_smb_module():
+def _load_smb_module():
     if _PKG_NAME not in sys.modules:
         pkg = types.ModuleType(_PKG_NAME)
         pkg.__path__ = [str(_AGENT_FUNCTIONS_DIR)]
         pkg.__package__ = _PKG_NAME
         sys.modules[_PKG_NAME] = pkg
-    mod_name = f"{_PKG_NAME}.p2p_smb"
+    mod_name = f"{_PKG_NAME}.smb"
     if mod_name in sys.modules:
         return sys.modules[mod_name]
-    spec = importlib.util.spec_from_file_location(mod_name, _AGENT_FUNCTIONS_DIR / "p2p-smb.py")
+    spec = importlib.util.spec_from_file_location(mod_name, _AGENT_FUNCTIONS_DIR / "smb.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[mod_name] = module
@@ -29,7 +29,7 @@ def _load_p2p_smb_module():
     return module
 
 
-p2p_smb_mod = _load_p2p_smb_module()
+smb_mod = _load_smb_module()
 
 
 def _make_task_data(params: str) -> PTTaskMessageAllData:
@@ -47,7 +47,7 @@ def _make_task_data(params: str) -> PTTaskMessageAllData:
             "payload_type": "athena",
         },
         build_parameters=[],
-        args=p2p_smb_mod.P2pSmbArguments,
+        args=smb_mod.SmbArguments,
     )
     asyncio.run(task_data.args.parse_arguments())
     asyncio.run(task_data.args.verify_required_args_have_values())
@@ -62,7 +62,7 @@ def test_smb_unlink_with_uuid_parses_and_validates():
     assert task_data.args.get_arg("hostname") == child_uuid
     assert task_data.args.get_arg("pipename") == ""
 
-    cmd = p2p_smb_mod.P2pSmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
+    cmd = smb_mod.SmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
     resp = asyncio.run(cmd.create_go_tasking(task_data))
     assert resp.Success is True
     assert resp.DisplayParams == f"unlink from {child_uuid}"
@@ -77,7 +77,7 @@ def test_smb_unlink_no_target_and_list_do_not_raise():
         task_data = _make_task_data(raw)
         assert task_data.args.get_arg("action") == expected_action
 
-        cmd = p2p_smb_mod.P2pSmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
+        cmd = smb_mod.SmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
         resp = asyncio.run(cmd.create_go_tasking(task_data))
         assert resp.Success is True
         assert resp.DisplayParams == expected_display
@@ -94,14 +94,14 @@ def test_smb_unlink_json_preserves_link_id():
     assert serialized["action"] == "unlink"
     assert serialized["link_id"] == "8528a3ab-08e9-42dc-9d24-41a7c51116ef"
 
-    cmd = p2p_smb_mod.P2pSmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
+    cmd = smb_mod.SmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
     resp = asyncio.run(cmd.create_go_tasking(task_data))
     assert resp.Success is True
     assert resp.DisplayParams == "unlink 8528a3ab-08e9-42dc-9d24-41a7c51116ef"
 
 
 def test_smb_link_requires_hostname_and_pipename():
-    cmd = p2p_smb_mod.P2pSmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
+    cmd = smb_mod.SmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
 
     missing_pipe = _make_task_data("link 127.0.0.1")
     resp_err = asyncio.run(cmd.create_go_tasking(missing_pipe))

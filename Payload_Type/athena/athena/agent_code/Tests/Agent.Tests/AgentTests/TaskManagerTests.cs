@@ -508,47 +508,19 @@ namespace Agent.Tests.AgentTests
         }
 
         [TestMethod]
-        public async Task HandleDelegateResponses_ResolvesP2pPrefixedForwarderPluginForC2Profile()
-        {
-            // Arrange
-            var mm = new MessageManager(new TestLogger());
-            var asm = new FakeAssemblyManager();
-            var forwarded = new List<DelegateMessage>();
-            asm.Register("p2p-smb", new FakeForwarderPlugin("p2p-smb", dm =>
-            {
-                forwarded.Add(dm);
-                return Task.CompletedTask;
-            }));
-            var tm = new TaskManager(new TestLogger(), asm, mm, new FakeTokenManager());
-
-            var delegates = new List<DelegateMessage>
-            {
-                new DelegateMessage { c2_profile = "smb", uuid = "child-p2p", message = "payload-p2p" },
-            };
-
-            // Act
-            await tm.HandleDelegateResponses(delegates);
-
-            // Assert
-            Assert.AreEqual(1, forwarded.Count);
-            Assert.AreEqual("child-p2p", forwarded[0].uuid);
-            Assert.AreEqual("payload-p2p", forwarded[0].message);
-        }
-
-        [TestMethod]
         public async Task HandleInteractiveResponses_RoutesDirectAndImpersonated()
         {
             // Arrange
             var mm = new MessageManager(new TestLogger());
             var asm = new FakeAssemblyManager();
             var directMessages = new List<InteractMessage>();
-            asm.Register("interactive-shell", new FakeInteractivePlugin("interactive-shell", msg => directMessages.Add(msg)));
+            asm.Register("shell", new FakeInteractivePlugin("shell", msg => directMessages.Add(msg)));
 
             var tokenManager = new FakeTokenManager();
             var tm = new TaskManager(new TestLogger(), asm, mm, tokenManager);
 
-            mm.AddJob(new ServerJob(new ServerTask { id = "sh-1", command = "interactive-shell", token = 0 }));
-            mm.AddJob(new ServerJob(new ServerTask { id = "sh-2", command = "interactive-shell", token = 5 }));
+            mm.AddJob(new ServerJob(new ServerTask { id = "sh-1", command = "shell", token = 0 }));
+            mm.AddJob(new ServerJob(new ServerTask { id = "sh-2", command = "shell", token = 5 }));
 
             // Act
             await tm.HandleInteractiveResponses(new List<InteractMessage>

@@ -43,7 +43,7 @@ namespace Agent.Tests.AgentTests
         public async Task OnTaskingReceived_MultipleTasks_DispatchesAllInOrder()
         {
             // Arrange
-            var ldapParams = JsonSerializer.Serialize(new Dictionary<string, string>
+            var dsParams = JsonSerializer.Serialize(new Dictionary<string, string>
             {
                 ["action"] = "connect",
                 ["username"] = "testuser",
@@ -56,7 +56,7 @@ namespace Agent.Tests.AgentTests
                 {
                     new ServerTask { id = "t1", command = "whoami", parameters = string.Empty },
                     new ServerTask { id = "t2", command = "env", parameters = string.Empty },
-                    new ServerTask { id = "t3", command = "ldap", parameters = ldapParams },
+                    new ServerTask { id = "t3", command = "ds", parameters = dsParams },
                 },
                 socks = new List<ServerDatagram>(),
                 rpfwd = new List<ServerDatagram>(),
@@ -77,8 +77,8 @@ namespace Agent.Tests.AgentTests
             ServerJob[] dispatched = taskManager.jobs.ToArray();
             Assert.AreEqual(3, dispatched.Length);
             CollectionAssert.AreEqual(new[] { "t1", "t2", "t3" }, dispatched.Select(j => j.task.id).ToArray());
-            CollectionAssert.AreEqual(new[] { "whoami", "env", "ldap" }, dispatched.Select(j => j.task.command).ToArray());
-            Assert.AreEqual(ldapParams, dispatched[2].task.parameters);
+            CollectionAssert.AreEqual(new[] { "whoami", "env", "ds" }, dispatched.Select(j => j.task.command).ToArray());
+            Assert.AreEqual(dsParams, dispatched[2].task.parameters);
         }
 
         [TestMethod]

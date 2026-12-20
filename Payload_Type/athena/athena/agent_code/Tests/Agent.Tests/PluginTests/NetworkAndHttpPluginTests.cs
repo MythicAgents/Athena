@@ -21,10 +21,10 @@ namespace Agent.Tests.PluginTests
             });
         }
 
-        private sealed class FakeHttpRequestHandler : HttpMessageHandler
+        private sealed class FakeWgetHttpHandler : HttpMessageHandler
         {
             public List<(HttpMethod Method, Uri? Uri, string? Host, string? CustomHeader, string? Cookie, string? Body)> Requests { get; } = new();
-            public string ResponseBody { get; set; } = "mocked-http-request-body";
+            public string ResponseBody { get; set; } = "mocked-wget-body";
 
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
@@ -41,22 +41,22 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task HttpRequestPlugin_MockedHttpHandler_SendsGetWithHeadersCookiesHostAndPostWithBody()
+        public async Task WgetPlugin_MockedHttpHandler_SendsGetWithHeadersCookiesHostAndPostWithBody()
         {
             // Arrange
             var mm = new TestMessageManager();
-            using var handler = new FakeHttpRequestHandler { ResponseBody = "hello-mocked-http-request" };
-            var httpRequestAssembly = System.Reflection.Assembly.Load("http-request, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
-            Type httpRequestType = httpRequestAssembly.GetTypes().Single(t => !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
-            var httpRequest = (IPlugin)Activator.CreateInstance(
-                httpRequestType,
+            using var handler = new FakeWgetHttpHandler { ResponseBody = "hello-mocked-wget" };
+            var wgetAssembly = System.Reflection.Assembly.Load("wget, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+            Type wgetType = wgetAssembly.GetTypes().Single(t => !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
+            var wget = (IPlugin)Activator.CreateInstance(
+                wgetType,
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
                 binder: null,
                 args: new object[] { mm, handler },
                 culture: null)!;
 
             // Act — GET with custom header, Host override, and cookies
-            using var getJob = MakeJob("http-request", new Dictionary<string, string>
+            using var getJob = MakeJob("wget", new Dictionary<string, string>
             {
                 ["url"] = "https://target.invalid/resource",
                 ["method"] = "get",
@@ -70,20 +70,20 @@ namespace Agent.Tests.PluginTests
                     ["session"] = "abc123",
                     ["role"] = "user",
                 }),
-            }, taskId: "http-req-get");
-            await httpRequest.Execute(getJob);
+            }, taskId: "wget-get");
+            await wget.Execute(getJob);
 
             TaskResponse? getResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Act — POST with body
             handler.ResponseBody = "{\"ok\":true}";
-            using var postJob = MakeJob("http-request", new Dictionary<string, string>
+            using var postJob = MakeJob("wget", new Dictionary<string, string>
             {
                 ["url"] = "https://target.invalid/submit",
                 ["method"] = "post",
                 ["body"] = "exfil-payload-body",
-            }, taskId: "http-req-post");
-            await httpRequest.Execute(postJob);
+            }, taskId: "wget-post");
+            await wget.Execute(postJob);
 
             TaskResponse? postResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
@@ -95,7 +95,7 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual("https://target.invalid/resource", getDoc.RootElement.GetProperty("url").GetString());
                 Assert.AreEqual("GET", getDoc.RootElement.GetProperty("method").GetString());
                 Assert.AreEqual(200, getDoc.RootElement.GetProperty("status_code").GetInt32());
-                Assert.AreEqual("hello-mocked-http-request", getDoc.RootElement.GetProperty("body").GetString());
+                Assert.AreEqual("hello-mocked-wget", getDoc.RootElement.GetProperty("body").GetString());
             }
 
             Assert.IsNotNull(postResp);
@@ -121,43 +121,43 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task HttpRequestPlugin_InvalidUrlAndInvalidHeadersJson_ReturnsErrorResponse()
+        public async Task WgetPlugin_InvalidUrlAndInvalidHeadersJson_ReturnsErrorResponse()
         {
             // Arrange
-            var httpRequestMm = new TestMessageManager();
-            IPlugin? httpRequest = new PluginLoader(httpRequestMm).LoadPluginFromDisk("http-request");
-            Assert.IsNotNull(httpRequest, "Failed to load http-request plugin.");
+            var wgetMm = new TestMessageManager();
+            IPlugin? wget = new PluginLoader(wgetMm).LoadPluginFromDisk("wget");
+            Assert.IsNotNull(wget, "Failed to load wget plugin.");
 
             // Invalid URI format
-            using var badUriJob = MakeJob("http-request", new Dictionary<string, string>
+            using var badUriJob = MakeJob("wget", new Dictionary<string, string>
             {
                 ["url"] = "not a valid uri ://",
-            }, taskId: "http-req-bad-uri");
-            await httpRequest.Execute(badUriJob);
-            TaskResponse? uriResp = JsonSerializer.Deserialize<TaskResponse>(httpRequestMm.GetRecentOutput());
+            }, taskId: "wget-bad-uri");
+            await wget.Execute(badUriJob);
+            TaskResponse? uriResp = JsonSerializer.Deserialize<TaskResponse>(wgetMm.GetRecentOutput());
             Assert.IsNotNull(uriResp);
             Assert.AreEqual("error", uriResp.status);
             Assert.IsTrue(uriResp.completed);
             using (JsonDocument uriErr = JsonDocument.Parse(uriResp.user_output))
             {
-                Assert.AreEqual("http_request_error", uriErr.RootElement.GetProperty("code").GetString());
+                Assert.AreEqual("wget_error", uriErr.RootElement.GetProperty("code").GetString());
                 Assert.IsFalse(string.IsNullOrWhiteSpace(uriErr.RootElement.GetProperty("error").GetString()));
             }
 
             // Invalid headers JSON
-            using var badHeadersJob = MakeJob("http-request", new Dictionary<string, string>
+            using var badHeadersJob = MakeJob("wget", new Dictionary<string, string>
             {
                 ["url"] = "http://localhost/test",
                 ["headers"] = "{not-valid-json",
-            }, taskId: "http-req-bad-hdr");
-            await httpRequest.Execute(badHeadersJob);
-            TaskResponse? hdrResp = JsonSerializer.Deserialize<TaskResponse>(httpRequestMm.GetRecentOutput());
+            }, taskId: "wget-bad-hdr");
+            await wget.Execute(badHeadersJob);
+            TaskResponse? hdrResp = JsonSerializer.Deserialize<TaskResponse>(wgetMm.GetRecentOutput());
             Assert.IsNotNull(hdrResp);
             Assert.AreEqual("error", hdrResp.status);
             Assert.IsTrue(hdrResp.completed);
             using (JsonDocument hdrErr = JsonDocument.Parse(hdrResp.user_output))
             {
-                Assert.AreEqual("http_request_error", hdrErr.RootElement.GetProperty("code").GetString());
+                Assert.AreEqual("wget_error", hdrErr.RootElement.GetProperty("code").GetString());
                 Assert.IsFalse(string.IsNullOrWhiteSpace(hdrErr.RootElement.GetProperty("error").GetString()));
             }
         }
@@ -217,15 +217,15 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task HttpServerAndHttpRequest_InvalidParameters_ReturnErrorResponses()
+        public async Task HttpServerAndWget_InvalidParameters_ReturnErrorResponses()
         {
             // Arrange
             var serverMm = new TestMessageManager();
-            var httpRequestMm = new TestMessageManager();
+            var wgetMm = new TestMessageManager();
             IPlugin? httpServer = new PluginLoader(serverMm).LoadPluginFromDisk("http-server");
-            IPlugin? httpRequest = new PluginLoader(httpRequestMm).LoadPluginFromDisk("http-request");
+            IPlugin? wget = new PluginLoader(wgetMm).LoadPluginFromDisk("wget");
             Assert.IsNotNull(httpServer);
-            Assert.IsNotNull(httpRequest);
+            Assert.IsNotNull(wget);
 
             // http-server stop when not running
             using var stopJob = MakeJob("http-server", new Dictionary<string, object> { ["action"] = "stop" }, taskId: "s1");
@@ -249,10 +249,10 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual("invalid_parameters", badErr.RootElement.GetProperty("code").GetString());
             }
 
-            // http-request missing URL
-            using var noUrlJob = MakeJob("http-request", new Dictionary<string, string>(), taskId: "w1");
-            await httpRequest.Execute(noUrlJob);
-            TaskResponse? noUrlResp = JsonSerializer.Deserialize<TaskResponse>(httpRequestMm.GetRecentOutput());
+            // wget missing URL
+            using var noUrlJob = MakeJob("wget", new Dictionary<string, string>(), taskId: "w1");
+            await wget.Execute(noUrlJob);
+            TaskResponse? noUrlResp = JsonSerializer.Deserialize<TaskResponse>(wgetMm.GetRecentOutput());
             Assert.IsNotNull(noUrlResp);
             Assert.AreEqual("error", noUrlResp.status);
             using (JsonDocument noUrlErr = JsonDocument.Parse(noUrlResp.user_output))
@@ -576,14 +576,14 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ArpScanPlugin_RejectsInvalidCidrAndInvalidTimeout()
+        public async Task ArpPlugin_RejectsInvalidCidrAndInvalidTimeout()
         {
             // Arrange
             var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("arp-scan");
-            Assert.IsNotNull(plugin, "Failed to load arp-scan plugin.");
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("arp");
+            Assert.IsNotNull(plugin, "Failed to load arp plugin.");
 
-            using var badCidr = MakeJob("arp-scan", new Dictionary<string, string> { ["cidr"] = "not-a-cidr" }, taskId: "arp-1");
+            using var badCidr = MakeJob("arp", new Dictionary<string, string> { ["cidr"] = "not-a-cidr" }, taskId: "arp-1");
             await plugin.Execute(badCidr);
             TaskResponse? cidrResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(cidrResp);
@@ -594,7 +594,7 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual("Invalid or missing CIDR parameter.", cidrErr.RootElement.GetProperty("error").GetString());
             }
 
-            using var badTimeout = MakeJob("arp-scan", new Dictionary<string, string> { ["cidr"] = "127.0.0.1/32", ["timeout"] = "abc" }, taskId: "arp-2");
+            using var badTimeout = MakeJob("arp", new Dictionary<string, string> { ["cidr"] = "127.0.0.1/32", ["timeout"] = "abc" }, taskId: "arp-2");
             await plugin.Execute(badTimeout);
             TaskResponse? timeoutResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(timeoutResp);
@@ -607,17 +607,16 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task P2pSmbPlugin_ListUnlinkValidationAndUnknownDelegate_BehaveSafely()
+        public async Task SmbPlugin_ListUnlinkValidationAndUnknownDelegate_BehaveSafely()
         {
             // Arrange
             var mm = new TestMessageManager();
-            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("p2p-smb");
-            Assert.IsNotNull(loaded, "Failed to load p2p-smb plugin.");
-            Assert.AreEqual("p2p-smb", loaded.Name);
+            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("smb");
+            Assert.IsNotNull(loaded, "Failed to load smb plugin.");
             var forwarder = (IForwarderPlugin)loaded;
 
             // list returns empty JSON array
-            using var listJob = MakeJob("p2p-smb", new Dictionary<string, string> { ["action"] = "list" }, taskId: "smb-1");
+            using var listJob = MakeJob("smb", new Dictionary<string, string> { ["action"] = "list" }, taskId: "smb-1");
             await forwarder.Execute(listJob);
             TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(listResp);
@@ -625,7 +624,7 @@ namespace Agent.Tests.PluginTests
             Assert.AreEqual("[]", listResp.user_output);
 
             // unlink nonexistent id
-            using var unlinkJob = MakeJob("p2p-smb", new Dictionary<string, string> { ["action"] = "unlink", ["link_id"] = "missing" }, taskId: "smb-2");
+            using var unlinkJob = MakeJob("smb", new Dictionary<string, string> { ["action"] = "unlink", ["link_id"] = "missing" }, taskId: "smb-2");
             await forwarder.Execute(unlinkJob);
             TaskResponse? unlinkResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(unlinkResp);
@@ -637,7 +636,7 @@ namespace Agent.Tests.PluginTests
             }
 
             // malformed JSON
-            using var badJob = new ServerJob(new ServerTask { id = "smb-3", command = "p2p-smb", parameters = "{bad" });
+            using var badJob = new ServerJob(new ServerTask { id = "smb-3", command = "smb", parameters = "{bad" });
             await forwarder.Execute(badJob);
             TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(badResp);
@@ -652,7 +651,7 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task P2pSmbPlugin_LinkForwardAndUnlink_EmitsRemoveEdgeDisconnectsAndAllowsRelink()
+        public async Task SmbPlugin_LinkForwardAndUnlink_EmitsRemoveEdgeDisconnectsAndAllowsRelink()
         {
             // Arrange
             string pipeName = $"athena-smb-test-{Guid.NewGuid():N}";
@@ -697,12 +696,12 @@ namespace Agent.Tests.PluginTests
 
             var mm = new TestMessageManager();
             var cfg = new TestAgentConfig { uuid = parentUuid };
-            IPlugin? loaded = new PluginLoader(mm, cfg).LoadPluginFromDisk("p2p-smb");
-            Assert.IsNotNull(loaded, "Failed to load p2p-smb plugin.");
+            IPlugin? loaded = new PluginLoader(mm, cfg).LoadPluginFromDisk("smb");
+            Assert.IsNotNull(loaded, "Failed to load smb plugin.");
             var forwarder = (IForwarderPlugin)loaded;
 
             // Act 1 — Link
-            using var linkJob = MakeJob("p2p-smb", new Dictionary<string, string>
+            using var linkJob = MakeJob("smb", new Dictionary<string, string>
             {
                 ["action"] = "link",
                 ["hostname"] = ".",
@@ -740,7 +739,7 @@ namespace Agent.Tests.PluginTests
             Assert.IsTrue(await serverReceivedChunk.WaitAsync(TimeSpan.FromSeconds(5)), "Child pipe server did not receive forwarded delegate message.");
 
             // Act 3 — Mismatched explicit filter must NOT unlink the single active connection
-            using var wrongUnlinkJob = MakeJob("p2p-smb", new Dictionary<string, string>
+            using var wrongUnlinkJob = MakeJob("smb", new Dictionary<string, string>
             {
                 ["action"] = "unlink",
                 ["hostname"] = "wrong-host",
@@ -756,8 +755,8 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual("Failed to unlink.", wrongErr.RootElement.GetProperty("error").GetString());
             }
 
-            // Act 4 — Unlink using the pre-checkin UUID shown in `p2p-smb link` output
-            using var unlinkJob = MakeJob("p2p-smb", new Dictionary<string, string>
+            // Act 4 — Unlink using the pre-checkin UUID shown in `smb link` output
+            using var unlinkJob = MakeJob("smb", new Dictionary<string, string>
             {
                 ["action"] = "unlink",
                 ["hostname"] = initialChildUuid,
@@ -786,14 +785,14 @@ namespace Agent.Tests.PluginTests
             Assert.IsTrue(await disconnectedSignal.WaitAsync(TimeSpan.FromSeconds(5)), "Server did not observe client disconnect on unlink.");
 
             // Verify forwarder list is now empty
-            using var listJob = MakeJob("p2p-smb", new Dictionary<string, string> { ["action"] = "list" }, taskId: "smb-list-after");
+            using var listJob = MakeJob("smb", new Dictionary<string, string> { ["action"] = "list" }, taskId: "smb-list-after");
             await forwarder.Execute(listJob);
             TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(listResp);
             Assert.AreEqual("[]", listResp.user_output);
 
             // Act 5 — Relink to the same pipe and unlink by callback UUID via link_id
-            using var relinkJob = MakeJob("p2p-smb", new Dictionary<string, string>
+            using var relinkJob = MakeJob("smb", new Dictionary<string, string>
             {
                 ["action"] = "link",
                 ["hostname"] = ".",
@@ -812,7 +811,7 @@ namespace Agent.Tests.PluginTests
                 Assert.IsTrue(relinkDoc.RootElement.GetProperty("success").GetBoolean());
             }
 
-            using var unlinkByIdJob = MakeJob("p2p-smb", new Dictionary<string, string>
+            using var unlinkByIdJob = MakeJob("smb", new Dictionary<string, string>
             {
                 ["action"] = "unlink",
                 ["link_id"] = callbackChildUuid,

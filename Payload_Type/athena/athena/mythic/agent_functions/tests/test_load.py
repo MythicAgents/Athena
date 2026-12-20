@@ -92,20 +92,20 @@ def test_sync_platform_dlls_copies_dependency_dlls_back_to_agent_code_bin(tmp_pa
     (stage / "bin" / "common").mkdir(parents=True)
     (stage / "bin" / "windows").mkdir(parents=True)
     (stage / "bin" / "common" / "System.Drawing.Common.dll").write_bytes(b"drawing-dll")
-    (stage / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").write_bytes(b"ldap-dll")
+    (stage / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").write_bytes(b"ds-dll")
     (stage / "bin" / "common" / "ignore.txt").write_text("not a dll", encoding="utf-8")
 
     load_mod.plugin_build._sync_platform_dlls(str(stage), str(agent_code))
 
     assert (agent_code / "bin" / "common" / "System.Drawing.Common.dll").read_bytes() == b"drawing-dll"
-    assert (agent_code / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").read_bytes() == b"ldap-dll"
+    assert (agent_code / "bin" / "windows" / "System.DirectoryServices.Protocols.dll").read_bytes() == b"ds-dll"
     assert not (agent_code / "bin" / "common" / "ignore.txt").exists()
 
 
-def test_load_p2p_smb_and_screenshot_dispatch_all_required_library_subtasks(tmp_path):
+def test_load_smb_and_screenshot_dispatch_all_required_library_subtasks(tmp_path):
     for command_name, expected_libs in (
         (
-            "p2p-smb",
+            "smb",
             [
                 "H.Formatters.dll",
                 "H.Formatters.System.Text.Json.dll",
@@ -141,20 +141,20 @@ def test_load_p2p_smb_and_screenshot_dispatch_all_required_library_subtasks(tmp_
 
         dispatched = [json.loads(call.args[0].Params)["libraryname"] for call in mock_subtask.await_args_list]
         assert dispatched == expected_libs
-        if command_name == "p2p-smb":
+        if command_name == "smb":
             mock_add_cmd.assert_awaited_once()
             assert mock_add_cmd.await_args.args[0].Commands == ["smb-link", "smb-unlink", "smb-list"]
         else:
             mock_add_cmd.assert_not_awaited()
 
 
-def test_load_ldap_dispatches_dependency_subtask_and_adds_ldap_commands(tmp_path):
-    (tmp_path / "ldap").mkdir()
+def test_load_ds_dispatches_dependency_subtask_and_adds_ds_commands(tmp_path):
+    (tmp_path / "ds").mkdir()
     cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
-    task_data = _make_task_data("ldap", [{"name": "obfuscate", "value": True}])
+    task_data = _make_task_data("ds", [{"name": "obfuscate", "value": True}])
 
     with (
-        patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-ldap-dll", "SEEDED.dll")),
+        patch.object(load_mod.plugin_build, "build_plugin", return_value=(b"obf-ds-dll", "SEEDED.dll")),
         patch.object(load_mod, "SendMythicRPCTaskCreateSubtask", new=AsyncMock()) as mock_subtask,
         patch.object(
             load_mod,
@@ -167,29 +167,29 @@ def test_load_ldap_dispatches_dependency_subtask_and_adds_ldap_commands(tmp_path
     dispatched = [json.loads(call.args[0].Params) for call in mock_subtask.await_args_list]
     assert dispatched == [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}]
     mock_add_cmd.assert_awaited_once()
-    assert mock_add_cmd.await_args.args[0].Commands == ["ldap-connect", "ldap-query", "ldap-disconnect"]
-    assert base64.b64decode(task_data.args.get_arg("asm")) == b"obf-ldap-dll"
+    assert mock_add_cmd.await_args.args[0].Commands == ["ds-connect", "ds-query", "ds-disconnect"]
+    assert base64.b64decode(task_data.args.get_arg("asm")) == b"obf-ds-dll"
 
 
-def test_load_rejects_ldap_subcommands_directly(tmp_path):
+def test_load_rejects_ds_subcommands_directly(tmp_path):
     cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
 
-    for subcommand in ("ldap-query", "ldap-connect", "ldap-disconnect"):
+    for subcommand in ("ds-query", "ds-connect", "ds-disconnect"):
         task_data = _make_task_data(subcommand, [{"name": "obfuscate", "value": False}])
         with patch.object(load_mod.message_utilities, "send_agent_message", new=AsyncMock()) as mock_msg:
             try:
                 asyncio.run(cmd.create_go_tasking(task_data))
                 raised = False
             except Exception as exc:
-                raised = "Please load ldap to enable this command" in str(exc)
+                raised = "Please load ds to enable this command" in str(exc)
 
-        assert raised, f"Expected load {subcommand} to fail instructing user to load ldap"
+        assert raised, f"Expected load {subcommand} to fail instructing user to load ds"
         mock_msg.assert_awaited_once()
 
 
-def test_ldap_csproj_copy_platform_dlls_uses_item_metadata_condition():
-    ldap_csproj = pathlib.Path(__file__).resolve().parents[3] / "agent_code" / "ldap" / "ldap.csproj"
-    text = ldap_csproj.read_text(encoding="utf-8")
+def test_ds_csproj_copy_platform_dlls_uses_item_metadata_condition():
+    ds_csproj = pathlib.Path(__file__).resolve().parents[3] / "agent_code" / "ds" / "ds.csproj"
+    text = ds_csproj.read_text(encoding="utf-8")
     assert "$(WinDlls)" not in text
     assert "$(LinuxDlls)" not in text
     assert "$(OsxDlls)" not in text
@@ -218,6 +218,10 @@ def test_load_ssh_and_sftp_dispatch_required_library_subtasks(tmp_path):
 
         dispatched = [json.loads(call.args[0].Params)["libraryname"] for call in mock_subtask.await_args_list]
         assert dispatched == expected_libs
-        mock_add_cmd.assert_not_awaited()
+        if command_name == "smb":
+            mock_add_cmd.assert_awaited_once()
+            assert mock_add_cmd.await_args.args[0].Commands == ["smb-link", "smb-unlink", "smb-list"]
+        else:
+            mock_add_cmd.assert_not_awaited()
 
 

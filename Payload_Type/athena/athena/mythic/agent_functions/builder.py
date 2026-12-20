@@ -74,8 +74,8 @@ SUPPORTED_RIDS: dict[str, dict[str, str]] = {
 
 COMMAND_EXPANSIONS: dict[str, Callable[[], list[str]]] = {
     "nidhogg": plugin_utilities.get_nidhogg_commands,
-    "ldap": plugin_utilities.get_ldap_commands,
-    "p2p-smb": plugin_utilities.get_smb_commands,
+    "ds": plugin_utilities.get_ds_commands,
+    "smb": plugin_utilities.get_smb_commands,
     "reg": plugin_utilities.get_reg_commands,
     "token": plugin_utilities.get_token_commands,
     "http-server": plugin_utilities.get_http_server_commands,

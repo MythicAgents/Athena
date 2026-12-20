@@ -18,7 +18,7 @@ class SmbListArguments(TaskArguments):
 
 class SmbListCommand(DirectSubcommandBase):
     cmd = "smb-list"
-    parent_command = "p2p-smb"
+    parent_command = "smb"
     needs_admin = False
     script_only = False
     help_cmd = "smb-list"
@@ -26,7 +26,7 @@ class SmbListCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SmbListArguments
-    browser_script = BrowserScript(script_name="p2p-smb", author="@checkymander")
+    browser_script = BrowserScript(script_name="smb", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=True,
