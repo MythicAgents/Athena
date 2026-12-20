@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Agent.Models;
 
@@ -6,142 +7,163 @@ namespace Agent.Interfaces
 {
     public interface IMessageManager
     {
-        public abstract void AddTaskResponse(ITaskResponse response);
-        public abstract void AddTaskResponse(string res);
-        public abstract void AddDelegateMessage(DelegateMessage dm);
-        public abstract void AddInteractMessage(InteractMessage im);
-        public abstract void AddDatagram(DatagramSource source, ServerDatagram dg);
-        public void AddDatagram(DatagramSource source, int serverId, ReadOnlySpan<byte> data, bool exit)
+        void AddTaskResponse(ITaskResponse response);
+        void AddTaskResponse(string res);
+        void AddDelegateMessage(DelegateMessage dm);
+        void AddInteractMessage(InteractMessage im);
+        void AddDatagram(DatagramSource source, ServerDatagram dg);
+
+        void AddDatagram(DatagramSource source, int serverId, ReadOnlySpan<byte> data, bool exit)
         {
             AddDatagram(source, new ServerDatagram(serverId, data.IsEmpty ? Array.Empty<byte>() : data.ToArray(), exit));
         }
-        public ValueTask WaitForBackpressureAsync(DatagramSource source, int serverId, CancellationToken cancellationToken)
+
+        ValueTask WaitForBackpressureAsync(DatagramSource source, int serverId, CancellationToken cancellationToken)
         {
             return ValueTask.CompletedTask;
         }
-        public Task WaitForResponsesAsync(TimeSpan timeout, CancellationToken cancellationToken)
+
+        Task WaitForResponsesAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
             return timeout <= TimeSpan.Zero || HasResponses()
                 ? Task.CompletedTask
                 : Task.Delay(timeout, cancellationToken);
         }
-        public Task WaitForProxyDataAsync(TimeSpan timeout, CancellationToken cancellationToken)
+
+        Task WaitForProxyDataAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
             return timeout <= TimeSpan.Zero
                 ? Task.CompletedTask
                 : Task.Delay(timeout, cancellationToken);
         }
-        public bool HasActiveProxyTraffic(int idleWindowMs = 5000) => false;
-        public void NotifyProxyActivity() { }
-        public abstract void Write(string? output, string task_id, bool completed, string status);
-        public abstract void Write(string? output, string task_id, bool completed);
-        public abstract void WriteLine(string? output, string task_id, bool completed, string status);
-        public abstract void WriteLine(string? output, string task_id, bool completed);
+
+        bool HasActiveProxyTraffic(int idleWindowMs = 5000) => false;
+        void NotifyProxyActivity() { }
+
+        void Write(string? output, string task_id, bool completed, string status);
 
         /// <summary>
         /// Emits a standalone JSON document into <c>user_output</c> without string-coalescing it
         /// with any other response for the same task.
         /// </summary>
-        public void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
+        void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
         {
-            AddTaskResponse(new TaskResponse
+            if (string.IsNullOrEmpty(task_id))
             {
-                task_id = task_id,
-                user_output = json ?? string.Empty,
-                completed = completed,
-                status = status,
-            }.ToJson());
-            if (completed && !string.IsNullOrEmpty(task_id))
+                return;
+            }
+
+            if (completed)
             {
                 CompleteJob(task_id);
             }
-        }
 
-        /// <summary>
-        /// Serializes <paramref name="payload"/> using a source-generated <see cref="JsonTypeInfo{T}"/>
-        /// and emits it as a standalone JSON <c>user_output</c>.
-        /// </summary>
-        public void WriteJson<T>(string task_id, T payload, JsonTypeInfo<T> typeInfo, bool completed = true, string status = "")
-        {
-            ArgumentNullException.ThrowIfNull(typeInfo);
-            WriteRawJson(task_id, JsonSerializer.Serialize(payload, typeInfo), completed, status);
+            AddTaskResponse(new TaskResponse
+            {
+                task_id = task_id,
+                user_output = json,
+                completed = completed,
+                status = status,
+            }.ToJson());
         }
 
         /// <summary>
         /// Emits a single NDJSON line (compact JSON terminated with <c>\n</c>) for streaming commands.
         /// Multiple lines coalesce cleanly before check-in without extra separators.
         /// </summary>
-        public void WriteRawNdJson(string task_id, string jsonLine, bool completed = false, string status = "")
+        void WriteRawNdJson(string task_id, string jsonLine, bool completed = false, string status = "")
         {
-            if (string.IsNullOrWhiteSpace(jsonLine))
+            if (string.IsNullOrEmpty(task_id) || string.IsNullOrWhiteSpace(jsonLine))
             {
                 return;
             }
 
-            string normalized = jsonLine.TrimEnd('\r', '\n')
-                .Replace("\r\n", " ", StringComparison.Ordinal)
-                .Replace('\r', ' ')
-                .Replace('\n', ' ');
-            Write(normalized + "\n", task_id, completed, status);
-            if (completed && !string.IsNullOrEmpty(task_id))
-            {
-                CompleteJob(task_id);
-            }
-        }
-
-        /// <summary>
-        /// Serializes <paramref name="record"/> as a single NDJSON line terminated with <c>\n</c>.
-        /// </summary>
-        public void WriteNdJson<T>(string task_id, T record, JsonTypeInfo<T> typeInfo, bool completed = false, string status = "")
-        {
-            ArgumentNullException.ThrowIfNull(typeInfo);
-            WriteRawNdJson(task_id, JsonSerializer.Serialize(record, typeInfo), completed, status);
-        }
-
-        /// <summary>
-        /// Marks a streaming/NDJSON task completed without appending prose to <c>user_output</c>.
-        /// </summary>
-        public void WriteComplete(string task_id, string status = "")
-        {
-            Write(string.Empty, task_id, true, status);
-            if (!string.IsNullOrEmpty(task_id))
-            {
-                CompleteJob(task_id);
-            }
+            Write(MessageManagerExtensions.NormalizeNdJsonLine(jsonLine) + "\n", task_id, completed, status);
         }
 
         /// <summary>
         /// Emits a structured <see cref="ErrorOutput"/> JSON payload with <c>status = "error"</c>.
         /// </summary>
-        public void WriteError(string task_id, string error, string? code = null, bool completed = true)
+        void WriteError(string task_id, string error, string? code = null, bool completed = true)
         {
-            string json = JsonSerializer.Serialize(
-                new ErrorOutput { Error = error ?? string.Empty, Code = code },
-                StructuredOutputJsonContext.Default.ErrorOutput);
-            WriteRawJson(task_id, json, completed, "error");
+            WriteRawJson(task_id, MessageManagerExtensions.SerializeError(error, code), completed, "error");
         }
+
+        void AddKeystroke(string window_title, string task_id, string key);
+        void AddJob(ServerJob job);
+        Dictionary<string, ServerJob> GetJobs();
+        bool TryGetJob(string task_id, [NotNullWhen(true)] out ServerJob? job);
+        void CompleteJob(string task_id);
+        string GetAgentResponseString();
+        bool HasResponses();
+        bool CaptureStdOut(string task_id);
+        bool ReleaseStdOut();
+        bool StdIsBusy();
+        Task<string> GetStdOut();
+    }
+
+    public static class MessageManagerExtensions
+    {
+        public static void Write(this IMessageManager messageManager, string? output, string task_id, bool completed) =>
+            messageManager.Write(output, task_id, completed, string.Empty);
+
+        public static void WriteLine(this IMessageManager messageManager, string? output, string task_id, bool completed, string status) =>
+            messageManager.Write(output + Environment.NewLine, task_id, completed, status);
+
+        public static void WriteLine(this IMessageManager messageManager, string? output, string task_id, bool completed) =>
+            messageManager.WriteLine(output, task_id, completed, string.Empty);
+
+        /// <summary>
+        /// Serializes <paramref name="payload"/> using a source-generated <see cref="JsonTypeInfo{T}"/>
+        /// and emits it as a standalone JSON <c>user_output</c>.
+        /// </summary>
+        public static void WriteJson<T>(
+            this IMessageManager messageManager,
+            string task_id,
+            T payload,
+            JsonTypeInfo<T> typeInfo,
+            bool completed = true,
+            string status = "") =>
+            messageManager.WriteRawJson(task_id, JsonSerializer.Serialize(payload, typeInfo), completed, status);
+
+        /// <summary>
+        /// Serializes <paramref name="record"/> as a single NDJSON line terminated with <c>\n</c>.
+        /// </summary>
+        public static void WriteNdJson<T>(
+            this IMessageManager messageManager,
+            string task_id,
+            T record,
+            JsonTypeInfo<T> typeInfo,
+            bool completed = false,
+            string status = "") =>
+            messageManager.WriteRawNdJson(task_id, JsonSerializer.Serialize(record, typeInfo), completed, status);
+
+        /// <summary>
+        /// Marks a streaming/NDJSON task completed without appending prose to <c>user_output</c>.
+        /// </summary>
+        public static void WriteComplete(this IMessageManager messageManager, string task_id, string status = "") =>
+            messageManager.Write(string.Empty, task_id, true, status);
 
         /// <summary>
         /// Emits a structured <see cref="ErrorOutput"/> as a single NDJSON line with <c>status = "error"</c>.
         /// </summary>
-        public void WriteNdJsonError(string task_id, string error, string? code = null, bool completed = true)
-        {
-            string json = JsonSerializer.Serialize(
-                new ErrorOutput { Error = error ?? string.Empty, Code = code },
-                StructuredOutputJsonContext.Default.ErrorOutput);
-            WriteRawNdJson(task_id, json, completed, "error");
-        }
+        public static void WriteNdJsonError(
+            this IMessageManager messageManager,
+            string task_id,
+            string error,
+            string? code = null,
+            bool completed = true) =>
+            messageManager.WriteRawNdJson(task_id, SerializeError(error, code), completed, "error");
 
-        public abstract void AddKeystroke(string window_title, string task_id, string key);
-        public abstract void AddJob(ServerJob job);
-        public abstract Dictionary<string, ServerJob> GetJobs();
-        public abstract bool TryGetJob(string task_id, out ServerJob job);
-        public abstract void CompleteJob(string task_id);
-        public abstract string GetAgentResponseString();
-        public abstract bool HasResponses();
-        public abstract bool CaptureStdOut(string task_id);
-        public abstract bool ReleaseStdOut();
-        public abstract bool StdIsBusy();
-        public abstract Task<string> GetStdOut();
+        internal static string NormalizeNdJsonLine(string jsonLine) =>
+            jsonLine.TrimEnd('\r', '\n')
+                .Replace("\r\n", " ", StringComparison.Ordinal)
+                .Replace('\r', ' ')
+                .Replace('\n', ' ');
+
+        internal static string SerializeError(string error, string? code) =>
+            JsonSerializer.Serialize(
+                new ErrorOutput { Error = error, Code = code },
+                StructuredOutputJsonContext.Default.ErrorOutput);
     }
 }

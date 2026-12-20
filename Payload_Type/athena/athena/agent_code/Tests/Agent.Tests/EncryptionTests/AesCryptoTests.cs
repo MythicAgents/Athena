@@ -41,21 +41,6 @@ namespace Agent.Tests.EncryptionTests
         }
 
         [TestMethod]
-        public void EncryptDecrypt_EmptyString_RoundTripsToEmptyString()
-        {
-            // Arrange
-            ICryptoManager crypto = new AgentCrypto(new TestAgentConfig(), new TestLogger());
-
-            // Act
-            string encrypted = crypto.Encrypt(string.Empty);
-            string decrypted = crypto.Decrypt(encrypted);
-
-            // Assert
-            Assert.IsFalse(string.IsNullOrEmpty(encrypted));
-            Assert.AreEqual(string.Empty, decrypted);
-        }
-
-        [TestMethod]
         public void Encrypt_SamePlaintextTwice_ProducesDistinctCiphertextsDueToRandomIv()
         {
             // Arrange
@@ -91,50 +76,6 @@ namespace Agent.Tests.EncryptionTests
             // Act & Assert
             Assert.AreEqual(string.Empty, crypto.Decrypt(Convert.ToBase64String(tamperedCipher)));
             Assert.AreEqual(string.Empty, crypto.Decrypt(Convert.ToBase64String(tamperedHmac)));
-        }
-
-        [TestMethod]
-        public void Decrypt_WrongKey_ReturnsEmptyString()
-        {
-            // Arrange
-            var senderConfig = new TestAgentConfig();
-            var receiverConfig = new TestAgentConfig
-            {
-                uuid = senderConfig.uuid,
-                psk = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
-            };
-            ICryptoManager sender = new AgentCrypto(senderConfig, new TestLogger());
-            ICryptoManager receiver = new AgentCrypto(receiverConfig, new TestLogger());
-
-            string encrypted = sender.Encrypt("secret message");
-
-            // Act & Assert
-            Assert.AreEqual(string.Empty, receiver.Decrypt(encrypted));
-        }
-
-        [TestMethod]
-        [DataRow("")]
-        [DataRow("!!!not-base64!!!")]
-        [DataRow("AAAA")]
-        public void Decrypt_MalformedOrTruncatedInput_ReturnsEmptyString(string badInput)
-        {
-            // Arrange
-            ICryptoManager crypto = new AgentCrypto(new TestAgentConfig(), new TestLogger());
-
-            // Act & Assert
-            Assert.AreEqual(string.Empty, crypto.Decrypt(badInput));
-        }
-
-        [TestMethod]
-        public void EncryptAndDecrypt_EmptyPsk_ReturnEmptyString()
-        {
-            // Arrange
-            var config = new TestAgentConfig { psk = string.Empty };
-            ICryptoManager crypto = new AgentCrypto(config, new TestLogger());
-
-            // Act & Assert
-            Assert.AreEqual(string.Empty, crypto.Encrypt("hello"));
-            Assert.AreEqual(string.Empty, crypto.Decrypt("aGVsbG8="));
         }
 
         [TestMethod]

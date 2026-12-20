@@ -151,6 +151,18 @@ class TestFileBrowserIntegration:
         assert unc_td.args.get_arg("host") == "fileserver"
         assert unc_td.args.get_arg("path") == r"share\report.docx"
 
+        flag_td = _make_task_data(
+            download_mod.DownloadArguments,
+            r"-path \\fileserver\share\report.docx -chunk_size 65536",
+        )
+        assert flag_td.args.get_arg("host") == "fileserver"
+        assert flag_td.args.get_arg("path") == r"share\report.docx"
+        assert flag_td.args.get_arg("chunk_size") == 65536
+
+        flag_local_td = _make_task_data(download_mod.DownloadArguments, "-path /etc/passwd -host box1")
+        assert flag_local_td.args.get_arg("path") == "/etc/passwd"
+        assert flag_local_td.args.get_arg("host") == "box1"
+
     def test_rm_file_browser_and_cli_flags(self):
         fb_td = _make_task_data(
             rm_mod.RmArguments,
@@ -184,6 +196,19 @@ class TestFileBrowserIntegration:
             resp = asyncio.run(_make_cmd(upload_mod.UploadCommand).create_go_tasking(td))
         assert resp.Success is True
         assert "on DC01" in resp.DisplayParams
+
+        # Omitting filename defaults to Mythic's original file name and writes it back to args
+        default_name_td = _make_task_data(
+            upload_mod.UploadArguments,
+            {
+                "file": "11111111-2222-4333-8444-555555555555",
+                "path": "/tmp",
+            },
+        )
+        with patch.object(upload_mod, "get_mythic_file_name", new=AsyncMock(return_value="payload.bin")):
+            resp2 = asyncio.run(_make_cmd(upload_mod.UploadCommand).create_go_tasking(default_name_td))
+        assert resp2.Success is True
+        assert default_name_td.args.get_arg("filename") == "payload.bin"
 
 
 class TestFixedCliPathParsers:
@@ -235,9 +260,11 @@ class TestFixedCliPathParsers:
         assert force_dl.args.get_arg("source") == "/var/data"
         assert force_dl.args.get_arg("force") is True
 
-        staged_dl = _make_task_data(zip_download_mod.ZipDlArguments, "/var/data /tmp/stage.zip")
+        staged_dl = _make_task_data(zip_download_mod.ZipDlArguments, "/var/data /tmp/stage.zip -cleanup true -chunk_size 131072")
         asyncio.run(_make_cmd(zip_download_mod.ZipDlCommand).create_go_tasking(staged_dl))
         assert staged_dl.args.get_arg("write") is True
+        assert staged_dl.args.get_arg("cleanup") is True
+        assert staged_dl.args.get_arg("chunk_size") == 131072
 
         inspect_td = _make_task_data(zip_inspect_mod.ZipInspectArguments, '"/tmp/my archive.zip"')
         assert inspect_td.args.get_arg("path") == "/tmp/my archive.zip"

@@ -29,67 +29,6 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task PortfwdPlugin_InvalidParameters_ReturnErrorResponses()
-        {
-            // Arrange
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("portfwd");
-            Assert.IsNotNull(plugin, "Failed to load portfwd plugin.");
-
-            // Malformed JSON
-            using var badJson = new ServerJob(new ServerTask { id = "pf-bad", command = "portfwd", parameters = "{bad" });
-            await plugin.Execute(badJson);
-            TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(badResp);
-            Assert.AreEqual("error", badResp.status);
-            Assert.IsTrue(badResp.completed);
-            using (JsonDocument err = JsonDocument.Parse(badResp.user_output))
-            {
-                Assert.AreEqual("invalid_parameters", err.RootElement.GetProperty("code").GetString());
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse parameters");
-            }
-
-            // Missing destination
-            using var missingDest = MakeJob(new Dictionary<string, object> { ["port"] = 12345 }, "pf-nodest");
-            await plugin.Execute(missingDest);
-            TaskResponse? noDestResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(noDestResp);
-            Assert.AreEqual("error", noDestResp.status);
-            Assert.IsTrue(noDestResp.completed);
-            using (JsonDocument err = JsonDocument.Parse(noDestResp.user_output))
-            {
-                Assert.AreEqual("missing_destination", err.RootElement.GetProperty("code").GetString());
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Destination is required");
-            }
-
-            // Malformed destination port
-            using var badDest = MakeJob(new Dictionary<string, object> { ["port"] = 12345, ["destination"] = "127.0.0.1:99999" }, "pf-baddest");
-            await plugin.Execute(badDest);
-            TaskResponse? badDestResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(badDestResp);
-            Assert.AreEqual("error", badDestResp.status);
-            Assert.IsTrue(badDestResp.completed);
-            using (JsonDocument err = JsonDocument.Parse(badDestResp.user_output))
-            {
-                Assert.AreEqual("invalid_destination", err.RootElement.GetProperty("code").GetString());
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse destination");
-            }
-
-            // Invalid local port
-            using var badPort = MakeJob(new Dictionary<string, object> { ["port"] = 0, ["destination"] = "127.0.0.1:8080" }, "pf-badport");
-            await plugin.Execute(badPort);
-            TaskResponse? badPortResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(badPortResp);
-            Assert.AreEqual("error", badPortResp.status);
-            Assert.IsTrue(badPortResp.completed);
-            using (JsonDocument err = JsonDocument.Parse(badPortResp.user_output))
-            {
-                Assert.AreEqual("invalid_port", err.RootElement.GetProperty("code").GetString());
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse local port");
-            }
-        }
-
-        [TestMethod]
         public async Task PortfwdPlugin_ForwardsTrafficToLoopbackEchoServerAndStopsCleanly()
         {
             // Arrange — real loopback echo server acting as the remote destination

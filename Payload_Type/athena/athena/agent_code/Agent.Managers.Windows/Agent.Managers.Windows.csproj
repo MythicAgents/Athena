@@ -10,5 +10,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Agent.Models\Agent.Models.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Agent.Tests" />
+  </ItemGroup>
 
 </Project>

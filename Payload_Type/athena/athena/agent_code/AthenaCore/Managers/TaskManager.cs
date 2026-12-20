@@ -14,7 +14,15 @@ namespace Agent.Managers
         public IAssemblyManager assemblyManager { get; set; }
         private IMessageManager messageManager { get; set; }
         private ITokenManager tokenManager { get; set; }
+        private sealed class RefCountedGate
+        {
+            public SemaphoreSlim Semaphore { get; } = new SemaphoreSlim(1, 1);
+            public int RefCount;
+        }
+
         private readonly ConcurrentDictionary<string, SemaphoreSlim> proxyDispatchGates = new();
+        private readonly object fileTaskGatesLock = new();
+        private readonly Dictionary<string, RefCountedGate> fileTaskGates = new();
         public TaskManager(ILogger logger, IAssemblyManager assemblyManager, IMessageManager messageManager, ITokenManager tokenManager)
         {
             this.logger = logger;
@@ -45,7 +53,7 @@ namespace Agent.Managers
                             break;
                         }
 
-                        if (this.assemblyManager.LoadPluginAsync(job.task.id, loadCommand.command, buf, out string? loadError))
+                        if (this.assemblyManager.LoadPlugin(loadCommand.command, buf, out string? loadError))
                         {
                             LoadTaskResponse cr = new LoadTaskResponse()
                             {
@@ -113,7 +121,20 @@ namespace Agent.Managers
                             break;
                         }
 
-                        this.assemblyManager.LoadAssemblyAsync(job.task.id, buf);
+                        if (this.assemblyManager.LoadAssembly(buf, out string? loadError, out string? errorCode))
+                        {
+                            this.messageManager.WriteJson(
+                                job.task.id,
+                                new LoadAssemblyResultOutput { Loaded = true },
+                                StructuredOutputJsonContext.Default.LoadAssemblyResultOutput);
+                        }
+                        else
+                        {
+                            this.messageManager.WriteError(
+                                job.task.id,
+                                string.IsNullOrWhiteSpace(loadError) ? "Failed to load assembly." : loadError,
+                                errorCode ?? "load_error");
+                        }
                     }
                     catch (Exception e)
                     {
@@ -127,13 +148,13 @@ namespace Agent.Managers
                 default:
                     _ = Task.Run(async () =>
                     {
-                        if (!this.assemblyManager.TryGetPlugin(job.task.command, out IPlugin? plug) || plug is null)
+                        if (!this.assemblyManager.TryGetPlugin(job.task.command, out IPlugin? plug))
                         {
                             this.messageManager.WriteError(job.task.id, "Plugin not found. Please load it.", "plugin_not_found");
                             return;
                         }
 
-                        if (job.task.token == 0)
+                        if (job.task.token <= 0)
                         {
                             try
                             {
@@ -148,7 +169,7 @@ namespace Agent.Managers
 
                         try
                         {
-                            tokenManager.RunTaskImpersonated(plug, job);
+                            await tokenManager.RunTaskImpersonatedAsync(plug, job).ConfigureAwait(false);
                         }
                         catch (Exception e)
                         {
@@ -162,54 +183,112 @@ namespace Agent.Managers
         }
         public async Task HandleServerResponses(List<ServerTaskingResponse> responses)
         {
-            if (responses is null)
+            if (responses is null || responses.Count == 0)
             {
                 return;
             }
 
-            List<Task> tasks = new List<Task>();
+            var groupedByTask = new Dictionary<string, List<ServerTaskingResponse>>();
             foreach (var response in responses)
             {
-                if (!this.messageManager.TryGetJob(response.task_id, out ServerJob? job) || job is null
-                    || !this.assemblyManager.TryGetPlugin<IFilePlugin>(job.task.command, out var plugin) || plugin is null)
+                if (response is null || string.IsNullOrEmpty(response.task_id))
                 {
                     continue;
                 }
 
-                if (job.task.token > 0)
+                if (!groupedByTask.TryGetValue(response.task_id, out var batch))
                 {
-                    tasks.Add(Task.Run(() =>
+                    batch = new List<ServerTaskingResponse>();
+                    groupedByTask[response.task_id] = batch;
+                }
+
+                batch.Add(response);
+            }
+
+            var tasks = new List<Task>(groupedByTask.Count);
+            foreach (var kvp in groupedByTask)
+            {
+                string taskId = kvp.Key;
+                List<ServerTaskingResponse> taskResponses = kvp.Value;
+                tasks.Add(Task.Run(() => HandleFileTaskResponsesSerializedAsync(taskId, taskResponses)));
+            }
+
+            await Task.WhenAll(tasks);
+        }
+
+        private async Task HandleFileTaskResponsesSerializedAsync(string taskId, List<ServerTaskingResponse> taskResponses)
+        {
+            RefCountedGate gate = AcquireFileTaskGate(taskId);
+            await gate.Semaphore.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                foreach (var response in taskResponses)
+                {
+                    if (!this.messageManager.TryGetJob(response.task_id, out ServerJob? job)
+                        || !this.assemblyManager.TryGetPlugin<IFilePlugin>(job.task.command, out var plugin))
                     {
-                        try
-                        {
-                            tokenManager.HandleFilePluginImpersonated(plugin, job, response);
-                        }
-                        catch (Exception e)
-                        {
-                            messageManager.WriteError(response.task_id, e.ToString(), "file_plugin_error");
-                        }
-                    }));
-                    continue;
-                }
+                        continue;
+                    }
 
-                tasks.Add(Task.Run(async () =>
-                {
                     try
                     {
-                        await plugin.HandleNextMessage(response);
+                        if (job.task.token > 0)
+                        {
+                            await tokenManager.HandleFilePluginImpersonatedAsync(plugin, job, response).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await plugin.HandleNextMessage(response).ConfigureAwait(false);
+                        }
                     }
                     catch (Exception e)
                     {
                         messageManager.WriteError(response.task_id, e.ToString(), "file_plugin_error");
                     }
-                }));
+                }
+            }
+            finally
+            {
+                gate.Semaphore.Release();
+                ReleaseFileTaskGate(taskId, gate);
+            }
+        }
+
+        private RefCountedGate AcquireFileTaskGate(string taskId)
+        {
+            lock (this.fileTaskGatesLock)
+            {
+                if (!this.fileTaskGates.TryGetValue(taskId, out RefCountedGate? gate))
+                {
+                    gate = new RefCountedGate();
+                    this.fileTaskGates[taskId] = gate;
+                }
+
+                gate.RefCount++;
+                return gate;
+            }
+        }
+
+        private void ReleaseFileTaskGate(string taskId, RefCountedGate gate)
+        {
+            bool shouldDispose = false;
+            lock (this.fileTaskGatesLock)
+            {
+                if (--gate.RefCount == 0)
+                {
+                    this.fileTaskGates.Remove(taskId);
+                    shouldDispose = true;
+                }
             }
 
-            await Task.WhenAll(tasks);
+            if (shouldDispose)
+            {
+                gate.Semaphore.Dispose();
+            }
         }
         public async Task HandleProxyResponses(string type, List<ServerDatagram> responses)
         {
-            if (responses is null || responses.Count == 0 || !this.assemblyManager.TryGetPlugin<IProxyPlugin>(type, out var plugin) || plugin is null)
+            if (responses is null || responses.Count == 0 || !this.assemblyManager.TryGetPlugin<IProxyPlugin>(type, out var plugin))
             {
                 return;
             }
@@ -251,7 +330,7 @@ namespace Agent.Managers
             List<Task> tasks = new List<Task>();
             foreach (var response in responses)
             {
-                if (!this.assemblyManager.TryGetPlugin<IForwarderPlugin>(response.c2_profile, out var plugin) || plugin is null)
+                if (!this.assemblyManager.TryGetPlugin<IForwarderPlugin>(response.c2_profile, out var plugin))
                 {
                     continue;
                 }
@@ -281,8 +360,8 @@ namespace Agent.Managers
             List<Task> tasks = new List<Task>();
             foreach (var response in responses)
             {
-                if (!this.messageManager.TryGetJob(response.task_id, out ServerJob? job) || job is null
-                    || !this.assemblyManager.TryGetPlugin<IInteractivePlugin>(job.task.command, out var plugin) || plugin is null)
+                if (!this.messageManager.TryGetJob(response.task_id, out ServerJob? job)
+                    || !this.assemblyManager.TryGetPlugin<IInteractivePlugin>(job.task.command, out var plugin))
                 {
                     continue;
                 }

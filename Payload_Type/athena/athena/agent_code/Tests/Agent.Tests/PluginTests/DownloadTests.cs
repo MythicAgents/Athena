@@ -32,100 +32,6 @@ namespace Agent.Tests.PluginTests
         private static string ComputeSha256Hex(string filePath) => ComputeSha256Hex(File.ReadAllBytes(filePath));
 
         [TestMethod]
-        public async Task Execute_LocalFullPath_ReturnsDownloadMetadataWithFullPath()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string fullPath = Path.Combine(Path.GetTempPath(), $"athena_dl_{Guid.NewGuid():N}.txt");
-            Utilities.CreateTemporaryFileWithText(fullPath, 64 * 1024);
-
-            try
-            {
-                using var job = MakeDownloadJob(new Dictionary<string, string>
-                {
-                    ["host"] = Dns.GetHostName(),
-                    ["path"] = fullPath,
-                });
-
-                // Act
-                await plugin.Execute(job);
-                DownloadTaskResponse? response = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(response);
-                Assert.AreEqual("processed", response.status);
-                Assert.IsFalse(response.completed);
-                Assert.IsNotNull(response.download);
-                Assert.AreEqual(fullPath, response.download.full_path);
-                Assert.AreEqual(1, response.download.total_chunks);
-
-                using JsonDocument doc = JsonDocument.Parse(response.user_output);
-                JsonElement root = doc.RootElement;
-                Assert.AreEqual(fullPath, root.GetProperty("path").GetString());
-                Assert.AreEqual(Dns.GetHostName(), root.GetProperty("host").GetString());
-                Assert.AreEqual(1, root.GetProperty("total_chunks").GetInt32());
-                Assert.AreEqual(0, root.GetProperty("chunk_num").GetInt32());
-                Assert.AreEqual("started", root.GetProperty("status").GetString());
-                Assert.IsFalse(root.TryGetProperty("file_id", out _));
-            }
-            finally
-            {
-                // Release stream handle if still open
-                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "123", status = "failed" });
-                if (File.Exists(fullPath))
-                {
-                    File.Delete(fullPath);
-                }
-            }
-        }
-
-        [TestMethod]
-        public async Task Execute_RelativePath_ResolvesAgainstCurrentDirectory()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_dl_rel_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
-            string fileName = "relative_sample.txt";
-            string fullPath = Path.Combine(tempDir, fileName);
-            Utilities.CreateTemporaryFileWithText(fullPath, 16 * 1024);
-            string originalCwd = Directory.GetCurrentDirectory();
-
-            try
-            {
-                Directory.SetCurrentDirectory(tempDir);
-                using var job = MakeDownloadJob(new Dictionary<string, string>
-                {
-                    ["host"] = Dns.GetHostName(),
-                    ["path"] = fileName,
-                });
-
-                // Act
-                await plugin.Execute(job);
-                DownloadTaskResponse? response = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(response);
-                Assert.AreEqual("processed", response.status);
-                Assert.IsNotNull(response.download);
-                Assert.AreEqual(fileName, response.download.full_path);
-
-                using JsonDocument doc = JsonDocument.Parse(response.user_output);
-                Assert.AreEqual(fileName, doc.RootElement.GetProperty("path").GetString());
-                Assert.AreEqual("started", doc.RootElement.GetProperty("status").GetString());
-            }
-            finally
-            {
-                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "123", status = "failed" });
-                Directory.SetCurrentDirectory(originalCwd);
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
-            }
-        }
-
-        [TestMethod]
         public async Task MultiChunkDownload_ReassemblesExactFileBytesAndCompletesOnFinalChunk()
         {
             // Arrange
@@ -169,22 +75,24 @@ namespace Agent.Tests.PluginTests
                     Assert.AreEqual("file-abc", lastResponse.download.file_id);
                     Assert.IsFalse(string.IsNullOrEmpty(lastResponse.download.chunk_data));
 
-                    using JsonDocument progressDoc = JsonDocument.Parse(lastResponse.user_output);
-                    JsonElement progressRoot = progressDoc.RootElement;
-                    Assert.AreEqual("file-abc", progressRoot.GetProperty("file_id").GetString());
-                    Assert.AreEqual(chunkIndex, progressRoot.GetProperty("chunk_num").GetInt32());
-                    Assert.AreEqual(init.download.total_chunks, progressRoot.GetProperty("total_chunks").GetInt32());
-
                     reassembled.AddRange(Misc.Base64DecodeToByteArray(lastResponse.download.chunk_data));
 
                     if (chunkIndex < init.download.total_chunks)
                     {
                         Assert.IsFalse(lastResponse.completed);
-                        Assert.AreEqual("in_progress", progressRoot.GetProperty("status").GetString());
+                        Assert.AreEqual(string.Empty, lastResponse.user_output);
+                        StringAssert.Contains(lastResponse.status, "%");
                     }
                     else
                     {
+                        using JsonDocument progressDoc = JsonDocument.Parse(lastResponse.user_output);
+                        JsonElement progressRoot = progressDoc.RootElement;
+                        Assert.AreEqual("file-abc", progressRoot.GetProperty("file_id").GetString());
+                        Assert.AreEqual(chunkIndex, progressRoot.GetProperty("chunk_num").GetInt32());
+                        Assert.AreEqual(init.download.total_chunks, progressRoot.GetProperty("total_chunks").GetInt32());
                         Assert.AreEqual("completed", progressRoot.GetProperty("status").GetString());
+                        Assert.AreEqual((long)fileSize, progressRoot.GetProperty("bytes_read").GetInt64());
+                        Assert.AreEqual(ComputeSha256Hex(filePath).ToLowerInvariant(), progressRoot.GetProperty("sha256").GetString());
                     }
                 }
 
@@ -193,62 +101,6 @@ namespace Agent.Tests.PluginTests
                 Assert.IsTrue(lastResponse.completed);
                 Assert.AreEqual(fileSize, reassembled.Count);
                 Assert.AreEqual(ComputeSha256Hex(filePath), ComputeSha256Hex(reassembled.ToArray()));
-            }
-            finally
-            {
-                if (File.Exists(filePath))
-                {
-                    File.Delete(filePath);
-                }
-            }
-        }
-
-        [TestMethod]
-        public async Task SingleChunkDownload_ReassemblesExactFileBytesAndCompletes()
-        {
-            // Arrange
-            const int fileSize = 32 * 1024;
-            var (plugin, mm, _) = CreateHarness(chunkSize: fileSize);
-            string filePath = Path.Combine(Path.GetTempPath(), $"athena_dl_single_{Guid.NewGuid():N}.txt");
-            Utilities.CreateTemporaryFileWithText(filePath, fileSize);
-
-            try
-            {
-                using var job = MakeDownloadJob(new Dictionary<string, string>
-                {
-                    ["host"] = Dns.GetHostName(),
-                    ["path"] = filePath,
-                });
-
-                // Act
-                await plugin.Execute(job);
-                DownloadTaskResponse? init = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
-                Assert.IsNotNull(init?.download);
-                Assert.AreEqual(1, init.download.total_chunks);
-
-                await plugin.HandleNextMessage(new ServerTaskingResponse
-                {
-                    task_id = "123",
-                    file_id = "file-single",
-                    total_chunks = 1,
-                    chunk_num = 1,
-                    status = "success",
-                });
-
-                DownloadTaskResponse? chunk = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(chunk?.download);
-                Assert.IsTrue(chunk.completed);
-                byte[] decoded = Misc.Base64DecodeToByteArray(chunk.download.chunk_data);
-                Assert.AreEqual(fileSize, decoded.Length);
-                Assert.AreEqual(ComputeSha256Hex(filePath), ComputeSha256Hex(decoded));
-
-                using JsonDocument doc = JsonDocument.Parse(chunk.user_output);
-                Assert.AreEqual("file-single", doc.RootElement.GetProperty("file_id").GetString());
-                Assert.AreEqual("completed", doc.RootElement.GetProperty("status").GetString());
-                Assert.AreEqual(1, doc.RootElement.GetProperty("chunk_num").GetInt32());
-                Assert.AreEqual(1, doc.RootElement.GetProperty("total_chunks").GetInt32());
             }
             finally
             {
@@ -304,101 +156,6 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task HandleNextMessage_CancelledJob_ReportsCancelledAndReleasesFile()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string filePath = Path.Combine(Path.GetTempPath(), $"athena_dl_cancel_{Guid.NewGuid():N}.txt");
-            Utilities.CreateTemporaryFileWithText(filePath, 4096);
-
-            try
-            {
-                using var job = MakeDownloadJob(new Dictionary<string, string>
-                {
-                    ["host"] = Dns.GetHostName(),
-                    ["path"] = filePath,
-                });
-                await plugin.Execute(job);
-                job.cancellationtokensource.Cancel();
-
-                // Act
-                await plugin.HandleNextMessage(new ServerTaskingResponse
-                {
-                    task_id = "123",
-                    file_id = "file-cancel",
-                    status = "success",
-                });
-
-                TaskResponse? cancelResponse = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(cancelResponse);
-                Assert.AreEqual("error", cancelResponse.status);
-                Assert.IsTrue(cancelResponse.completed);
-                using JsonDocument doc = JsonDocument.Parse(cancelResponse.user_output);
-                Assert.AreEqual("cancelled", doc.RootElement.GetProperty("status").GetString());
-                Assert.AreEqual(filePath, doc.RootElement.GetProperty("path").GetString());
-                Assert.AreEqual(0, doc.RootElement.GetProperty("chunk_num").GetInt32());
-                Assert.AreEqual(1, doc.RootElement.GetProperty("total_chunks").GetInt32());
-            }
-            finally
-            {
-                if (File.Exists(filePath))
-                {
-                    File.Delete(filePath);
-                }
-            }
-        }
-
-        [TestMethod]
-        public async Task Execute_NonExistentFile_ReturnsError()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string missingPath = Path.Combine(Path.GetTempPath(), $"athena_missing_{Guid.NewGuid():N}.txt");
-            using var job = MakeDownloadJob(new Dictionary<string, string>
-            {
-                ["path"] = missingPath,
-            });
-
-            // Act
-            await plugin.Execute(job);
-            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-            // Assert
-            Assert.IsNotNull(response);
-            Assert.AreEqual("error", response.status);
-            Assert.IsTrue(response.completed);
-            using JsonDocument doc = JsonDocument.Parse(response.user_output);
-            StringAssert.Contains(doc.RootElement.GetProperty("error").GetString(), "File doesn't exist:");
-            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
-        }
-
-        [TestMethod]
-        public async Task HandleNextMessage_UnknownJobId_ReportsError()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-
-            // Act
-            await plugin.HandleNextMessage(new ServerTaskingResponse
-            {
-                task_id = "does-not-exist",
-                status = "success",
-            });
-
-            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-            // Assert
-            Assert.IsNotNull(response);
-            Assert.AreEqual("error", response.status);
-            Assert.IsTrue(response.completed);
-            using JsonDocument doc = JsonDocument.Parse(response.user_output);
-            Assert.AreEqual("Failed to get download job.", doc.RootElement.GetProperty("error").GetString());
-            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
-        }
-
-        [TestMethod]
         public void DownloadArgs_UncPathConstruction_CombinesHostPathAndOptionalFile()
         {
             if (!OperatingSystem.IsWindows())
@@ -433,6 +190,49 @@ namespace Agent.Tests.PluginTests
             Assert.IsFalse(valid2);
             Assert.AreEqual(@"\\fileserver.local\share\folder\missing.txt", pathWithFile.path);
             StringAssert.Contains(msg2, @"\\fileserver.local\share\folder\missing.txt");
+        }
+
+        [TestMethod]
+        public async Task CancellationToken_ImmediatelyClosesFileStreamBeforeNextServerMessage()
+        {
+            // Arrange
+            var (plugin, mm, _) = CreateHarness(chunkSize: 1024);
+            string filePath = Path.Combine(Path.GetTempPath(), $"athena_dl_lock_{Guid.NewGuid():N}.txt");
+            Utilities.CreateTemporaryFileWithText(filePath, 4096);
+
+            try
+            {
+                using var job = MakeDownloadJob(new Dictionary<string, string> { ["path"] = filePath }, taskId: "dl-kill");
+                await plugin.Execute(job);
+
+                // Act — cancel job without invoking HandleNextMessage first
+                job.cancellationtokensource.Cancel();
+
+                // Assert — file handle must already be released so exclusive open/delete succeeds immediately
+                File.Delete(filePath);
+                Assert.IsFalse(File.Exists(filePath));
+
+                // Subsequent HandleNextMessage still reports structured cancellation including file_id
+                await plugin.HandleNextMessage(new ServerTaskingResponse
+                {
+                    task_id = "dl-kill",
+                    file_id = "file-kill-1",
+                    status = "success",
+                });
+                TaskResponse? cancelResponse = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+                Assert.IsNotNull(cancelResponse);
+                Assert.IsTrue(cancelResponse.completed);
+                using JsonDocument doc = JsonDocument.Parse(cancelResponse.user_output);
+                Assert.AreEqual("cancelled", doc.RootElement.GetProperty("status").GetString());
+                Assert.AreEqual("file-kill-1", doc.RootElement.GetProperty("file_id").GetString());
+            }
+            finally
+            {
+                if (File.Exists(filePath))
+                {
+                    File.Delete(filePath);
+                }
+            }
         }
     }
 }

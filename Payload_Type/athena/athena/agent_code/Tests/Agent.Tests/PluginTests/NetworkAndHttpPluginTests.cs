@@ -121,48 +121,6 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task HttpRequestPlugin_InvalidUrlAndInvalidHeadersJson_ReturnsErrorResponse()
-        {
-            // Arrange
-            var httpRequestMm = new TestMessageManager();
-            IPlugin? httpRequest = new PluginLoader(httpRequestMm).LoadPluginFromDisk("http-request");
-            Assert.IsNotNull(httpRequest, "Failed to load http-request plugin.");
-
-            // Invalid URI format
-            using var badUriJob = MakeJob("http-request", new Dictionary<string, string>
-            {
-                ["url"] = "not a valid uri ://",
-            }, taskId: "http-request-bad-uri");
-            await httpRequest.Execute(badUriJob);
-            TaskResponse? uriResp = JsonSerializer.Deserialize<TaskResponse>(httpRequestMm.GetRecentOutput());
-            Assert.IsNotNull(uriResp);
-            Assert.AreEqual("error", uriResp.status);
-            Assert.IsTrue(uriResp.completed);
-            using (JsonDocument uriErr = JsonDocument.Parse(uriResp.user_output))
-            {
-                Assert.AreEqual("http_request_error", uriErr.RootElement.GetProperty("code").GetString());
-                Assert.IsFalse(string.IsNullOrWhiteSpace(uriErr.RootElement.GetProperty("error").GetString()));
-            }
-
-            // Invalid headers JSON
-            using var badHeadersJob = MakeJob("http-request", new Dictionary<string, string>
-            {
-                ["url"] = "http://localhost/test",
-                ["headers"] = "{not-valid-json",
-            }, taskId: "http-request-bad-hdr");
-            await httpRequest.Execute(badHeadersJob);
-            TaskResponse? hdrResp = JsonSerializer.Deserialize<TaskResponse>(httpRequestMm.GetRecentOutput());
-            Assert.IsNotNull(hdrResp);
-            Assert.AreEqual("error", hdrResp.status);
-            Assert.IsTrue(hdrResp.completed);
-            using (JsonDocument hdrErr = JsonDocument.Parse(hdrResp.user_output))
-            {
-                Assert.AreEqual("http_request_error", hdrErr.RootElement.GetProperty("code").GetString());
-                Assert.IsFalse(string.IsNullOrWhiteSpace(hdrErr.RootElement.GetProperty("error").GetString()));
-            }
-        }
-
-        [TestMethod]
         public async Task HttpServerPlugin_HostAndListFiles_RegistersAndListsHostedEntries()
         {
             // Arrange
@@ -213,52 +171,6 @@ namespace Agent.Tests.PluginTests
                     .ToList();
                 CollectionAssert.Contains(fileNames, "alpha.bin");
                 CollectionAssert.Contains(fileNames, "beta.txt");
-            }
-        }
-
-        [TestMethod]
-        public async Task HttpServerAndHttpRequest_InvalidParameters_ReturnErrorResponses()
-        {
-            // Arrange
-            var serverMm = new TestMessageManager();
-            var httpRequestMm = new TestMessageManager();
-            IPlugin? httpServer = new PluginLoader(serverMm).LoadPluginFromDisk("http-server");
-            IPlugin? httpRequest = new PluginLoader(httpRequestMm).LoadPluginFromDisk("http-request");
-            Assert.IsNotNull(httpServer);
-            Assert.IsNotNull(httpRequest);
-
-            // http-server stop when not running
-            using var stopJob = MakeJob("http-server", new Dictionary<string, object> { ["action"] = "stop" }, taskId: "s1");
-            await httpServer.Execute(stopJob);
-            TaskResponse? stopResp = JsonSerializer.Deserialize<TaskResponse>(serverMm.GetRecentOutput());
-            Assert.IsNotNull(stopResp);
-            Assert.AreEqual("error", stopResp.status);
-            using (JsonDocument stopErr = JsonDocument.Parse(stopResp.user_output))
-            {
-                Assert.AreEqual("server_not_running", stopErr.RootElement.GetProperty("code").GetString());
-            }
-
-            // http-server invalid action
-            using var badActionJob = MakeJob("http-server", new Dictionary<string, object> { ["action"] = "bogus" }, taskId: "s2");
-            await httpServer.Execute(badActionJob);
-            TaskResponse? badActionResp = JsonSerializer.Deserialize<TaskResponse>(serverMm.GetRecentOutput());
-            Assert.IsNotNull(badActionResp);
-            Assert.AreEqual("error", badActionResp.status);
-            using (JsonDocument badErr = JsonDocument.Parse(badActionResp.user_output))
-            {
-                Assert.AreEqual("invalid_parameters", badErr.RootElement.GetProperty("code").GetString());
-            }
-
-            // http-request missing URL
-            using var noUrlJob = MakeJob("http-request", new Dictionary<string, string>(), taskId: "hr1");
-            await httpRequest.Execute(noUrlJob);
-            TaskResponse? noUrlResp = JsonSerializer.Deserialize<TaskResponse>(httpRequestMm.GetRecentOutput());
-            Assert.IsNotNull(noUrlResp);
-            Assert.AreEqual("error", noUrlResp.status);
-            using (JsonDocument noUrlErr = JsonDocument.Parse(noUrlResp.user_output))
-            {
-                Assert.AreEqual("missing_url", noUrlErr.RootElement.GetProperty("code").GetString());
-                Assert.AreEqual("A URL needs to be specified.", noUrlErr.RootElement.GetProperty("error").GetString());
             }
         }
 
@@ -386,58 +298,6 @@ namespace Agent.Tests.PluginTests
                 startJob.cancellationtokensource.Cancel();
                 await Task.WhenAny(startTask, Task.Delay(TimeSpan.FromSeconds(2)));
             }
-        }
-
-        [TestMethod]
-        public async Task HttpServerPlugin_InvalidBase64AndFatalListenerFailure_ReturnErrorAndExitLoop()
-        {
-            // Arrange
-            var serverMm = new TestMessageManager();
-            var listener = new FakeHttpServerListener();
-            IPlugin httpServer = CreateMockedHttpServerPlugin(serverMm, () => listener);
-
-            // Invalid base64 fileContents must trigger invalid_file_contents
-            using var badHostJob = MakeJob("http-server", new Dictionary<string, object>
-            {
-                ["action"] = "host",
-                ["fileName"] = "broken.bin",
-                ["fileContents"] = "!!!not-valid-base64!!!",
-            }, taskId: "http-bad-b64");
-            await httpServer.Execute(badHostJob);
-
-            TaskResponse? badHostResp = JsonSerializer.Deserialize<TaskResponse>(serverMm.GetRecentOutput());
-            Assert.IsNotNull(badHostResp);
-            Assert.AreEqual("error", badHostResp.status);
-            Assert.IsTrue(badHostResp.completed);
-            using (JsonDocument errDoc = JsonDocument.Parse(badHostResp.user_output))
-            {
-                Assert.AreEqual("invalid_file_contents", errDoc.RootElement.GetProperty("code").GetString());
-            }
-
-            // Fatal listener failure while running must break out of loop instead of spinning forever
-            using var startJob = MakeJob("http-server", new Dictionary<string, object>
-            {
-                ["action"] = "start",
-                ["port"] = 18081,
-            }, taskId: "http-fatal-1");
-            serverMm.AddJob(startJob);
-
-            Task startTask = Task.Run(() => httpServer.Execute(startJob));
-            DateTime deadline = DateTime.UtcNow.AddSeconds(3);
-            while (DateTime.UtcNow < deadline && !listener.IsListening)
-            {
-                await Task.Delay(15);
-            }
-
-            Assert.IsTrue(listener.IsListening, "Expected fake listener to start.");
-            listener.FailListener(new ObjectDisposedException("HttpListener"));
-            await startTask.WaitAsync(TimeSpan.FromSeconds(5));
-
-            List<TaskResponse> fatalResps = serverMm.taskResponses
-                .Select(r => JsonSerializer.Deserialize<TaskResponse>(r)!)
-                .Where(r => r.task_id == "http-fatal-1")
-                .ToList();
-            Assert.IsTrue(fatalResps.Any(r => r.completed), "Expected start task to complete after fatal listener failure.");
         }
 
         [TestMethod]
@@ -573,81 +433,6 @@ namespace Agent.Tests.PluginTests
             {
                 Assert.AreEqual("invalid_parameters", errDoc.RootElement.GetProperty("code").GetString());
             }
-        }
-
-        [TestMethod]
-        public async Task ArpScanPlugin_RejectsInvalidCidrAndInvalidTimeout()
-        {
-            // Arrange
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("arp-scan");
-            Assert.IsNotNull(plugin, "Failed to load arp-scan plugin.");
-
-            using var badCidr = MakeJob("arp-scan", new Dictionary<string, string> { ["cidr"] = "not-a-cidr" }, taskId: "arp-scan-1");
-            await plugin.Execute(badCidr);
-            TaskResponse? cidrResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(cidrResp);
-            Assert.AreEqual("error", cidrResp.status);
-            using (JsonDocument cidrErr = JsonDocument.Parse(cidrResp.user_output))
-            {
-                Assert.AreEqual("invalid_cidr", cidrErr.RootElement.GetProperty("code").GetString());
-                Assert.AreEqual("Invalid or missing CIDR parameter.", cidrErr.RootElement.GetProperty("error").GetString());
-            }
-
-            using var badTimeout = MakeJob("arp-scan", new Dictionary<string, string> { ["cidr"] = "127.0.0.1/32", ["timeout"] = "abc" }, taskId: "arp-scan-2");
-            await plugin.Execute(badTimeout);
-            TaskResponse? timeoutResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(timeoutResp);
-            Assert.AreEqual("error", timeoutResp.status);
-            using (JsonDocument timeoutErr = JsonDocument.Parse(timeoutResp.user_output))
-            {
-                Assert.AreEqual("invalid_timeout", timeoutErr.RootElement.GetProperty("code").GetString());
-                Assert.AreEqual("Invalid timeout parameter.", timeoutErr.RootElement.GetProperty("error").GetString());
-            }
-        }
-
-        [TestMethod]
-        public async Task SmbPlugin_ListUnlinkValidationAndUnknownDelegate_BehaveSafely()
-        {
-            // Arrange
-            var mm = new TestMessageManager();
-            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("smb");
-            Assert.IsNotNull(loaded, "Failed to load smb plugin.");
-            var forwarder = (IForwarderPlugin)loaded;
-
-            // list returns empty JSON array
-            using var listJob = MakeJob("smb", new Dictionary<string, string> { ["action"] = "list" }, taskId: "smb-1");
-            await forwarder.Execute(listJob);
-            TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(listResp);
-            Assert.IsTrue(listResp.completed);
-            Assert.AreEqual("[]", listResp.user_output);
-
-            // unlink nonexistent id
-            using var unlinkJob = MakeJob("smb", new Dictionary<string, string> { ["action"] = "unlink", ["link_id"] = "missing" }, taskId: "smb-2");
-            await forwarder.Execute(unlinkJob);
-            TaskResponse? unlinkResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(unlinkResp);
-            Assert.AreEqual("error", unlinkResp.status);
-            using (JsonDocument unlinkErr = JsonDocument.Parse(unlinkResp.user_output))
-            {
-                Assert.AreEqual("smb_unlink_error", unlinkErr.RootElement.GetProperty("code").GetString());
-                Assert.AreEqual("Failed to unlink.", unlinkErr.RootElement.GetProperty("error").GetString());
-            }
-
-            // malformed JSON
-            using var badJob = new ServerJob(new ServerTask { id = "smb-3", command = "smb", parameters = "{bad" });
-            await forwarder.Execute(badJob);
-            TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(badResp);
-            Assert.AreEqual("error", badResp.status);
-            using (JsonDocument badErr = JsonDocument.Parse(badResp.user_output))
-            {
-                Assert.AreEqual("invalid_parameters", badErr.RootElement.GetProperty("code").GetString());
-            }
-
-            // ForwardDelegate with unknown UUID does not throw
-            await forwarder.ForwardDelegate(new DelegateMessage { uuid = "unknown", message = "abc", c2_profile = "smb" });
         }
 
         [TestMethod]

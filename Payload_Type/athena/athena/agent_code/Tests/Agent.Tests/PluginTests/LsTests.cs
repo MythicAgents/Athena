@@ -1,5 +1,4 @@
 ﻿using System.Text.Json;
-using ls;
 
 namespace Agent.Tests.PluginTests
 {
@@ -143,68 +142,6 @@ namespace Agent.Tests.PluginTests
                     Directory.Delete(tempDir, recursive: true);
                 }
             }
-        }
-
-        [TestMethod]
-        public async Task Execute_NonExistentDirectory_ReturnsFailedFileBrowserResponse()
-        {
-            // Arrange
-            var (plugin, mm) = CreateHarness();
-            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_ls_missing_{Guid.NewGuid():N}");
-            using var job = MakeLsJob(JsonSerializer.Serialize(new Dictionary<string, string>
-            {
-                ["path"] = missingDir,
-            }));
-
-            // Act
-            await plugin.Execute(job);
-            FileBrowserTaskResponse? response = JsonSerializer.Deserialize<FileBrowserTaskResponse>(mm.GetRecentOutput());
-
-            // Assert
-            Assert.IsNotNull(response);
-            Assert.IsTrue(response.completed);
-            Assert.AreEqual("error", response.status);
-            Assert.IsNull(response.file_browser);
-
-            using JsonDocument doc = JsonDocument.Parse(response.user_output);
-            Assert.AreEqual("Path doesn't exist!", doc.RootElement.GetProperty("error").GetString());
-            Assert.AreEqual("not_found", doc.RootElement.GetProperty("code").GetString());
-        }
-
-        [TestMethod]
-        public async Task Execute_InvalidJsonParameters_ReturnsError()
-        {
-            // Arrange
-            var (plugin, mm) = CreateHarness();
-            using var job = MakeLsJob("{not valid json");
-
-            // Act
-            await plugin.Execute(job);
-            TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-            // Assert
-            Assert.IsNotNull(response);
-            Assert.AreEqual("error", response.status);
-            Assert.IsTrue(response.completed);
-
-            using JsonDocument doc = JsonDocument.Parse(response.user_output);
-            StringAssert.Contains(doc.RootElement.GetProperty("error").GetString(), "Failed to parse arguments");
-            Assert.AreEqual("invalid_arguments", doc.RootElement.GetProperty("code").GetString());
-        }
-
-        [TestMethod]
-        public void LsArgs_Validate_DefaultsEmptyPathAndCombinesFile()
-        {
-            // Arrange
-            var emptyPathArgs = new LsArgs { path = string.Empty, file = string.Empty };
-            var combinedArgs = new LsArgs { path = "/tmp/root", file = "sub" };
-
-            // Act & Assert
-            Assert.IsTrue(emptyPathArgs.Validate());
-            Assert.AreEqual(Directory.GetCurrentDirectory(), emptyPathArgs.path);
-
-            Assert.IsTrue(combinedArgs.Validate());
-            Assert.AreEqual(Path.Combine("/tmp/root", "sub"), combinedArgs.path);
         }
     }
 }

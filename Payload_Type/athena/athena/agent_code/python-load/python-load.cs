@@ -29,25 +29,62 @@ namespace Agent
     {
     }
 
+    internal sealed class PythonUploadState : IDisposable
+    {
+        private bool _disposed;
+        public object SyncLock { get; } = new();
+        public ServerUploadJob Job { get; }
+        public MemoryStream? Buffer { get; private set; }
+        public CancellationTokenRegistration CancelRegistration { get; set; }
+
+        public PythonUploadState(ServerUploadJob job)
+        {
+            Job = job;
+            Buffer = new MemoryStream();
+        }
+
+        public void CloseBuffer()
+        {
+            lock (SyncLock)
+            {
+                Buffer?.Dispose();
+                Buffer = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (SyncLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                CancelRegistration.Dispose();
+                Buffer?.Dispose();
+                Buffer = null;
+            }
+        }
+    }
+
     public class Plugin : IFilePlugin
     {
         public string Name => "python-load";
-        private IMessageManager messageManager { get; set; }
-        private IPythonManager pythonManager { get; set; }
-        private IAgentConfig agentConfig { get; set; }
-        private ConcurrentDictionary<string, ServerUploadJob> uploadJobs { get; set; }
-        private ConcurrentDictionary<string, List<byte>> _streams { get; set; }
+        private readonly IMessageManager messageManager;
+        private readonly IPythonManager pythonManager;
+        private readonly IAgentConfig agentConfig;
+        private readonly ConcurrentDictionary<string, PythonUploadState> _jobs = new();
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
             this.messageManager = messageManager;
             this.pythonManager = pythonManager;
             this.agentConfig = config;
-            this.uploadJobs = new ConcurrentDictionary<string, ServerUploadJob>();
-            this._streams = new ConcurrentDictionary<string, List<byte>>();
         }
 
-        public async Task Execute(ServerJob job)
+        public Task Execute(ServerJob job)
         {
             PythonLoadArgs? pyArgs;
             try
@@ -57,29 +94,31 @@ namespace Agent
             catch (Exception e)
             {
                 messageManager.WriteError(job.task.id, $"Failed to parse args: {e.Message}", "invalid_arguments");
-                return;
+                return Task.CompletedTask;
             }
 
             if (pyArgs is null || string.IsNullOrEmpty(pyArgs.file))
             {
                 messageManager.WriteError(job.task.id, "Failed to parse args.", "invalid_arguments");
-                return;
+                return Task.CompletedTask;
             }
 
-            //Start Download
-            ServerUploadJob uploadJob = new ServerUploadJob(job, agentConfig.chunk_size);
-            uploadJob.file_id = pyArgs.file;
-            uploadJob.chunk_num = 1;
-            //Add job to our tracker
-            if (!uploadJobs.TryAdd(job.task.id, uploadJob))
+            var uploadJob = new ServerUploadJob(job, agentConfig.chunk_size)
             {
+                file_id = pyArgs.file,
+                chunk_num = 1,
+            };
+
+            var state = new PythonUploadState(uploadJob);
+            if (!_jobs.TryAdd(job.task.id, state))
+            {
+                state.Dispose();
                 messageManager.WriteError(job.task.id, "Failed to add job to tracker.", "tracker_error");
-                return;
+                return Task.CompletedTask;
             }
 
-            _streams[job.task.id] = new List<byte>();
+            state.CancelRegistration = uploadJob.cancellationtokensource.Token.Register(state.CloseBuffer);
 
-            //Officially kick off file upload with Mythic
             messageManager.AddTaskResponse(new UploadTaskResponse
             {
                 task_id = job.task.id,
@@ -90,104 +129,36 @@ namespace Agent
                     file_id = uploadJob.file_id,
                     full_path = string.Empty,
                 },
-                user_output = string.Empty
-            }.ToJson());
+                user_output = string.Empty,
+            });
+
+            return Task.CompletedTask;
         }
 
-        public async Task HandleNextMessage(ServerTaskingResponse response)
+        public Task HandleNextMessage(ServerTaskingResponse response)
         {
-            ServerUploadJob? uploadJob = this.GetJob(response.task_id);
-
-            //Did we get an upload job
-            if (uploadJob is null)
+            if (!_jobs.TryGetValue(response.task_id, out PythonUploadState? state))
             {
                 messageManager.WriteError(response.task_id, "Failed to get job", "job_not_found");
-                return;
+                return Task.CompletedTask;
             }
 
-            //Did user request cancellation of the job?
-            if (uploadJob.cancellationtokensource.IsCancellationRequested)
+            bool shouldCleanup;
+            UploadTaskResponse? ur;
+            byte[]? completedContents;
+
+            lock (state.SyncLock)
             {
-                this.CleanupUploadJob(response.task_id);
-                messageManager.WriteError(response.task_id, "Cancellation Requested", "cancelled");
-                return;
+                (ur, completedContents, shouldCleanup) = ProcessChunkLocked(state, response);
             }
 
-            //Update the chunks required for the upload
-            if (uploadJob.total_chunks == 0)
+            if (completedContents is not null)
             {
-                if (response.total_chunks == 0)
-                {
-                    this.CleanupUploadJob(response.task_id);
-                    messageManager.WriteError(response.task_id, "Failed to get number of chunks", "invalid_chunks");
-                    return;
-                }
-
-                uploadJob.total_chunks = response.total_chunks; //Set the number of chunks provided to us from the server
-            }
-
-            //Did we get chunk data?
-            if (String.IsNullOrEmpty(response.chunk_data)) //Handle our current chunk
-            {
-                this.CleanupUploadJob(response.task_id);
-                messageManager.WriteError(response.task_id, "No chunk data received.", "missing_chunk_data");
-                return;
-            }
-
-            byte[] decodedChunk;
-            try
-            {
-                decodedChunk = Convert.FromBase64String(response.chunk_data);
-            }
-            catch (FormatException ex)
-            {
-                this.CleanupUploadJob(response.task_id);
-                messageManager.WriteError(response.task_id, $"Failed to decode chunk data: {ex.Message}", "invalid_base64");
-                return;
-            }
-
-            //Write the chunk data to our stream
-            if (!this.HandleNextChunk(decodedChunk, response.task_id))
-            {
-                this.CleanupUploadJob(response.task_id);
-                messageManager.WriteError(response.task_id, "Failed to process message.", "chunk_processing_failed");
-                return;
-            }
-
-            //Increment chunk number for tracking
-            uploadJob.chunk_num++;
-
-            //Prepare response to Mythic
-            UploadTaskResponse ur = new UploadTaskResponse()
-            {
-                task_id = response.task_id,
-                status = $"Processed {uploadJob.chunk_num}/{uploadJob.total_chunks}",
-                upload = new UploadTaskResponseData
-                {
-                    chunk_num = uploadJob.chunk_num,
-                    file_id = uploadJob.file_id,
-                    chunk_size = uploadJob.chunk_size,
-                    full_path = uploadJob.path
-                }
-            };
-
-            //Check if we're done
-            if (response.chunk_num == uploadJob.total_chunks)
-            {
-                byte[] fContents = Array.Empty<byte>();
-                if (_streams.TryGetValue(response.task_id, out var buf))
-                {
-                    lock (buf)
-                    {
-                        fContents = buf.ToArray();
-                    }
-                }
-
                 bool loaded = false;
                 string? loadError = null;
                 try
                 {
-                    loaded = pythonManager.LoadPyLib(fContents);
+                    loaded = pythonManager.LoadPyLib(completedContents);
                     if (!loaded)
                     {
                         loadError = "Failed to load lib.";
@@ -200,62 +171,112 @@ namespace Agent
                 }
                 finally
                 {
-                    this.CleanupUploadJob(response.task_id);
+                    CleanupUploadJob(response.task_id);
                 }
 
                 string outputJson = JsonSerializer.Serialize(
                     new PythonLoadOutput
                     {
                         Loaded = loaded,
-                        FileId = uploadJob.file_id,
-                        Bytes = fContents.Length,
+                        FileId = state.Job.file_id ?? string.Empty,
+                        Bytes = completedContents.Length,
                         Error = loadError,
                     },
                     PythonLoadJsonContext.Default.PythonLoadOutput);
 
-                ur = new UploadTaskResponse()
+                ur = new UploadTaskResponse
                 {
                     task_id = response.task_id,
                     upload = new UploadTaskResponseData
                     {
-                        file_id = uploadJob.file_id,
-                        full_path = uploadJob.path,
+                        file_id = state.Job.file_id,
+                        full_path = state.Job.path,
                     },
                     user_output = outputJson,
                     status = loaded ? string.Empty : "error",
-                    completed = true
+                    completed = true,
                 };
             }
-
-            //Return response
-            messageManager.AddTaskResponse(ur.ToJson());
-        }
-
-        private bool HandleNextChunk(byte[] bytes, string task_id)
-        {
-            if (!_streams.TryGetValue(task_id, out var stream))
+            else if (shouldCleanup)
             {
-                return false;
+                CleanupUploadJob(response.task_id);
             }
 
-            lock (stream)
+            if (ur is not null)
             {
-                stream.AddRange(bytes);
+                messageManager.AddTaskResponse(ur);
             }
 
-            return true;
+            return Task.CompletedTask;
         }
 
-        private ServerUploadJob? GetJob(string task_id)
+        private (UploadTaskResponse? Response, byte[]? CompletedContents, bool ShouldCleanup) ProcessChunkLocked(
+            PythonUploadState state,
+            ServerTaskingResponse response)
         {
-            return this.uploadJobs.TryGetValue(task_id, out var job) ? job : null;
+            ServerUploadJob uploadJob = state.Job;
+
+            if (uploadJob.cancellationtokensource.IsCancellationRequested)
+            {
+                messageManager.WriteError(response.task_id, "Cancellation Requested", "cancelled");
+                return (null, null, true);
+            }
+
+            int totalChunks = uploadJob.total_chunks;
+            UploadChunkValidation validation = FileTransferHelper.ValidateUploadChunk(
+                response,
+                uploadJob.chunk_num,
+                ref totalChunks);
+            uploadJob.total_chunks = totalChunks;
+
+            if (validation.Status == UploadChunkStatus.Duplicate)
+            {
+                return (BuildNextChunkRequest(response.task_id, uploadJob, uploadJob.chunk_num - 1), null, false);
+            }
+
+            if (validation.Status == UploadChunkStatus.Error)
+            {
+                messageManager.WriteError(response.task_id, validation.ErrorMessage, validation.ErrorCode);
+                return (null, null, true);
+            }
+
+            state.Buffer!.Write(validation.Bytes, 0, validation.Bytes.Length);
+
+            int completedChunk = uploadJob.chunk_num;
+            uploadJob.chunk_num++;
+
+            if (completedChunk == uploadJob.total_chunks)
+            {
+                return (null, state.Buffer.ToArray(), true);
+            }
+
+            return (BuildNextChunkRequest(response.task_id, uploadJob, completedChunk), null, false);
+        }
+
+        private static UploadTaskResponse BuildNextChunkRequest(string taskId, ServerUploadJob uploadJob, int completedChunk)
+        {
+            return new UploadTaskResponse
+            {
+                task_id = taskId,
+                status = $"Processed {completedChunk}/{uploadJob.total_chunks}",
+                upload = new UploadTaskResponseData
+                {
+                    chunk_num = uploadJob.chunk_num,
+                    file_id = uploadJob.file_id,
+                    chunk_size = uploadJob.chunk_size,
+                    full_path = uploadJob.path,
+                },
+            };
         }
 
         private void CleanupUploadJob(string task_id)
         {
-            uploadJobs.TryRemove(task_id, out _);
-            _streams.TryRemove(task_id, out _);
-            this.messageManager.CompleteJob(task_id);
+            if (_jobs.TryRemove(task_id, out PythonUploadState? state))
+            {
+                state.Dispose();
+            }
+
+            messageManager.CompleteJob(task_id);
         }
     }
 }

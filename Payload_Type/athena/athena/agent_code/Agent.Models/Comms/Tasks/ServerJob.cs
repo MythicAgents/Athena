@@ -68,6 +68,7 @@ namespace Agent.Models
         public string path { get; set; }
         public string host { get; set; } = string.Empty;
         public long bytesRead { get; set; }
+        public long snapshotLength { get; set; }
 
         public ServerDownloadJob(ServerJob job, string path, int chunk_size)
         {

@@ -224,184 +224,147 @@ namespace Agent.Tests.AgentTests
         }
 
         [TestMethod]
-        public void WriteError_EmitsStructuredErrorJsonWithErrorStatus()
+        public void AddKeystroke_NewSessionUsesNewTaskIdAndIgnoresInvalidInputs()
         {
             // Arrange
-            var mm = new MessageManager(new TestLogger());
+            using var mm = new MessageManager();
 
-            // Act
-            mm.WriteError("err-1", "Access denied", "access_denied");
+            // Act: first session
+            mm.AddKeystroke("Editor", "kl-1", "abc");
+            List<string> firstDrain = mm.GetTaskResponses();
+
+            // Invalid inputs should be ignored without leaking state
+            mm.AddKeystroke("Editor", "", "ignored");
+            mm.AddKeystroke("Editor", "kl-2", "");
+            Assert.IsFalse(mm.HasResponses());
+
+            // Second session with null window title
+            mm.AddKeystroke(null!, "kl-2", "xyz");
+            List<string> secondDrain = mm.GetTaskResponses();
 
             // Assert
-            List<string> responses = mm.GetTaskResponses();
-            Assert.AreEqual(1, responses.Count);
-            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.AreEqual(1, firstDrain.Count);
+            KeyPressTaskResponse? r1 = JsonSerializer.Deserialize<KeyPressTaskResponse>(firstDrain[0]);
+            Assert.IsNotNull(r1);
+            Assert.AreEqual("kl-1", r1.task_id);
+            Assert.AreEqual("abc", r1.keylogs.Single().keystrokes);
+
+            Assert.AreEqual(1, secondDrain.Count);
+            KeyPressTaskResponse? r2 = JsonSerializer.Deserialize<KeyPressTaskResponse>(secondDrain[0]);
+            Assert.IsNotNull(r2);
+            Assert.AreEqual("kl-2", r2.task_id);
+            Assert.AreEqual(string.Empty, r2.keylogs.Single().window_title);
+            Assert.AreEqual("xyz", r2.keylogs.Single().keystrokes);
+        }
+
+        [TestMethod]
+        public void AddTaskResponse_CoalescingDoesNotMutateCallerInstance()
+        {
+            // Arrange
+            using var mm = new MessageManager();
+            var originalProcessResponse = new Dictionary<string, string> { ["k1"] = "v1" };
+            var first = new TaskResponse
+            {
+                task_id = "t-alias",
+                user_output = "part1",
+                completed = false,
+                status = "running",
+                process_response = originalProcessResponse,
+            };
+
+            // Act
+            mm.AddTaskResponse(first);
+            mm.AddTaskResponse(new TaskResponse
+            {
+                task_id = "t-alias",
+                user_output = "part2",
+                completed = true,
+                status = "completed",
+                process_response = new Dictionary<string, string> { ["k1"] = "v2", ["k2"] = "only2" },
+            });
+
+            // Assert caller object was not mutated
+            Assert.AreEqual("part1", first.user_output);
+            Assert.IsFalse(first.completed);
+            Assert.AreEqual("running", first.status);
+            Assert.AreEqual(1, originalProcessResponse.Count);
+            Assert.AreEqual("v1", originalProcessResponse["k1"]);
+
+            // Assert merged output is still intact
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(mm.GetTaskResponses().Single());
             Assert.IsNotNull(parsed);
-            Assert.AreEqual("error", parsed.status);
+            Assert.AreEqual($"part1{Environment.NewLine}part2", parsed.user_output);
             Assert.IsTrue(parsed.completed);
-
-            using JsonDocument doc = JsonDocument.Parse(parsed.user_output);
-            Assert.AreEqual("Access denied", doc.RootElement.GetProperty("error").GetString());
-            Assert.AreEqual("access_denied", doc.RootElement.GetProperty("code").GetString());
+            Assert.AreEqual($"v1{Environment.NewLine}v2", parsed.process_response["k1"]);
+            Assert.AreEqual("only2", parsed.process_response["k2"]);
         }
 
         [TestMethod]
-        public void CustomBrowserTaskResponse_SerializesExpectedMythicSchema()
+        public void WriteRawJson_PreservesFifoOrderAndIgnoresNullOrEmptyTaskId()
         {
             // Arrange
-            var response = new CustomBrowserTaskResponse
-            {
-                task_id = "cb-1",
-                completed = true,
-                user_output = "[]",
-                custom_browser = new CustomBrowserData
-                {
-                    BrowserName = "registry",
-                    Host = "HOST1",
-                    Entries = new List<CustomBrowserEntry>
-                    {
-                        new CustomBrowserEntry
-                        {
-                            FullPath = @"HKLM\SOFTWARE",
-                            DisplayPath = "SOFTWARE",
-                            Name = "SOFTWARE",
-                            IsFile = false,
-                            HasChildren = true,
-                        },
-                    },
-                },
-            };
-
-            // Act
-            string json = response.ToJson();
-
-            // Assert
-            using JsonDocument doc = JsonDocument.Parse(json);
-            JsonElement cb = doc.RootElement.GetProperty("custom_browser");
-            Assert.AreEqual("registry", cb.GetProperty("browser_name").GetString());
-            Assert.AreEqual("HOST1", cb.GetProperty("host").GetString());
-            Assert.AreEqual(1, cb.GetProperty("entries").GetArrayLength());
-            Assert.AreEqual(@"HKLM\SOFTWARE", cb.GetProperty("entries")[0].GetProperty("full_path").GetString());
-        }
-
-        [TestMethod]
-        public void CustomBrowserTaskResponse_NullCustomBrowser_OmitsPropertyFromJson()
-        {
-            // Arrange
-            var response = new CustomBrowserTaskResponse
-            {
-                task_id = "cb-null",
-                completed = true,
-                user_output = "[]",
-                custom_browser = null,
-            };
-
-            // Act
-            string json = response.ToJson();
-
-            // Assert
-            using JsonDocument doc = JsonDocument.Parse(json);
-            Assert.IsFalse(doc.RootElement.TryGetProperty("custom_browser", out _));
-        }
-
-        [TestMethod]
-        public void WriteRawJson_FlushesPriorBufferedTaskResponseInFifoOrder()
-        {
-            // Arrange
-            var mm = new MessageManager(new TestLogger());
+            using var mm = new MessageManager();
 
             // Act
             mm.Write("first", "fifo-1", completed: false);
             mm.WriteRawJson("fifo-1", "{\"step\":2}", completed: false);
             mm.Write("third", "fifo-1", completed: true);
 
+            mm.Write("ignored", "", completed: true);
+            mm.WriteLine("ignored", null!, completed: true);
+            mm.WriteRawJson("", "{\"ignored\":true}");
+            mm.WriteError(null!, "ignored");
+            mm.WriteComplete("");
+            mm.AddJob(new ServerJob(new ServerTask { id = "" }));
+
             // Assert
             List<string> responses = mm.GetTaskResponses();
             Assert.AreEqual(3, responses.Count);
-
-            TaskResponse? r1 = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
-            TaskResponse? r2 = JsonSerializer.Deserialize<TaskResponse>(responses[1]);
-            TaskResponse? r3 = JsonSerializer.Deserialize<TaskResponse>(responses[2]);
-
-            Assert.IsNotNull(r1);
-            Assert.IsNotNull(r2);
-            Assert.IsNotNull(r3);
-            Assert.AreEqual("first", r1.user_output);
-            Assert.IsFalse(r1.completed);
-            Assert.AreEqual("{\"step\":2}", r2.user_output);
-            Assert.IsFalse(r2.completed);
-            Assert.AreEqual("third", r3.user_output);
-            Assert.IsTrue(r3.completed);
+            Assert.AreEqual("first", JsonSerializer.Deserialize<TaskResponse>(responses[0])?.user_output);
+            Assert.AreEqual("{\"step\":2}", JsonSerializer.Deserialize<TaskResponse>(responses[1])?.user_output);
+            Assert.AreEqual("third", JsonSerializer.Deserialize<TaskResponse>(responses[2])?.user_output);
+            Assert.AreEqual(0, mm.GetJobs().Count);
         }
 
         [TestMethod]
-        public void WriteComplete_RemovesActiveJobImmediately()
+        public void CaptureStdOut_ConcurrentCallersAllowSingleWinner()
         {
             // Arrange
-            var mm = new MessageManager(new TestLogger());
-            mm.AddJob(new ServerJob(new ServerTask { id = "stream-1", command = "tail" }));
-            Assert.IsTrue(mm.TryGetJob("stream-1", out _));
+            using var mm = new MessageManager();
+            TextWriter originalOut = Console.Out;
+            const int threadCount = 8;
+            using var startGate = new ManualResetEventSlim(false);
+            int winners = 0;
 
-            // Act
-            mm.WriteComplete("stream-1");
+            try
+            {
+                // Act
+                Task[] tasks = Enumerable.Range(0, threadCount)
+                    .Select(i => Task.Run(() =>
+                    {
+                        startGate.Wait();
+                        if (mm.CaptureStdOut($"task-{i}"))
+                        {
+                            Interlocked.Increment(ref winners);
+                        }
+                    }))
+                    .ToArray();
 
-            // Assert (removed before GetTaskResponses is called)
-            Assert.IsFalse(mm.TryGetJob("stream-1", out _));
-            List<string> responses = mm.GetTaskResponses();
-            Assert.AreEqual(1, responses.Count);
-            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
-            Assert.IsNotNull(parsed);
-            Assert.IsTrue(parsed.completed);
-            Assert.AreEqual(string.Empty, parsed.user_output);
-        }
+                startGate.Set();
+                Task.WaitAll(tasks);
 
-        [TestMethod]
-        public void WriteNdJsonError_EmitsSingleLineErrorJsonAndRemovesActiveJob()
-        {
-            // Arrange
-            var mm = new MessageManager(new TestLogger());
-            mm.AddJob(new ServerJob(new ServerTask { id = "nd-err-1", command = "exec" }));
+                // Assert
+                Assert.AreEqual(1, winners);
+                Assert.IsTrue(mm.StdIsBusy());
 
-            // Act
-            mm.WriteRawNdJson("nd-err-1", "   ");
-            mm.WriteRawNdJson("nd-err-1", "{\"a\":1}\r\n{\"b\":2}");
-            mm.WriteNdJsonError("nd-err-1", "Pipe closed", "process_output_error", completed: true);
-
-            // Assert
-            Assert.IsFalse(mm.TryGetJob("nd-err-1", out _));
-            List<string> responses = mm.GetTaskResponses();
-            Assert.AreEqual(1, responses.Count);
-            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
-            Assert.IsNotNull(parsed);
-            Assert.IsTrue(parsed.completed);
-            Assert.AreEqual("error", parsed.status);
-
-            string[] lines = parsed.user_output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            Assert.AreEqual(2, lines.Length);
-            Assert.AreEqual("{\"a\":1} {\"b\":2}", lines[0]);
-
-            using JsonDocument errDoc = JsonDocument.Parse(lines[1]);
-            Assert.AreEqual("Pipe closed", errDoc.RootElement.GetProperty("error").GetString());
-            Assert.AreEqual("process_output_error", errDoc.RootElement.GetProperty("code").GetString());
-        }
-
-        [TestMethod]
-        public void NullOrEmptyTaskId_DoesNotThrowAcrossWriteAndJobMethods()
-        {
-            // Arrange
-            var mm = new MessageManager(new TestLogger());
-
-            // Act & Assert
-            mm.Write("ignored", null!, completed: true);
-            mm.Write("ignored", string.Empty, completed: false);
-            mm.WriteLine("ignored", null!, completed: true);
-            mm.WriteLine("ignored", string.Empty, completed: false);
-            mm.WriteComplete(null!);
-            mm.WriteRawNdJson(null!, "{\"ok\":true}", completed: true);
-            mm.WriteNdJsonError(null!, "err", "code", completed: true);
-            mm.CompleteJob(null!);
-            Assert.IsFalse(mm.TryGetJob(null!, out _));
-            Assert.IsFalse(mm.HasResponses());
+                mm.ReleaseStdOut();
+                Assert.IsFalse(mm.StdIsBusy());
+                Assert.AreSame(originalOut, Console.Out);
+            }
+            finally
+            {
+                mm.ReleaseStdOut();
+            }
         }
     }
 }

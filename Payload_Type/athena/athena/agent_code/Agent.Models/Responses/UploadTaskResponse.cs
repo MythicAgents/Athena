@@ -20,9 +20,13 @@ namespace Agent.Models
 
     public class UploadTaskResponseData
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int chunk_size { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int chunk_num { get; set; }
-        public string file_id { get; set; }
-        public string full_path { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? file_id { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? full_path { get; set; }
     }
 }

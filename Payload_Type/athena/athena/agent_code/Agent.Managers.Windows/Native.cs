@@ -1,9 +1,10 @@
 ﻿using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace Agent.Utilities
 {
-    public class Native
+    public partial class Native
     {
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -112,6 +113,37 @@ namespace Agent.Utilities
         public static extern bool DuplicateHandle(IntPtr hSourceProcessHandle,
            IntPtr hSourceHandle, IntPtr hTargetProcessHandle, ref IntPtr lpTargetHandle,
            uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwOptions);
+
+        [LibraryImport("kernel32.dll")]
+        internal static partial IntPtr GetCurrentProcess();
+
+        [LibraryImport("kernel32.dll", EntryPoint = "DuplicateHandle", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        [SupportedOSPlatform("windows")]
+        internal static partial bool DuplicateTokenHandle(
+            IntPtr hSourceProcessHandle,
+            SafeAccessTokenHandle hSourceHandle,
+            IntPtr hTargetProcessHandle,
+            out SafeAccessTokenHandle lpTargetHandle,
+            uint dwDesiredAccess,
+            [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
+            uint dwOptions);
+
+        [LibraryImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        [SupportedOSPlatform("windows")]
+        internal static partial bool GetTokenInformation(
+            SafeAccessTokenHandle tokenHandle,
+            uint tokenInformationClass,
+            IntPtr tokenInformation,
+            uint tokenInformationLength,
+            out uint returnLength);
+
+        [LibraryImport("advapi32.dll")]
+        internal static partial IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+        [LibraryImport("advapi32.dll")]
+        internal static partial IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
 
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern Boolean LogonUser(
@@ -342,6 +374,19 @@ namespace Agent.Utilities
             public IntPtr BasePriority;
             public UIntPtr UniqueProcessId;
             public IntPtr InheritedFromUniqueProcessId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct TOKEN_MANDATORY_LABEL
+        {
+            public SID_AND_ATTRIBUTES Label;
         }
     }
 }

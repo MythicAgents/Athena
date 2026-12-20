@@ -16,7 +16,13 @@ namespace Agent.Config
             IMessageManager messageManager = new MessageManager(logger);
             ISpawner spawner = new ProcessSpawner(messageManager, logger);
             ICryptoManager crypto = new AgentCrypto(agentConfig, logger);
+#pragma warning disable CA1416 // AthenaCore.csproj binds TokenManager to the target OS manager assembly.
             ITokenManager tokenManager = new TokenManager(logger);
+#pragma warning restore CA1416
+
+            IReadOnlyDictionary<string, PluginFactory>? bakedPluginFactories = BakedModules.HasGeneratedRegistry
+                ? BakedModules.CreatePluginFactories()
+                : null;
 
 #if INCLUDE_PYTHON
             IPythonManager pythonManager = new PythonManager();
@@ -27,7 +33,7 @@ namespace Agent.Config
                 tokenManager,
                 spawner,
                 pythonManager,
-                BakedModules.CreatePluginFactories());
+                bakedPluginFactories);
 #else
             var lazyPython = new LazyPythonManager();
             var assemblyManager = new AssemblyManager(
@@ -37,7 +43,7 @@ namespace Agent.Config
                 tokenManager,
                 spawner,
                 lazyPython,
-                BakedModules.CreatePluginFactories());
+                bakedPluginFactories);
             lazyPython.SetResolver(() => assemblyManager.TryCreateLoadedService<IPythonManager>());
 #endif
 

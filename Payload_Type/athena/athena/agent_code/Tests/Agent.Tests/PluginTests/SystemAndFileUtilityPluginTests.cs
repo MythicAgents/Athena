@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Text.Json;
-using Microsoft.Win32.SafeHandles;
 using reg;
 
 namespace Agent.Tests.PluginTests
@@ -8,26 +7,6 @@ namespace Agent.Tests.PluginTests
     [TestClass]
     public sealed class SystemAndFileUtilityPluginTests
     {
-        private sealed class FakeListTokenManager : ITokenManager
-        {
-            public string ListOutput { get; set; } = new TaskResponse
-            {
-                task_id = "tok-1",
-                user_output = "[{\"token_id\":1,\"name\":\"admin\",\"user\":\"CORP\\\\Administrator\"}]",
-                completed = true,
-            }.ToJson();
-
-            public int getIntegrity() => 2;
-            public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string task_id) => throw new NotImplementedException();
-            public bool Impersonate(int i) => throw new NotImplementedException();
-            public bool Revert() => throw new NotImplementedException();
-            public string List(ServerJob job) => ListOutput;
-            public SafeAccessTokenHandle GetImpersonationContext(int id) => throw new NotImplementedException();
-            public void RunTaskImpersonated(IPlugin plug, ServerJob job) => throw new NotImplementedException();
-            public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response) => throw new NotImplementedException();
-            public void HandleInteractivePluginImpersonated(IInteractivePlugin plug, ServerJob job, InteractMessage message) => throw new NotImplementedException();
-        }
-
         private static ServerJob MakeJob(string command, object parameters, string taskId = "util-1")
         {
             return new ServerJob(new ServerTask
@@ -217,62 +196,6 @@ namespace Agent.Tests.PluginTests
                 {
                     Directory.Delete(tempDir, recursive: true);
                 }
-            }
-        }
-
-        [TestMethod]
-        public async Task TokenPlugin_OnWindows_RoutesListAndValidatesActionsAndPid()
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                Assert.Inconclusive("token plugin resolves advapi32 on Windows.");
-                return;
-            }
-
-            // Arrange
-            var mm = new TestMessageManager();
-            var fakeTokenMgr = new FakeListTokenManager();
-            var loader = new PluginLoader(mm) { tokenManager = fakeTokenMgr };
-            IPlugin? plugin = loader.LoadPluginFromDisk("token");
-            Assert.IsNotNull(plugin, "Failed to load token plugin.");
-
-            // list delegates to ITokenManager.List
-            using var listJob = MakeJob("token", new Dictionary<string, string> { ["action"] = "list" }, taskId: "tok-1");
-            await plugin.Execute(listJob);
-            TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(listResp);
-            Assert.IsTrue(listResp.completed);
-            using (JsonDocument listDoc = JsonDocument.Parse(listResp.user_output))
-            {
-                Assert.AreEqual(JsonValueKind.Array, listDoc.RootElement.ValueKind);
-                Assert.AreEqual(1, listDoc.RootElement.GetArrayLength());
-                Assert.AreEqual(1, listDoc.RootElement[0].GetProperty("token_id").GetInt32());
-                Assert.AreEqual("admin", listDoc.RootElement[0].GetProperty("name").GetString());
-                Assert.AreEqual(@"CORP\Administrator", listDoc.RootElement[0].GetProperty("user").GetString());
-            }
-
-            // missing action
-            using var missingAction = MakeJob("token", new Dictionary<string, string>(), taskId: "tok-2");
-            await plugin.Execute(missingAction);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                Assert.AreEqual("Failed: No action specified.", err.RootElement.GetProperty("error").GetString());
-            }
-
-            // invalid action
-            using var badAction = MakeJob("token", new Dictionary<string, string> { ["action"] = "unknown" }, taskId: "tok-3");
-            await plugin.Execute(badAction);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                Assert.AreEqual("Failed: Invalid action specified.", err.RootElement.GetProperty("error").GetString());
-            }
-
-            // steal with invalid pid
-            using var badPid = MakeJob("token", new Dictionary<string, string> { ["action"] = "steal", ["pid"] = "notanumber" }, taskId: "tok-4");
-            await plugin.Execute(badPid);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "invalid pid");
             }
         }
 

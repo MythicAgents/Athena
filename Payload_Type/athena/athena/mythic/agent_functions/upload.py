@@ -42,10 +42,11 @@ class UploadArguments(TaskArguments):
                 cli_name="filename",
                 display_name="Upload filename",
                 type=ParameterType.String,
-                description="Provide the name of the file to upload",
+                default_value="",
+                description="(Optional) Destination filename; defaults to the uploaded file's original name",
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=True,
+                        required=False,
                         group_name="Default",
                         ui_position=2,
                     )
@@ -63,6 +64,21 @@ class UploadArguments(TaskArguments):
                         required=False,
                         group_name="Default",
                         ui_position=3,
+                    )
+                ],
+            ),
+            CommandParameter(
+                name="chunk_size",
+                cli_name="chunk_size",
+                display_name="Chunk Size",
+                type=ParameterType.Number,
+                default_value=0,
+                description="(Optional) Override chunk size in bytes for this upload (0 uses agent default).",
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        required=False,
+                        group_name="Default",
+                        ui_position=4,
                     )
                 ],
             ),
@@ -116,7 +132,8 @@ class UploadCommand(CommandBase):
         )
         original_file_name = await get_mythic_file_name(taskData.args.get_arg("file"))
         path = taskData.args.get_arg("path") or "."
-        filename = taskData.args.get_arg("filename") or original_file_name
+        filename = (taskData.args.get_arg("filename") or "").strip() or original_file_name
+        taskData.args.add_arg("filename", filename)
         host = (taskData.args.get_arg("host") or "").strip()
         if host:
             response.DisplayParams = f"Uploading {original_file_name} to {path} as {filename} on {host}"

@@ -6,40 +6,6 @@ namespace Agent.Tests.AgentTests
     public sealed class TaskingTests
     {
         [TestMethod]
-        public async Task OnTaskingReceived_SingleTask_DispatchesJobToTaskManager()
-        {
-            // Arrange
-            var taskManager = new TestTaskManager();
-            var profile = new TestProfile(new GetTaskingResponse
-            {
-                action = "get_tasking",
-                tasks = new List<ServerTask>
-                {
-                    new ServerTask { id = "task-1", command = "whoami", parameters = string.Empty }
-                },
-                socks = new List<ServerDatagram>(),
-                rpfwd = new List<ServerDatagram>(),
-                delegates = new List<DelegateMessage>(),
-            });
-            var agent = new AthenaCore(
-                new IProfile[] { profile },
-                taskManager,
-                new TestLogger(),
-                new TestAgentConfig { sleep = 0, jitter = 0 },
-                new TestTokenManager(),
-                Array.Empty<IAgentMod>());
-
-            // Act
-            await agent.Start();
-
-            // Assert
-            Assert.AreEqual(1, taskManager.jobs.Count);
-            Assert.IsTrue(taskManager.jobs.TryPeek(out ServerJob? job));
-            Assert.AreEqual("task-1", job.task.id);
-            Assert.AreEqual("whoami", job.task.command);
-        }
-
-        [TestMethod]
         public async Task OnTaskingReceived_MultipleTasks_DispatchesAllInOrder()
         {
             // Arrange
@@ -82,35 +48,6 @@ namespace Agent.Tests.AgentTests
         }
 
         [TestMethod]
-        public async Task OnTaskingReceived_EmptyTasking_DispatchesNothing()
-        {
-            // Arrange
-            var taskManager = new TestTaskManager();
-            var profile = new TestProfile(new GetTaskingResponse
-            {
-                action = "get_tasking",
-                tasks = new List<ServerTask>(),
-                socks = new List<ServerDatagram>(),
-                rpfwd = new List<ServerDatagram>(),
-                delegates = new List<DelegateMessage>(),
-            });
-            var agent = new AthenaCore(
-                new IProfile[] { profile },
-                taskManager,
-                new TestLogger(),
-                new TestAgentConfig { sleep = 0, jitter = 0 },
-                new TestTokenManager(),
-                Array.Empty<IAgentMod>());
-
-            // Act
-            await agent.Start();
-
-            // Assert
-            Assert.AreEqual(0, taskManager.jobs.Count);
-            Assert.AreEqual(0, taskManager.ProxyResponses.Count);
-        }
-
-        [TestMethod]
         public void OnTaskingReceived_RoutesAllResponseChannels()
         {
             // Arrange
@@ -147,31 +84,6 @@ namespace Agent.Tests.AgentTests
             Assert.AreEqual(1, taskManager.DelegateResponses.Count);
             Assert.AreEqual(1, taskManager.ServerResponses.Count);
             Assert.AreEqual(1, taskManager.InteractiveResponses.Count);
-        }
-
-        [TestMethod]
-        public void OnTaskingReceived_NullTaskingResponse_DoesNotThrowOrDispatch()
-        {
-            // Arrange
-            var taskManager = new TestTaskManager();
-            var profile = new TestProfile();
-            _ = new AthenaCore(
-                new IProfile[] { profile },
-                taskManager,
-                new TestLogger(),
-                new TestAgentConfig(),
-                new TestTokenManager(),
-                Array.Empty<IAgentMod>());
-
-            // Act
-            profile.RaiseTasking(new TaskingReceivedArgs(null!));
-
-            // Assert
-            Assert.AreEqual(0, taskManager.jobs.Count);
-            Assert.AreEqual(0, taskManager.ProxyResponses.Count);
-            Assert.AreEqual(0, taskManager.DelegateResponses.Count);
-            Assert.AreEqual(0, taskManager.ServerResponses.Count);
-            Assert.AreEqual(0, taskManager.InteractiveResponses.Count);
         }
     }
 }

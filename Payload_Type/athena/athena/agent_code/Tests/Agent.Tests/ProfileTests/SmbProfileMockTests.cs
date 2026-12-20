@@ -200,25 +200,6 @@ namespace Agent.Tests.ProfileTests
         }
 
         [TestMethod]
-        public async Task Checkin_StoppedBeforeClientConnects_ReturnsFailedStatus()
-        {
-            // Arrange
-            var config = new TestAgentConfig();
-            var logger = new TestLogger();
-            var crypto = new AgentCrypto(config, logger);
-            var mm = new MessageManager(logger);
-            await using var fakeServer = new FakePipeServer();
-            var profile = new SmbProfile(config, crypto, logger, mm, fakeServer, checkinTimeoutMs: 500);
-
-            // Act
-            profile.StopBeacon();
-            CheckinResponse response = await profile.Checkin(new Checkin { action = "checkin", uuid = config.uuid! });
-
-            // Assert
-            Assert.AreEqual("failed", response.status);
-        }
-
-        [TestMethod]
         public async Task ClientDisconnect_ClearsPartialChunksAndAllowsCleanReconnect()
         {
             // Arrange

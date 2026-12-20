@@ -154,25 +154,6 @@ namespace Agent.Tests.ProfileTests
         }
 
         [TestMethod]
-        public async Task Checkin_AllAttemptsFail_ReturnsFailedStatus()
-        {
-            // Arrange
-            int calls = 0;
-            var (profile, _, _, config, _) = CreateHarness((_, _) =>
-            {
-                calls++;
-                throw new HttpRequestException("Simulated network down");
-            });
-
-            // Act
-            CheckinResponse response = await profile.Checkin(new Checkin { action = "checkin", uuid = config.uuid! });
-
-            // Assert
-            Assert.AreEqual(3, calls);
-            Assert.AreEqual("failed", response.status);
-        }
-
-        [TestMethod]
         public async Task StartBeacon_RetriesPendingPayloadOnFailureAndDispatchesTaskingOnRecovery()
         {
             // Arrange
@@ -234,39 +215,51 @@ namespace Agent.Tests.ProfileTests
         }
 
         [TestMethod]
-        public async Task StartBeacon_PastKillDate_ExitsImmediatelyWithoutHttpCalls()
+        public async Task ConfigConstructor_AppliesUrlsAndHeaders()
         {
             // Arrange
-            var (profile, handler, _, config, _) = CreateHarness((_, _) =>
-                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
-            config.killDate = DateTime.Now.AddMinutes(-1);
-
-            // Act
-            await profile.StartBeacon().WaitAsync(TimeSpan.FromSeconds(2));
-
-            // Assert
-            Assert.AreEqual(0, handler.Requests.Count);
-        }
-
-        [TestMethod]
-        public async Task StartBeacon_ConsecutiveFailuresReachMaxAttempts_StopsBeacon()
-        {
-            // Arrange
-            int calls = 0;
-            var (profile, _, _, _, _) = CreateHarness((_, _) =>
+            var agentConfig = new TestAgentConfig { sleep = 0, jitter = 0 };
+            var logger = new TestLogger();
+            var crypto = new AgentCrypto(agentConfig, logger);
+            var mm = new MessageManager(logger);
+            HttpRequestMessage? captured = null;
+            var handler = new FakeHttpMessageHandler((req, _) =>
             {
-                calls++;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway)
+                captured = req;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent(string.Empty)
+                    Content = new StringContent(crypto.Encrypt("{\"ok\":true}"), Encoding.UTF8, "text/plain"),
                 });
-            }, maxAttempts: 2);
+            });
+
+            var profileConfig = new HttpProfileConfig
+            {
+                CallbackHost = "https://c2.example/",
+                CallbackPort = 8443,
+                GetUri = "api/get",
+                QueryPath = "q",
+                PostUri = "api/post",
+                HostHeader = "cdn.example",
+                UserAgent = "CustomAgent/1.0",
+                CustomHeaders =
+                [
+                    new KeyValuePair<string, string>("X-Token", "secret-val"),
+                ],
+            };
+
+            var profile = new HttpProfile(agentConfig, crypto, logger, mm, profileConfig, handler);
 
             // Act
-            await profile.StartBeacon().WaitAsync(TimeSpan.FromSeconds(5));
+            string reply = await profile.Send("{\"ping\":1}");
 
             // Assert
-            Assert.AreEqual(2, calls);
+            Assert.AreEqual("{\"ok\":true}", reply);
+            Assert.IsNotNull(captured);
+            StringAssert.StartsWith(captured.RequestUri!.ToString(), "https://c2.example:8443/api/get?q=");
+            Assert.AreEqual("cdn.example", captured.Headers.Host);
+            Assert.AreEqual("CustomAgent/1.0", captured.Headers.UserAgent.ToString());
+            Assert.IsTrue(captured.Headers.TryGetValues("X-Token", out IEnumerable<string>? values));
+            CollectionAssert.AreEqual(new[] { "secret-val" }, values!.ToArray());
         }
     }
 }

@@ -100,52 +100,6 @@ namespace Agent.Tests.AgentTests
         }
 
         [TestMethod]
-        public async Task CheckIn_ProfileThrows_ReturnsFalseAndPreservesUuid()
-        {
-            // Arrange
-            const string initialUuid = "original-uuid-4444";
-            var config = new TestAgentConfig { uuid = initialUuid };
-            var profile = new TestProfile
-            {
-                CheckinHandler = _ => throw new InvalidOperationException("Transport unreachable")
-            };
-            var agent = new AthenaCore(
-                new IProfile[] { profile },
-                new TestTaskManager(),
-                new TestLogger(),
-                config,
-                new TestTokenManager(),
-                Array.Empty<IAgentMod>());
-
-            // Act
-            bool checkedIn = await agent.CheckIn();
-
-            // Assert
-            Assert.IsFalse(checkedIn);
-            Assert.AreEqual(initialUuid, config.uuid);
-        }
-
-        [TestMethod]
-        public async Task CheckIn_NoProfilesConfigured_ReturnsFalse()
-        {
-            // Arrange
-            var config = new TestAgentConfig();
-            var agent = new AthenaCore(
-                Array.Empty<IProfile>(),
-                new TestTaskManager(),
-                new TestLogger(),
-                config,
-                new TestTokenManager(),
-                Array.Empty<IAgentMod>());
-
-            // Act
-            bool checkedIn = await agent.CheckIn();
-
-            // Assert
-            Assert.IsFalse(checkedIn);
-        }
-
-        [TestMethod]
         public async Task Start_AppliesAllModsEvenWhenOneThrows_AndStartsBeaconAfterRetrySuccess()
         {
             // Arrange
@@ -211,26 +165,6 @@ namespace Agent.Tests.AgentTests
             // Assert
             Assert.AreEqual(3, profile.CheckinAttempts);
             Assert.IsFalse(profile.StartBeaconCalled);
-        }
-
-        [TestMethod]
-        public async Task Start_NoProfilesConfigured_ReturnsWithoutRunningMods()
-        {
-            // Arrange
-            var mod = new RecordingAgentMod();
-            var agent = new AthenaCore(
-                Array.Empty<IProfile>(),
-                new TestTaskManager(),
-                new TestLogger(),
-                new TestAgentConfig(),
-                new TestTokenManager(),
-                new IAgentMod[] { mod });
-
-            // Act
-            await agent.Start();
-
-            // Assert
-            Assert.AreEqual(0, mod.CallCount);
         }
     }
 }

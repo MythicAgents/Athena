@@ -3,14 +3,6 @@ using Agent.Models;
 
 namespace Agent.Config
 {
-    internal delegate IPlugin BakedPluginFactory(
-        IMessageManager messageManager,
-        IAgentConfig config,
-        ILogger logger,
-        ITokenManager tokenManager,
-        ISpawner spawner,
-        IPythonManager pythonManager);
-
     /// <summary>
     /// Factories for profiles and command plugins compiled directly into the payload.
     /// Overwritten by builder.py during Mythic builds so baked-in modules are wired
@@ -27,8 +19,7 @@ namespace Agent.Config
             IMessageManager messageManager)
             => Array.Empty<IProfile>();
 
-        internal static IReadOnlyDictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>
-            CreatePluginFactories()
-            => new Dictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>();
+        internal static IReadOnlyDictionary<string, PluginFactory> CreatePluginFactories()
+            => new Dictionary<string, PluginFactory>();
     }
 }

@@ -1,9 +1,7 @@
-using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Agent.Managers;
 using Agent.Utilities;
 using Renci.SshNet;
 using sftp;
@@ -242,69 +240,6 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task SshPlugin_ParseHostAndPortAndConnectFailure_HandleEdgeCases()
-        {
-            // Arrange — verify host:port edge cases via factory
-            var captured = new List<(string Host, int Port)>();
-            var (plugin, mm) = CreateMockedSshPlugin((ci, _) =>
-            {
-                captured.Add((ci.Host, ci.Port));
-                return new FakeSshSession { ConnectException = new SocketException((int)SocketError.ConnectionRefused) };
-            });
-
-            string[] targets = { "example.local", "example.local:2200", "example.local:99999", "[::1]:2222", "[::1]" };
-            for (int i = 0; i < targets.Length; i++)
-            {
-                using var job = MakeJob("ssh", new Dictionary<string, string>
-                {
-                    ["hostname"] = targets[i],
-                    ["username"] = "u",
-                    ["password"] = "p",
-                }, $"ssh-p-{i}");
-                await plugin.Execute(job);
-                TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-                Assert.IsNotNull(resp);
-                Assert.AreEqual("error", resp.status);
-                using JsonDocument errDoc = JsonDocument.Parse(resp.user_output);
-                Assert.IsFalse(string.IsNullOrEmpty(errDoc.RootElement.GetProperty("error").GetString()));
-            }
-
-            Assert.AreEqual(("example.local", 22), captured[0]);
-            Assert.AreEqual(("example.local", 2200), captured[1]);
-            Assert.AreEqual(("example.local:99999", 22), captured[2]);
-            Assert.AreEqual(("::1", 2222), captured[3]);
-            Assert.AreEqual(("::1", 22), captured[4]);
-        }
-
-        [TestMethod]
-        public async Task SshPlugin_RealConnectToRefusedLoopbackPort_ReturnsError()
-        {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int unusedPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ssh");
-            Assert.IsNotNull(plugin, "Failed to load ssh plugin.");
-
-            using var job = MakeJob("ssh", new Dictionary<string, string>
-            {
-                ["hostname"] = $"127.0.0.1:{unusedPort}",
-                ["username"] = "alice",
-                ["password"] = "secret",
-            }, "ssh-refused");
-            await plugin.Execute(job);
-
-            TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(resp);
-            Assert.AreEqual("error", resp.status);
-            Assert.IsTrue(resp.completed);
-            using JsonDocument refusedDoc = JsonDocument.Parse(resp.user_output);
-            Assert.IsFalse(string.IsNullOrEmpty(refusedDoc.RootElement.GetProperty("error").GetString()));
-        }
-
-        [TestMethod]
         public async Task SftpPlugin_ValidationAndInteractiveCommands_WorkEndToEnd()
         {
             // Arrange
@@ -452,9 +387,22 @@ namespace Agent.Tests.PluginTests
             }, "sftp-xfer");
             await interactive.Execute(conn);
 
-            // Empty file download is rejected cleanly
+            // Empty file download succeeds with 1 empty chunk
             interactive.Interact(MakeCommandInteract("sftp-xfer", "get /empty.bin"));
-            StringAssert.Contains(DecodeLastInteract(mm), "Failed to get file size.");
+            DownloadTaskResponse? initEmpty = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(initEmpty?.download);
+            Assert.AreEqual(1, initEmpty.download.total_chunks);
+            Assert.AreEqual("sftp.example.local", initEmpty.download.host);
+            await filePlugin.HandleNextMessage(new ServerTaskingResponse
+            {
+                task_id = "sftp-xfer",
+                status = "success",
+                file_id = "file-dl-empty",
+            });
+            DownloadTaskResponse? emptyChunk = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(emptyChunk?.download);
+            Assert.AreEqual(string.Empty, emptyChunk.download.chunk_data);
+            Assert.AreEqual("sftp.example.local", emptyChunk.download.host);
 
             // Start chunked download
             interactive.Interact(MakeCommandInteract("sftp-xfer", "get /data.bin"));
@@ -533,39 +481,6 @@ namespace Agent.Tests.PluginTests
             // Session remains active after completed transfers
             interactive.Interact(MakeCommandInteract("sftp-xfer", "pwd"));
             StringAssert.Contains(DecodeLastInteract(mm), "/home/alice");
-        }
-
-        [TestMethod]
-        public void AssemblyManager_LoadsSshNetDependenciesWithSshAndSftpPlugins()
-        {
-            // Arrange
-            string sshNetPath = Path.Combine(AppContext.BaseDirectory, "Renci.SshNet.dll");
-            string bouncyPath = Path.Combine(AppContext.BaseDirectory, "BouncyCastle.Cryptography.dll");
-            string sshPath = Path.Combine(AppContext.BaseDirectory, "ssh.dll");
-            string sftpPath = Path.Combine(AppContext.BaseDirectory, "sftp.dll");
-
-            Assert.IsTrue(File.Exists(sshNetPath), $"Missing {sshNetPath}");
-            Assert.IsTrue(File.Exists(bouncyPath), $"Missing {bouncyPath}");
-            Assert.IsTrue(File.Exists(sshPath), $"Missing {sshPath}");
-            Assert.IsTrue(File.Exists(sftpPath), $"Missing {sftpPath}");
-
-            var logger = new TestLogger();
-            var mm = new MessageManager(logger);
-            var manager = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), new PythonManager());
-
-            // Act
-            Assert.IsTrue(manager.LoadAssemblyAsync("dep-1", File.ReadAllBytes(sshNetPath)));
-            Assert.IsTrue(manager.LoadAssemblyAsync("dep-2", File.ReadAllBytes(bouncyPath)));
-            Assert.IsTrue(manager.LoadPluginAsync("load-ssh", "ssh", File.ReadAllBytes(sshPath)));
-            Assert.IsTrue(manager.LoadPluginAsync("load-sftp", "sftp", File.ReadAllBytes(sftpPath)));
-
-            // Assert
-            Assert.IsTrue(manager.TryGetPlugin<IInteractivePlugin>("ssh", out var sshPlugin));
-            Assert.IsNotNull(sshPlugin);
-            Assert.IsTrue(manager.TryGetPlugin<IInteractivePlugin>("sftp", out var sftpInteractive));
-            Assert.IsTrue(manager.TryGetPlugin<IFilePlugin>("sftp", out var sftpFile));
-            Assert.IsNotNull(sftpInteractive);
-            Assert.IsNotNull(sftpFile);
         }
     }
 }

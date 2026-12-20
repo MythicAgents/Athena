@@ -142,7 +142,7 @@ namespace Agent
                     CursedJsonContext.Default.CursedCookiesOutput),
             };
 
-            this.messageManager.AddTaskResponse(dr.ToJson());
+            this.messageManager.AddTaskResponse(dr);
             return Task.CompletedTask;
         }
         public void Interact(InteractMessage message)

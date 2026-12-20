@@ -257,5 +257,42 @@ namespace Agent.Tests.PluginTests
                 }
             }
         }
+
+        [TestMethod]
+        public async Task CatPlugin_ReturnsExactFileContentsAndCompletes()
+        {
+            // Arrange
+            var (plugin, mm) = LoadPlugin("cat");
+            string tempFile = Path.GetTempFileName();
+            const string expectedContents = "I could not bring myself to fight my Father's brother, Poseidon, quaking with anger at you, still enraged";
+
+            try
+            {
+                File.WriteAllText(tempFile, expectedContents);
+                long expectedBytes = new FileInfo(tempFile).Length;
+                using var job = MakeJob("cat", new Dictionary<string, string> { ["path"] = tempFile });
+
+                // Act
+                await plugin.Execute(job);
+                TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+                // Assert
+                Assert.IsNotNull(response);
+                Assert.IsTrue(response.completed);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                JsonElement root = doc.RootElement;
+                Assert.AreEqual(tempFile, root.GetProperty("path").GetString());
+                Assert.AreEqual(expectedContents, root.GetProperty("content").GetString());
+                Assert.AreEqual(expectedBytes, root.GetProperty("bytes").GetInt64());
+            }
+            finally
+            {
+                if (File.Exists(tempFile))
+                {
+                    File.Delete(tempFile);
+                }
+            }
+        }
     }
 }

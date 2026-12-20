@@ -5,6 +5,7 @@ using Agent.Tests.TestClasses;
 using Agent.Utilities;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
 
@@ -16,8 +17,18 @@ namespace Agent.Tests.PluginTests
 
         public void Register(string name, IPlugin plugin) => _plugins[name] = plugin;
 
-        public bool LoadAssemblyAsync(string task_id, byte[] buf) => false;
-        public bool LoadPluginAsync(string task_id, string pluginName, byte[] buf) => false;
+        public bool LoadAssembly(byte[] buf, out string? error, out string? errorCode)
+        {
+            error = null;
+            errorCode = null;
+            return false;
+        }
+
+        public bool LoadPlugin(string pluginName, byte[] buf, out string? error)
+        {
+            error = null;
+            return false;
+        }
 
         public bool TryGetPlugin(string name, out IPlugin? plugin) => _plugins.TryGetValue(name, out plugin);
 
@@ -39,7 +50,7 @@ namespace Agent.Tests.PluginTests
             return plugin is not null;
         }
 
-        public bool TryGetPlugin<T>(string name, out T? plugin) where T : IPlugin
+        public bool TryGetPlugin<T>(string name, [NotNullWhen(true)] out T? plugin) where T : IPlugin
         {
             if (_plugins.TryGetValue(name, out var p) && p is T typed)
             {
@@ -83,30 +94,6 @@ namespace Agent.Tests.PluginTests
     [TestClass]
     public class ProxyMessageManagerTests
     {
-        [TestMethod]
-        public void ServerDatagram_Constructor_DoesNotEagerlyBase64Encode()
-        {
-            byte[] payload = Encoding.UTF8.GetBytes("hello world");
-            var dg = new ServerDatagram(42, payload, false);
-
-            Assert.AreEqual(string.Empty, dg.data);
-            CollectionAssert.AreEqual(payload, dg.bdata);
-        }
-
-        [TestMethod]
-        public void GetAgentResponseString_OmitsEmptyProxyArrays()
-        {
-            var mm = new MessageManager(new TestLogger());
-
-            string json = mm.GetAgentResponseString();
-            using JsonDocument doc = JsonDocument.Parse(json);
-
-            Assert.IsFalse(doc.RootElement.TryGetProperty("socks", out _));
-            Assert.IsFalse(doc.RootElement.TryGetProperty("rpfwd", out _));
-            Assert.IsFalse(doc.RootElement.TryGetProperty("delegates", out _));
-            Assert.IsFalse(doc.RootElement.TryGetProperty("interactive", out _));
-        }
-
         [TestMethod]
         public void DrainDatagrams_RespectsBudgetAndDefersExitUntilTail()
         {
@@ -221,6 +208,116 @@ namespace Agent.Tests.PluginTests
             CollectionAssert.AreEqual(
                 new[] { "1:first:False", "1:second:False", "1:third:True" },
                 recorder.RecordedOrder.ToArray());
+        }
+
+        [TestMethod]
+        public void DrainDatagrams_HeavyProducerDoesNotStarveOtherConnections()
+        {
+            // Arrange
+            using var mm = new MessageManager
+            {
+                MaxDrainBytes = 1024
+            };
+
+            byte[] conn1Initial = Enumerable.Repeat((byte)0x11, 2048).ToArray();
+            byte[] conn1Refill = Enumerable.Repeat((byte)0x12, 1024).ToArray();
+            byte[] conn2Payload = Enumerable.Repeat((byte)0x22, 2048).ToArray();
+            byte[] conn3Payload = Enumerable.Repeat((byte)0x33, 2048).ToArray();
+
+            mm.AddDatagram(DatagramSource.Socks5, 1, conn1Initial, exit: false);
+            mm.AddDatagram(DatagramSource.Socks5, 2, conn2Payload, exit: false);
+            mm.AddDatagram(DatagramSource.Socks5, 3, conn3Payload, exit: false);
+
+            // Act: drain 3 cycles while connection 1 keeps refilling after its turn
+            var servedIds = new List<int>();
+            var receivedByConn = new Dictionary<int, MemoryStream>
+            {
+                [1] = new MemoryStream(),
+                [2] = new MemoryStream(),
+                [3] = new MemoryStream(),
+            };
+
+            for (int cycle = 0; cycle < 3; cycle++)
+            {
+                GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+                Assert.IsNotNull(gt?.socks);
+                Assert.AreEqual(1, gt.socks.Count);
+
+                ServerDatagram dg = gt.socks[0];
+                servedIds.Add(dg.server_id);
+                byte[] bytes = Convert.FromBase64String(dg.data);
+                receivedByConn[dg.server_id].Write(bytes, 0, bytes.Length);
+
+                if (cycle == 0)
+                {
+                    // Refill connection 1 after its partial drain to exercise offset compaction too
+                    mm.AddDatagram(DatagramSource.Socks5, 1, conn1Refill, exit: true);
+                }
+            }
+
+            // Assert strict round-robin: 1, then 2, then 3 (no starvation)
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, servedIds);
+
+            // Drain remaining data and verify full byte-for-byte integrity for connection 1
+            while (mm.HasResponses())
+            {
+                GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+                if (gt?.socks is null)
+                {
+                    continue;
+                }
+
+                foreach (ServerDatagram dg in gt.socks)
+                {
+                    byte[] bytes = Convert.FromBase64String(dg.data);
+                    receivedByConn[dg.server_id].Write(bytes, 0, bytes.Length);
+                }
+            }
+
+            byte[] expectedConn1 = conn1Initial.Concat(conn1Refill).ToArray();
+            CollectionAssert.AreEqual(expectedConn1, receivedByConn[1].ToArray());
+            CollectionAssert.AreEqual(conn2Payload, receivedByConn[2].ToArray());
+            CollectionAssert.AreEqual(conn3Payload, receivedByConn[3].ToArray());
+        }
+
+        [TestMethod]
+        public void ProxyLimits_RejectNonPositiveValues()
+        {
+            using var mm = new MessageManager();
+
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => mm.MaxDrainBytes = 0);
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => mm.MaxDrainBytes = -1);
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => mm.MaxBufferedBytesPerConnection = 0);
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => mm.MaxTotalBufferedBytes = 0);
+        }
+
+        [TestMethod]
+        public async Task AddDatagram_EmptyNonExitPreservedForOpenAnnouncement_AndDisposeReleasesBackpressure()
+        {
+            using var mm = new MessageManager
+            {
+                MaxBufferedBytesPerConnection = 1024,
+                MaxDrainBytes = 1024,
+            };
+
+            // Rportfwd relies on empty non-exit datagrams to announce newly accepted connections.
+            mm.AddDatagram(DatagramSource.RPortFwd, 5, ReadOnlySpan<byte>.Empty, exit: false);
+            Assert.IsTrue(mm.HasResponses());
+            GetTasking? opened = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+            Assert.IsNotNull(opened?.rpfwd);
+            Assert.AreEqual(1, opened.rpfwd.Count);
+            Assert.AreEqual(5, opened.rpfwd[0].server_id);
+            Assert.AreEqual(string.Empty, opened.rpfwd[0].data);
+            Assert.IsFalse(opened.rpfwd[0].exit);
+
+            mm.AddDatagram(DatagramSource.Socks5, 5, new byte[1024], exit: false);
+            Task backpressureWait = mm.WaitForBackpressureAsync(DatagramSource.Socks5, 5, CancellationToken.None).AsTask();
+            Assert.IsFalse(backpressureWait.IsCompleted);
+
+            mm.Dispose();
+
+            await backpressureWait.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.IsFalse(mm.HasResponses());
         }
     }
 }

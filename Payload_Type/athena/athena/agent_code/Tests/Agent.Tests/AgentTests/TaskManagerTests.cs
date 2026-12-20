@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Agent.Managers;
 using Agent.Utilities;
@@ -13,27 +14,33 @@ namespace Agent.Tests.AgentTests
             private readonly Dictionary<string, IPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
 
             public bool LoadPluginResult { get; set; } = true;
+            public string? LoadPluginError { get; set; }
             public bool LoadAssemblyResult { get; set; } = true;
+            public string? LoadAssemblyError { get; set; }
+            public string? LoadAssemblyErrorCode { get; set; }
             public string? LastLoadedPluginName { get; private set; }
             public byte[]? LastLoadedPluginBytes { get; private set; }
             public byte[]? LastLoadedAssemblyBytes { get; private set; }
 
             public void Register(string name, IPlugin plugin) => _plugins[name] = plugin;
 
-            public bool LoadAssemblyAsync(string task_id, byte[] buf)
+            public bool LoadAssembly(byte[] buf, out string? error, out string? errorCode)
             {
                 LastLoadedAssemblyBytes = buf;
+                error = LoadAssemblyError;
+                errorCode = LoadAssemblyErrorCode;
                 return LoadAssemblyResult;
             }
 
-            public bool LoadPluginAsync(string task_id, string pluginName, byte[] buf)
+            public bool LoadPlugin(string pluginName, byte[] buf, out string? error)
             {
                 LastLoadedPluginName = pluginName;
                 LastLoadedPluginBytes = buf;
+                error = LoadPluginError;
                 return LoadPluginResult;
             }
 
-            public bool TryGetPlugin<T>(string name, out T? plugin) where T : IPlugin
+            public bool TryGetPlugin<T>(string name, [NotNullWhen(true)] out T? plugin) where T : IPlugin
             {
                 if (_plugins.TryGetValue(name, out IPlugin? found) && found is T typed)
                 {
@@ -53,14 +60,14 @@ namespace Agent.Tests.AgentTests
             public List<(IInteractivePlugin Plugin, ServerJob Job, InteractMessage Message)> ImpersonatedInteractiveHandles { get; } = new();
             public bool ThrowOnImpersonated { get; set; }
 
-            public int getIntegrity() => 2;
-            public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string task_id) => throw new NotImplementedException();
-            public bool Impersonate(int i) => throw new NotImplementedException();
-            public bool Revert() => throw new NotImplementedException();
+            public int GetIntegrity() => 2;
+            public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string taskId) => throw new NotImplementedException();
+            public bool RemoveToken(int tokenId) => false;
             public string List(ServerJob job) => throw new NotImplementedException();
-            public SafeAccessTokenHandle GetImpersonationContext(int id) => throw new NotImplementedException();
+            public SafeAccessTokenHandle GetImpersonationContext(int tokenId) => throw new NotImplementedException();
+            public void Dispose() { }
 
-            public void RunTaskImpersonated(IPlugin plug, ServerJob job)
+            public Task RunTaskImpersonatedAsync(IPlugin plug, ServerJob job)
             {
                 if (ThrowOnImpersonated)
                 {
@@ -68,9 +75,10 @@ namespace Agent.Tests.AgentTests
                 }
 
                 ImpersonatedRuns.Add((plug, job));
+                return Task.CompletedTask;
             }
 
-            public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
+            public Task HandleFilePluginImpersonatedAsync(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
             {
                 if (ThrowOnImpersonated)
                 {
@@ -78,6 +86,7 @@ namespace Agent.Tests.AgentTests
                 }
 
                 ImpersonatedFileHandles.Add((plug, job, response));
+                return Task.CompletedTask;
             }
 
             public void HandleInteractivePluginImpersonated(IInteractivePlugin plug, ServerJob job, InteractMessage message)
@@ -252,68 +261,6 @@ namespace Agent.Tests.AgentTests
         }
 
         [TestMethod]
-        [DataRow("", "Error loading plugin")]
-        [DataRow("{\"command\":\"cat\",\"asm\":\"\"}", "Invalid load parameters.")]
-        [DataRow("{\"command\":\"cat\",\"asm\":\"!!!not-base64!!!\"}", "Empty or invalid plugin payload.")]
-        public async Task StartTaskAsync_LoadPluginInvalidParameters_EmitsErrorAndCompletesJob(string parameters, string expectedSubstring)
-        {
-            // Arrange
-            var mm = new MessageManager(new TestLogger());
-            var asm = new FakeAssemblyManager();
-            var tm = new TaskManager(new TestLogger(), asm, mm, new FakeTokenManager());
-            var job = new ServerJob(new ServerTask { id = "load-bad", command = "load", parameters = parameters });
-
-            // Act
-            await tm.StartTaskAsync(job);
-
-            // Assert
-            Assert.IsFalse(mm.TryGetJob("load-bad", out _));
-            List<string> responses = mm.GetTaskResponses();
-            Assert.AreEqual(1, responses.Count);
-            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
-            Assert.IsNotNull(parsed);
-            Assert.AreEqual("error", parsed.status);
-            Assert.IsTrue(parsed.completed);
-            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
-            StringAssert.Contains(errDoc.RootElement.GetProperty("error").GetString(), expectedSubstring);
-        }
-
-        [TestMethod]
-        public async Task StartTaskAsync_DuplicatePluginLoad_EmitsSingleLoadErrorResponseWithSpecificReason()
-        {
-            // Arrange
-            var logger = new TestLogger();
-            var mm = new MessageManager(logger);
-            var asm = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), new PythonManager());
-            var tm = new TaskManager(logger, asm, mm, new FakeTokenManager());
-            byte[] catBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cat.dll"));
-            string loadParams = JsonSerializer.Serialize(new LoadCommand
-            {
-                command = "cat",
-                asm = Misc.Base64Encode(catBytes),
-            });
-
-            // Act
-            await tm.StartTaskAsync(new ServerJob(new ServerTask { id = "load-cat-1", command = "load", parameters = loadParams }));
-            _ = mm.GetTaskResponses();
-            await tm.StartTaskAsync(new ServerJob(new ServerTask { id = "load-cat-2", command = "load", parameters = loadParams }));
-
-            // Assert
-            Assert.IsFalse(mm.TryGetJob("load-cat-2", out _));
-            List<string> responses = mm.GetTaskResponses();
-            Assert.AreEqual(1, responses.Count);
-            LoadTaskResponse? parsed = JsonSerializer.Deserialize<LoadTaskResponse>(responses[0]);
-            Assert.IsNotNull(parsed);
-            Assert.AreEqual("error", parsed.status);
-            Assert.IsTrue(parsed.completed);
-            Assert.AreEqual(0, parsed.commands.Count);
-            using JsonDocument outputDoc = JsonDocument.Parse(parsed.user_output);
-            Assert.AreEqual("cat", outputDoc.RootElement.GetProperty("command").GetString());
-            Assert.IsFalse(outputDoc.RootElement.GetProperty("loaded").GetBoolean());
-            Assert.AreEqual("Plugin already loaded.", outputDoc.RootElement.GetProperty("error").GetString());
-        }
-
-        [TestMethod]
         public async Task StartTaskAsync_LoadAssembly_DecodesPayloadAndCompletesJob()
         {
             // Arrange
@@ -335,35 +282,52 @@ namespace Agent.Tests.AgentTests
             // Assert
             CollectionAssert.AreEqual(payload, asm.LastLoadedAssemblyBytes);
             Assert.IsFalse(mm.TryGetJob("la-1", out _));
+
+            List<string> responses = mm.GetTaskResponses();
+            Assert.AreEqual(1, responses.Count);
+            TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual("la-1", parsed.task_id);
+            Assert.IsTrue(parsed.completed);
+            using JsonDocument doc = JsonDocument.Parse(parsed.user_output);
+            Assert.IsTrue(doc.RootElement.GetProperty("loaded").GetBoolean());
         }
 
         [TestMethod]
-        public async Task StartTaskAsync_LoadAssemblyInvalidPayload_EmitsError()
+        public async Task StartTaskAsync_LoadAssemblyFailure_EmitsErrorResponseWithCode()
         {
             // Arrange
             var mm = new MessageManager(new TestLogger());
-            var asm = new FakeAssemblyManager();
+            var asm = new FakeAssemblyManager
+            {
+                LoadAssemblyResult = false,
+                LoadAssemblyError = "Incompatible assembly",
+                LoadAssemblyErrorCode = "incompatible_assembly",
+            };
             var tm = new TaskManager(new TestLogger(), asm, mm, new FakeTokenManager());
+            byte[] payload = { 0xDE, 0xAD, 0xBE, 0xEF };
+
             var job = new ServerJob(new ServerTask
             {
-                id = "la-bad",
+                id = "la-fail",
                 command = "load-assembly",
-                parameters = JsonSerializer.Serialize(new LoadCommand { asm = "not_valid_base64@@@" }),
+                parameters = JsonSerializer.Serialize(new LoadCommand { asm = Misc.Base64Encode(payload) }),
             });
 
             // Act
             await tm.StartTaskAsync(job);
 
             // Assert
+            Assert.IsFalse(mm.TryGetJob("la-fail", out _));
             List<string> responses = mm.GetTaskResponses();
             Assert.AreEqual(1, responses.Count);
             TaskResponse? parsed = JsonSerializer.Deserialize<TaskResponse>(responses[0]);
             Assert.IsNotNull(parsed);
             Assert.AreEqual("error", parsed.status);
             Assert.IsTrue(parsed.completed);
-            using JsonDocument errDoc = JsonDocument.Parse(parsed.user_output);
-            Assert.AreEqual("Empty or invalid assembly payload.", errDoc.RootElement.GetProperty("error").GetString());
-            Assert.AreEqual("invalid_payload", errDoc.RootElement.GetProperty("code").GetString());
+            using JsonDocument doc = JsonDocument.Parse(parsed.user_output);
+            Assert.AreEqual("Incompatible assembly", doc.RootElement.GetProperty("error").GetString());
+            Assert.AreEqual("incompatible_assembly", doc.RootElement.GetProperty("code").GetString());
         }
 
         [TestMethod]
@@ -534,6 +498,62 @@ namespace Agent.Tests.AgentTests
             Assert.AreEqual("ZGlyZWN0", directMessages[0].data);
             Assert.AreEqual(1, tokenManager.ImpersonatedInteractiveHandles.Count);
             Assert.AreEqual("aW1w", tokenManager.ImpersonatedInteractiveHandles[0].Message.data);
+        }
+
+        [TestMethod]
+        public async Task HandleServerResponses_SerializesSameTaskIdInOrderWithoutOverlap()
+        {
+            // Arrange
+            var mm = new MessageManager(new TestLogger());
+            var asm = new FakeAssemblyManager();
+            int inFlight = 0;
+            int maxConcurrent = 0;
+            var processedOrder = new List<int>();
+            var orderLock = new object();
+
+            var filePlugin = new FakeFilePlugin("upload", async r =>
+            {
+                int current = Interlocked.Increment(ref inFlight);
+                lock (orderLock)
+                {
+                    if (current > maxConcurrent)
+                    {
+                        maxConcurrent = current;
+                    }
+                }
+
+                await Task.Delay(15);
+                lock (orderLock)
+                {
+                    processedOrder.Add(r.chunk_num);
+                }
+
+                Interlocked.Decrement(ref inFlight);
+            });
+
+            asm.Register("upload", filePlugin);
+            var tm = new TaskManager(new TestLogger(), asm, mm, new FakeTokenManager());
+            mm.AddJob(new ServerJob(new ServerTask { id = "ul-serial", command = "upload", token = 0 }));
+
+            var batch = new List<ServerTaskingResponse>
+            {
+                new ServerTaskingResponse { task_id = "ul-serial", chunk_num = 1, status = "success" },
+                new ServerTaskingResponse { task_id = "ul-serial", chunk_num = 2, status = "success" },
+                new ServerTaskingResponse { task_id = "ul-serial", chunk_num = 3, status = "success" },
+            };
+
+            // Act — invoke both batched and overlapping calls for the same task_id
+            Task call1 = tm.HandleServerResponses(batch);
+            Task call2 = tm.HandleServerResponses(new List<ServerTaskingResponse>
+            {
+                new ServerTaskingResponse { task_id = "ul-serial", chunk_num = 4, status = "success" },
+            });
+            await Task.WhenAll(call1, call2);
+
+            // Assert
+            Assert.AreEqual(1, maxConcurrent, "Responses for the same task_id must never overlap.");
+            Assert.AreEqual(4, processedOrder.Count);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, processedOrder.Take(3).ToArray());
         }
     }
 }

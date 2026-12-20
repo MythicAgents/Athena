@@ -1,6 +1,6 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
-using System.Text.Json.Serialization.Metadata;
+using System.Diagnostics.CodeAnalysis;
 using Agent.Utilities;
 
 namespace Agent
@@ -142,11 +142,7 @@ namespace Agent
             public void AddInteractMessage(InteractMessage im) => _inner.AddInteractMessage(im);
             public void AddDatagram(DatagramSource source, ServerDatagram dg) => _inner.AddDatagram(source, dg);
             public void Write(string? output, string task_id, bool completed, string status) => _inner.Write(output, task_id, completed, status);
-            public void Write(string? output, string task_id, bool completed) => _inner.Write(output, task_id, completed);
-            public void WriteLine(string? output, string task_id, bool completed, string status) => _inner.WriteLine(output, task_id, completed, status);
-            public void WriteLine(string? output, string task_id, bool completed) => _inner.WriteLine(output, task_id, completed);
             public void WriteRawJson(string task_id, string json, bool completed = true, string status = "") => _inner.WriteRawJson(task_id, json, completed, status);
-            public void WriteJson<T>(string task_id, T payload, JsonTypeInfo<T> typeInfo, bool completed = true, string status = "") => _inner.WriteJson(task_id, payload, typeInfo, completed, status);
 
             public void WriteRawNdJson(string task_id, string jsonLine, bool completed = false, string status = "")
             {
@@ -154,24 +150,11 @@ namespace Agent
                 _inner.WriteRawNdJson(task_id, jsonLine, completed, status);
             }
 
-            public void WriteNdJson<T>(string task_id, T record, JsonTypeInfo<T> typeInfo, bool completed = false, string status = "")
-            {
-                _hasStreamed = true;
-                _inner.WriteNdJson(task_id, record, typeInfo, completed, status);
-            }
-
-            public void WriteComplete(string task_id, string status = "") => _inner.WriteComplete(task_id, status);
-
             public void WriteError(string task_id, string error, string? code = null, bool completed = true)
             {
                 if (_hasStreamed)
                 {
-                    _inner.WriteNdJson(
-                        task_id,
-                        new ErrorOutput { Error = error ?? string.Empty, Code = code },
-                        StructuredOutputJsonContext.Default.ErrorOutput,
-                        completed: completed,
-                        status: "error");
+                    _inner.WriteNdJsonError(task_id, error, code, completed);
                     return;
                 }
 
@@ -181,7 +164,7 @@ namespace Agent
             public void AddKeystroke(string window_title, string task_id, string key) => _inner.AddKeystroke(window_title, task_id, key);
             public void AddJob(ServerJob job) => _inner.AddJob(job);
             public Dictionary<string, ServerJob> GetJobs() => _inner.GetJobs();
-            public bool TryGetJob(string task_id, out ServerJob job) => _inner.TryGetJob(task_id, out job);
+            public bool TryGetJob(string task_id, [NotNullWhen(true)] out ServerJob? job) => _inner.TryGetJob(task_id, out job);
             public void CompleteJob(string task_id) => _inner.CompleteJob(task_id);
             public string GetAgentResponseString() => _inner.GetAgentResponseString();
             public bool HasResponses() => _inner.HasResponses();

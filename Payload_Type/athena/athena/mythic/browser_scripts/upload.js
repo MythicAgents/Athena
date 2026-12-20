@@ -55,7 +55,8 @@ function(task, responses){
     if(latest.path !== undefined){
         let hostSuffix = latest.host ? ` on ${latest.host}` : "";
         let sizeSuffix = latest.bytes_written !== undefined ? ` (${formatBytes(latest.bytes_written)})` : "";
-        return {"plaintext": `Uploaded ${latest.path}${hostSuffix}${sizeSuffix}`};
+        let hashSuffix = latest.sha256 ? ` [sha256: ${latest.sha256}]` : "";
+        return {"plaintext": `Uploaded ${latest.path}${hostSuffix}${sizeSuffix}${hashSuffix}`};
     }
 
     return {"plaintext": responses.join("").trim()};

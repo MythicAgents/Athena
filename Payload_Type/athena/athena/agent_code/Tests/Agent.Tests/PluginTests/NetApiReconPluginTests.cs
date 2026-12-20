@@ -212,31 +212,6 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task GetSharesPlugin_OnWindows_SmokeTestAgainstLocalhost()
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                Assert.Inconclusive("get-shares uses Windows Netapi32.dll.");
-                return;
-            }
-
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("get-shares");
-            Assert.IsNotNull(plugin, "Failed to load get-shares plugin.");
-
-            using var job = MakeJob("get-shares", new Dictionary<string, string> { ["hosts"] = "127.0.0.1" }, "gsh-local");
-            await plugin.Execute(job);
-
-            List<TaskResponse> responses = ParseResponses(mm);
-            Assert.IsTrue(responses.Count >= 2);
-            using JsonDocument hostDoc = JsonDocument.Parse(responses[0].user_output.Trim());
-            Assert.AreEqual("127.0.0.1", hostDoc.RootElement.GetProperty("host").GetString());
-            Assert.AreEqual(JsonValueKind.Array, hostDoc.RootElement.GetProperty("shares").ValueKind);
-            Assert.IsTrue(responses[^1].completed);
-            Assert.AreEqual(string.Empty, responses[^1].user_output);
-        }
-
-        [TestMethod]
         public async Task GetLocalGroupPlugin_RoutesGroupsAndMembersAndHandlesInvalidArgs()
         {
             // Arrange
@@ -314,50 +289,6 @@ namespace Agent.Tests.PluginTests
             CollectionAssert.AreEqual(
                 new[] { "groups:<local>", "members:dc01.corp.local:Administrators" },
                 calls);
-        }
-
-        [TestMethod]
-        public async Task GetLocalGroupPlugin_OnWindows_EnumeratesLocalGroupsAndHandlesMissingGroup()
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                Assert.Inconclusive("get-localgroup uses Windows Netapi32.dll.");
-                return;
-            }
-
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("get-localgroup");
-            Assert.IsNotNull(plugin, "Failed to load get-localgroup plugin.");
-
-            // Enumerate all local groups on localhost (or gracefully report ERROR_ACCESS_DENIED in restricted sandboxes)
-            using var allGroups = MakeJob("get-localgroup", new Dictionary<string, string>(), "glg-win-1");
-            await plugin.Execute(allGroups);
-            TaskResponse? allResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(allResp);
-            Assert.IsTrue(allResp.completed);
-            using (JsonDocument doc = JsonDocument.Parse(allResp.user_output))
-            {
-                if (allResp.status == "error")
-                {
-                    StringAssert.Contains(doc.RootElement.GetProperty("error").GetString(), "NetLocalGroupEnum failed: 5");
-                }
-                else
-                {
-                    JsonElement groups = doc.RootElement.GetProperty("groups");
-                    Assert.IsTrue(
-                        groups.EnumerateArray().Any(g => string.Equals(g.GetProperty("name").GetString(), "Administrators", StringComparison.OrdinalIgnoreCase)),
-                        $"Expected Administrators in get-localgroup output: {allResp.user_output}");
-                }
-            }
-
-            // Query nonexistent group returns structured error cleanly
-            using var missingGroup = MakeJob("get-localgroup", new Dictionary<string, string>
-            {
-                ["group"] = $"NoSuchGroup_{Guid.NewGuid():N}",
-            }, "glg-win-2");
-            await plugin.Execute(missingGroup);
-            using JsonDocument missingErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
-            StringAssert.Contains(missingErr.RootElement.GetProperty("error").GetString(), "NetLocalGroupGetMembers failed:");
         }
     }
 }

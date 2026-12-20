@@ -1,5 +1,5 @@
 ﻿using System.Collections.Concurrent;
-using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agent.Interfaces;
@@ -23,6 +23,10 @@ namespace Agent
         [JsonPropertyName("bytes_written")]
         public long BytesWritten { get; set; }
 
+        [JsonPropertyName("sha256")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Sha256 { get; set; }
+
         [JsonPropertyName("uploaded")]
         public bool Uploaded { get; set; }
     }
@@ -33,21 +37,123 @@ namespace Agent
     {
     }
 
-    internal sealed class UploadJobState
+    internal sealed class UploadJobState : IDisposable
     {
-        public string Host { get; init; } = string.Empty;
+        private bool _disposed;
+        public object SyncLock { get; } = new();
+        public ServerUploadJob Job { get; }
+        public string Host { get; }
+        public string TempPath { get; }
+        public FileStream? Stream { get; private set; }
         public long BytesWritten { get; set; }
+        public IncrementalHash Hasher { get; } = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        public CancellationTokenRegistration CancelRegistration { get; set; }
+
+        public UploadJobState(ServerUploadJob job, string host)
+        {
+            Job = job;
+            Host = host;
+            string directory = Path.GetDirectoryName(job.path) ?? Directory.GetCurrentDirectory();
+            TempPath = Path.Combine(directory, $".athena_ul_{Guid.NewGuid():N}.tmp");
+        }
+
+        public bool EnsureStreamOpen(out string error)
+        {
+            error = string.Empty;
+            if (Stream is not null)
+            {
+                return true;
+            }
+
+            try
+            {
+                Stream = new FileStream(TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = e.Message;
+                return false;
+            }
+        }
+
+        public bool TryFinalizeToDestination(out string error)
+        {
+            error = string.Empty;
+            try
+            {
+                if (Stream is not null)
+                {
+                    Stream.Flush(flushToDisk: true);
+                    Stream.Dispose();
+                    Stream = null;
+                }
+
+                File.Move(TempPath, Job.path, overwrite: true);
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = e.Message;
+                DeleteTempFileBestEffort();
+                return false;
+            }
+        }
+
+        public void AbortAndCleanupTempFile()
+        {
+            lock (SyncLock)
+            {
+                CloseAndDeleteTempLocked(deleteTempFile: true);
+            }
+        }
+
+        public void Dispose(bool deleteTempFile)
+        {
+            lock (SyncLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                CancelRegistration.Dispose();
+                Hasher.Dispose();
+                CloseAndDeleteTempLocked(deleteTempFile);
+            }
+        }
+
+        public void Dispose() => Dispose(deleteTempFile: true);
+
+        private void CloseAndDeleteTempLocked(bool deleteTempFile)
+        {
+            Stream?.Dispose();
+            Stream = null;
+            if (deleteTempFile)
+            {
+                DeleteTempFileBestEffort();
+            }
+        }
+
+        private void DeleteTempFileBestEffort()
+        {
+            try
+            {
+                File.Delete(TempPath);
+            }
+            catch
+            {
+            }
+        }
     }
 
     public class Plugin : IFilePlugin
     {
         public string Name => "upload";
-        private const int StatusBarWidth = 50;
         private readonly IMessageManager _messageManager;
         private readonly IAgentConfig _config;
-        private readonly ConcurrentDictionary<string, ServerUploadJob> _uploadJobs = new();
-        private readonly ConcurrentDictionary<string, UploadJobState> _jobStates = new();
-        private readonly ConcurrentDictionary<string, FileStream> _streams = new();
+        private readonly ConcurrentDictionary<string, UploadJobState> _jobs = new();
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
@@ -68,22 +174,26 @@ namespace Agent
                 return Task.CompletedTask;
             }
 
-            string message = string.Empty;
-            if (args is null || !args.Validate(out message))
+            if (args is null)
             {
-                string errorText = string.IsNullOrEmpty(message) ? "Invalid parameters" : message;
-                string code = errorText.StartsWith("Directory doesn't exist", StringComparison.OrdinalIgnoreCase)
-                    ? "not_found"
-                    : "invalid_arguments";
-                _messageManager.WriteError(job.task.id, errorText, code);
+                _messageManager.WriteError(job.task.id, "Invalid parameters", "invalid_arguments");
                 return Task.CompletedTask;
             }
 
-            string resolvedHost = PathHelper.IsRemoteWindowsHost(args.host)
-                ? args.host.Trim().TrimStart('\\')
-                : (string.IsNullOrWhiteSpace(args.host) ? Dns.GetHostName() : args.host.Trim());
+            if (!args.Validate(out string message, out string errorCode))
+            {
+                _messageManager.WriteError(job.task.id, message, errorCode);
+                return Task.CompletedTask;
+            }
 
-            var uploadJob = new ServerUploadJob(job, _config.chunk_size)
+            if (string.IsNullOrWhiteSpace(args.file))
+            {
+                _messageManager.WriteError(job.task.id, "Missing file parameter.", "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
+            int effectiveChunkSize = args.chunk_size > 0 ? args.chunk_size : _config.chunk_size;
+            var uploadJob = new ServerUploadJob(job, effectiveChunkSize)
             {
                 path = args.path,
                 file_id = args.file,
@@ -91,31 +201,16 @@ namespace Agent
                 chunk_num = 1,
             };
 
-            if (!_uploadJobs.TryAdd(job.task.id, uploadJob))
+            var state = new UploadJobState(uploadJob, args.host);
+            if (!_jobs.TryAdd(job.task.id, state))
             {
+                state.Dispose(deleteTempFile: true);
                 _messageManager.WriteError(job.task.id, "Failed to add job to tracker", "upload_error");
                 return Task.CompletedTask;
             }
 
-            _jobStates[job.task.id] = new UploadJobState { Host = resolvedHost };
-
-            try
-            {
-                var stream = new FileStream(uploadJob.path, FileMode.Create, FileAccess.Write);
-                if (!_streams.TryAdd(job.task.id, stream))
-                {
-                    stream.Dispose();
-                    _messageManager.WriteError(job.task.id, "Failed to register upload stream.", "upload_error");
-                    CompleteUploadJob(job.task.id);
-                    return Task.CompletedTask;
-                }
-            }
-            catch (Exception e)
-            {
-                _messageManager.WriteError(job.task.id, e.Message, "upload_error");
-                CompleteUploadJob(job.task.id);
-                return Task.CompletedTask;
-            }
+            // Close and remove any staged temp file immediately when cancelled.
+            state.CancelRegistration = uploadJob.cancellationtokensource.Token.Register(state.AbortAndCleanupTempFile);
 
             _messageManager.AddTaskResponse(new UploadTaskResponse
             {
@@ -134,136 +229,141 @@ namespace Agent
 
         public Task HandleNextMessage(ServerTaskingResponse response)
         {
-            ServerUploadJob? uploadJob = GetJob(response.task_id);
-            if (uploadJob is null)
+            if (!_jobs.TryGetValue(response.task_id, out UploadJobState? state))
             {
                 _messageManager.WriteError(response.task_id, "Failed to get job", "not_found");
                 return Task.CompletedTask;
             }
 
-            if (uploadJob.cancellationtokensource.IsCancellationRequested)
+            bool shouldCompleteJob;
+            bool deleteTempFile;
+            UploadTaskResponse? uploadResponse;
+
+            lock (state.SyncLock)
             {
-                _messageManager.WriteError(response.task_id, "Cancellation Requested", "cancelled");
-                CompleteUploadJob(response.task_id);
-                return Task.CompletedTask;
+                (uploadResponse, shouldCompleteJob, deleteTempFile) = ProcessNextMessageLocked(state, response);
             }
 
-            if (uploadJob.total_chunks == 0)
+            if (shouldCompleteJob)
             {
-                if (response.total_chunks == 0)
-                {
-                    _messageManager.WriteError(response.task_id, "Failed to get number of chunks", "upload_error");
-                    CompleteUploadJob(response.task_id);
-                    return Task.CompletedTask;
-                }
-
-                uploadJob.total_chunks = response.total_chunks;
+                CompleteUploadJob(response.task_id, deleteTempFile);
             }
 
-            if (string.IsNullOrEmpty(response.chunk_data))
+            if (uploadResponse is not null)
             {
-                _messageManager.WriteError(response.task_id, "chunk data was empty.", "upload_error");
-                CompleteUploadJob(response.task_id);
-                return Task.CompletedTask;
+                _messageManager.AddTaskResponse(uploadResponse);
             }
 
-            byte[] chunkBytes;
-            try
-            {
-                chunkBytes = Convert.FromBase64String(response.chunk_data);
-            }
-            catch (FormatException e)
-            {
-                _messageManager.WriteError(response.task_id, $"Failed to decode chunk data: {e.Message}", "invalid_base64");
-                CompleteUploadJob(response.task_id);
-                return Task.CompletedTask;
-            }
-
-            if (!TryWriteChunk(chunkBytes, response.task_id, out string writeError))
-            {
-                _messageManager.WriteError(response.task_id, writeError, "upload_error");
-                CompleteUploadJob(response.task_id);
-                return Task.CompletedTask;
-            }
-
-            UploadJobState state = _jobStates.GetOrAdd(response.task_id, _ => new UploadJobState { Host = Dns.GetHostName() });
-            state.BytesWritten += chunkBytes.Length;
-
-            uploadJob.chunk_num++;
-
-            UploadTaskResponse ur;
-            if (response.chunk_num == uploadJob.total_chunks)
-            {
-                string completionJson = JsonSerializer.Serialize(
-                    new UploadOutput
-                    {
-                        Path = uploadJob.path,
-                        Host = state.Host,
-                        FileId = uploadJob.file_id ?? string.Empty,
-                        BytesWritten = state.BytesWritten,
-                        Uploaded = true,
-                    },
-                    UploadOutputJsonContext.Default.UploadOutput);
-
-                ur = new UploadTaskResponse
-                {
-                    task_id = response.task_id,
-                    user_output = completionJson,
-                    upload = new UploadTaskResponseData
-                    {
-                        file_id = uploadJob.file_id,
-                        full_path = uploadJob.path,
-                    },
-                    completed = true,
-                };
-                CompleteUploadJob(response.task_id);
-            }
-            else
-            {
-                ur = new UploadTaskResponse
-                {
-                    task_id = response.task_id,
-                    status = GetStatusBar(uploadJob.chunk_num, uploadJob.total_chunks),
-                    upload = new UploadTaskResponseData
-                    {
-                        chunk_num = uploadJob.chunk_num,
-                        file_id = uploadJob.file_id,
-                        chunk_size = uploadJob.chunk_size,
-                        full_path = uploadJob.path,
-                    },
-                };
-            }
-
-            _messageManager.AddTaskResponse(ur);
             return Task.CompletedTask;
         }
 
-        private void CompleteUploadJob(string task_id)
+        private (UploadTaskResponse? Response, bool CompleteJob, bool DeleteTempFile) ProcessNextMessageLocked(
+            UploadJobState state,
+            ServerTaskingResponse response)
         {
-            _uploadJobs.TryRemove(task_id, out _);
-            _jobStates.TryRemove(task_id, out _);
+            ServerUploadJob uploadJob = state.Job;
 
-            if (_streams.TryRemove(task_id, out FileStream? stream) && stream is not null)
+            if (uploadJob.cancellationtokensource.IsCancellationRequested)
             {
-                stream.Dispose();
+                _messageManager.WriteError(response.task_id, "Cancellation Requested", "cancelled");
+                return (null, true, true);
             }
 
-            _messageManager.CompleteJob(task_id);
+            int totalChunks = uploadJob.total_chunks;
+            UploadChunkValidation validation = FileTransferHelper.ValidateUploadChunk(
+                response,
+                uploadJob.chunk_num,
+                ref totalChunks);
+            uploadJob.total_chunks = totalChunks;
+
+            if (validation.Status == UploadChunkStatus.Duplicate)
+            {
+                return (BuildNextChunkRequest(response.task_id, uploadJob), false, true);
+            }
+
+            if (validation.Status == UploadChunkStatus.Error)
+            {
+                _messageManager.WriteError(response.task_id, validation.ErrorMessage, validation.ErrorCode);
+                return (null, true, true);
+            }
+
+            if (!TryWriteChunkLocked(state, validation.Bytes, out string writeError))
+            {
+                _messageManager.WriteError(response.task_id, writeError, "upload_error");
+                return (null, true, true);
+            }
+
+            state.BytesWritten += validation.Bytes.Length;
+            state.Hasher.AppendData(validation.Bytes);
+
+            int completedChunk = uploadJob.chunk_num;
+            uploadJob.chunk_num++;
+
+            if (completedChunk < uploadJob.total_chunks)
+            {
+                return (BuildNextChunkRequest(response.task_id, uploadJob), false, true);
+            }
+
+            if (!state.TryFinalizeToDestination(out string finalizeError))
+            {
+                _messageManager.WriteError(response.task_id, finalizeError, "upload_error");
+                return (null, true, true);
+            }
+
+            string sha256 = Convert.ToHexString(state.Hasher.GetHashAndReset()).ToLowerInvariant();
+            string completionJson = JsonSerializer.Serialize(
+                new UploadOutput
+                {
+                    Path = uploadJob.path,
+                    Host = state.Host,
+                    FileId = uploadJob.file_id ?? string.Empty,
+                    BytesWritten = state.BytesWritten,
+                    Sha256 = sha256,
+                    Uploaded = true,
+                },
+                UploadOutputJsonContext.Default.UploadOutput);
+
+            var completionResponse = new UploadTaskResponse
+            {
+                task_id = response.task_id,
+                user_output = completionJson,
+                upload = new UploadTaskResponseData
+                {
+                    file_id = uploadJob.file_id,
+                    full_path = uploadJob.path,
+                },
+                completed = true,
+            };
+
+            return (completionResponse, true, false);
         }
 
-        private bool TryWriteChunk(byte[] bytes, string job_id, out string error)
+        private static UploadTaskResponse BuildNextChunkRequest(string taskId, ServerUploadJob uploadJob)
         {
-            error = string.Empty;
-
-            if (!_streams.TryGetValue(job_id, out FileStream? stream) || stream is null)
+            return new UploadTaskResponse
             {
-                error = "No stream available.";
+                task_id = taskId,
+                status = FileTransferHelper.FormatProgressBar(uploadJob.chunk_num - 1, uploadJob.total_chunks),
+                upload = new UploadTaskResponseData
+                {
+                    chunk_num = uploadJob.chunk_num,
+                    file_id = uploadJob.file_id,
+                    chunk_size = uploadJob.chunk_size,
+                    full_path = uploadJob.path,
+                },
+            };
+        }
+
+        private static bool TryWriteChunkLocked(UploadJobState state, byte[] bytes, out string error)
+        {
+            if (!state.EnsureStreamOpen(out error))
+            {
                 return false;
             }
 
             try
             {
-                stream.Write(bytes, 0, bytes.Length);
+                state.Stream!.Write(bytes, 0, bytes.Length);
                 return true;
             }
             catch (Exception e)
@@ -273,18 +373,14 @@ namespace Agent
             }
         }
 
-        private ServerUploadJob? GetJob(string task_id)
+        private void CompleteUploadJob(string task_id, bool deleteTempFile)
         {
-            return _uploadJobs.TryGetValue(task_id, out ServerUploadJob? job) ? job : null;
-        }
+            if (_jobs.TryRemove(task_id, out UploadJobState? state))
+            {
+                state.Dispose(deleteTempFile);
+            }
 
-        private static string GetStatusBar(int chunk_num, int total_chunks)
-        {
-            double progress = total_chunks > 0 ? Math.Clamp((double)(chunk_num - 1) / total_chunks, 0.0, 1.0) : 0.0;
-            int filledBars = (int)(progress * StatusBarWidth);
-            int emptyBars = StatusBarWidth - filledBars;
-            string bar = new string('#', filledBars) + new string('-', emptyBars);
-            return $"[{bar}] {progress:P0}";
+            _messageManager.CompleteJob(task_id);
         }
     }
 }

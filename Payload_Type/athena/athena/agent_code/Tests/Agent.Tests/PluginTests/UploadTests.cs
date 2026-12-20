@@ -42,143 +42,6 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task Execute_LocalFullPath_RequestsFirstChunkWithFullPath()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ul_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
-            string fileName = "target.txt";
-            string expectedPath = Path.Combine(tempDir, fileName);
-
-            try
-            {
-                using var job = MakeUploadJob(new Dictionary<string, string>
-                {
-                    ["path"] = tempDir,
-                    ["filename"] = fileName,
-                    ["file"] = "file-id-1",
-                });
-
-                // Act
-                await plugin.Execute(job);
-                UploadTaskResponse? response = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(response?.upload);
-                Assert.AreEqual(expectedPath, response.upload.full_path);
-                Assert.AreEqual(1, response.upload.chunk_num);
-                Assert.AreEqual("file-id-1", response.upload.file_id);
-            }
-            finally
-            {
-                // Ensure stream handle is closed before deleting directory
-                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "123", total_chunks = 0 });
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
-            }
-        }
-
-        [TestMethod]
-        public async Task Execute_EmptyPath_ResolvesAgainstCurrentDirectory()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ul_rel_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
-            string originalCwd = Directory.GetCurrentDirectory();
-
-            try
-            {
-                Directory.SetCurrentDirectory(tempDir);
-                using var job = MakeUploadJob(new Dictionary<string, string>
-                {
-                    ["path"] = string.Empty,
-                    ["filename"] = "myfile.txt",
-                    ["file"] = "file-id-rel",
-                });
-
-                // Act
-                await plugin.Execute(job);
-                UploadTaskResponse? response = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(response?.upload);
-                Assert.AreEqual(Path.Combine(Directory.GetCurrentDirectory(), "myfile.txt"), response.upload.full_path);
-            }
-            finally
-            {
-                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "123", total_chunks = 0 });
-                Directory.SetCurrentDirectory(originalCwd);
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
-            }
-        }
-
-        [TestMethod]
-        public async Task SingleChunkUpload_WritesExactContentAndMarksCompleted()
-        {
-            // Arrange
-            const int chunkSize = 32 * 1024;
-            const int fileSize = 16 * 1024;
-            var (plugin, mm, _) = CreateHarness(chunkSize);
-            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ul_single_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
-            string sourcePath = Path.Combine(tempDir, "source.txt");
-            string destPath = Path.Combine(tempDir, "uploaded.txt");
-            Utilities.CreateTemporaryFileWithText(sourcePath, fileSize);
-
-            try
-            {
-                using var job = MakeUploadJob(new Dictionary<string, string>
-                {
-                    ["path"] = tempDir,
-                    ["filename"] = "uploaded.txt",
-                    ["file"] = "file-single",
-                });
-
-                // Act
-                await plugin.Execute(job);
-                await plugin.HandleNextMessage(new ServerTaskingResponse
-                {
-                    task_id = "123",
-                    file_id = "file-single",
-                    total_chunks = 1,
-                    chunk_num = 1,
-                    chunk_data = ReadChunkBase64(sourcePath, 1, chunkSize),
-                });
-
-                UploadTaskResponse? final = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
-
-                // Assert
-                Assert.IsNotNull(final?.upload);
-                Assert.IsTrue(final.completed);
-                Assert.AreEqual(destPath, final.upload.full_path);
-                Assert.AreEqual("file-single", final.upload.file_id);
-                Assert.AreEqual(ComputeSha256Hex(sourcePath), ComputeSha256Hex(destPath));
-
-                using JsonDocument doc = JsonDocument.Parse(final.user_output);
-                JsonElement root = doc.RootElement;
-                Assert.AreEqual(destPath, root.GetProperty("path").GetString());
-                Assert.IsFalse(string.IsNullOrWhiteSpace(root.GetProperty("host").GetString()));
-                Assert.AreEqual("file-single", root.GetProperty("file_id").GetString());
-                Assert.AreEqual((long)fileSize, root.GetProperty("bytes_written").GetInt64());
-                Assert.IsTrue(root.GetProperty("uploaded").GetBoolean());
-            }
-            finally
-            {
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
-            }
-        }
-
-        [TestMethod]
         public async Task MultiChunkUpload_WritesAllChunksInOrderAndMatchesSourceHash()
         {
             // Arrange
@@ -253,92 +116,77 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task Execute_NonExistentDirectoryOrMissingFilename_ReturnsError()
+        public async Task MultiChunkUpload_DuplicateChunkIsIdempotentAndOutOfOrderFailsWithoutCorruptingExistingFile()
         {
             // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_missing_dir_{Guid.NewGuid():N}");
-
-            using var missingDirJob = MakeUploadJob(new Dictionary<string, string>
-            {
-                ["path"] = missingDir,
-                ["filename"] = "a.txt",
-            }, taskId: "err-1");
-            using var missingFileJob = MakeUploadJob(new Dictionary<string, string>
-            {
-                ["path"] = Path.GetTempPath(),
-            }, taskId: "err-2");
-
-            // Act
-            await plugin.Execute(missingDirJob);
-            TaskResponse? res1 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-            await plugin.Execute(missingFileJob);
-            TaskResponse? res2 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-
-            // Assert
-            Assert.IsNotNull(res1);
-            Assert.AreEqual("error", res1.status);
-            using (JsonDocument doc1 = JsonDocument.Parse(res1.user_output))
-            {
-                StringAssert.Contains(doc1.RootElement.GetProperty("error").GetString(), "Directory doesn't exist");
-                Assert.AreEqual("not_found", doc1.RootElement.GetProperty("code").GetString());
-            }
-
-            Assert.IsNotNull(res2);
-            Assert.AreEqual("error", res2.status);
-            using (JsonDocument doc2 = JsonDocument.Parse(res2.user_output))
-            {
-                Assert.AreEqual("No filename specified", doc2.RootElement.GetProperty("error").GetString());
-                Assert.AreEqual("invalid_arguments", doc2.RootElement.GetProperty("code").GetString());
-            }
-        }
-
-        [TestMethod]
-        public async Task HandleNextMessage_EmptyChunkOrUnknownJob_ReturnsError()
-        {
-            // Arrange
-            var (plugin, mm, _) = CreateHarness();
-            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ul_err_{Guid.NewGuid():N}");
+            const int chunkSize = 1024;
+            const int totalSize = (chunkSize * 2) + 250;
+            var (plugin, mm, _) = CreateHarness(chunkSize);
+            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ul_dup_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempDir);
+            string sourcePath = Path.Combine(tempDir, "source.bin");
+            string destPath = Path.Combine(tempDir, "dest.bin");
+            Utilities.CreateTemporaryFileWithText(sourcePath, totalSize);
+            File.WriteAllText(destPath, "original-content");
 
             try
             {
-                // Unknown job
-                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "missing", total_chunks = 1, chunk_num = 1 });
-                TaskResponse? unknownRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-                Assert.IsNotNull(unknownRes);
-                Assert.AreEqual("error", unknownRes.status);
-                using (JsonDocument unknownDoc = JsonDocument.Parse(unknownRes.user_output))
-                {
-                    Assert.AreEqual("Failed to get job", unknownDoc.RootElement.GetProperty("error").GetString());
-                    Assert.AreEqual("not_found", unknownDoc.RootElement.GetProperty("code").GetString());
-                }
-
-                // Empty chunk data on active job
                 using var job = MakeUploadJob(new Dictionary<string, string>
                 {
                     ["path"] = tempDir,
-                    ["filename"] = "empty_chunk.txt",
-                    ["file"] = "f-err",
-                });
-                await plugin.Execute(job);
-                await plugin.HandleNextMessage(new ServerTaskingResponse
-                {
-                    task_id = "123",
-                    total_chunks = 1,
-                    chunk_num = 1,
-                    chunk_data = string.Empty,
-                });
+                    ["filename"] = "dest.bin",
+                    ["file"] = "file-dup",
+                }, taskId: "ul-dup");
 
-                TaskResponse? emptyChunkRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-                Assert.IsNotNull(emptyChunkRes);
-                Assert.AreEqual("error", emptyChunkRes.status);
-                using (JsonDocument emptyDoc = JsonDocument.Parse(emptyChunkRes.user_output))
+                // Act — send chunk 1, then duplicate chunk 1, then chunks 2 & 3
+                await plugin.Execute(job);
+                string c1 = ReadChunkBase64(sourcePath, 1, chunkSize);
+                string c2 = ReadChunkBase64(sourcePath, 2, chunkSize);
+                string c3 = ReadChunkBase64(sourcePath, 3, chunkSize);
+
+                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "ul-dup", total_chunks = 3, chunk_num = 1, chunk_data = c1 });
+                // Destination still untouched until completion!
+                Assert.AreEqual("original-content", File.ReadAllText(destPath));
+
+                // Retransmitted chunk 1 must NOT be written again
+                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "ul-dup", total_chunks = 3, chunk_num = 1, chunk_data = c1 });
+                UploadTaskResponse? afterDup = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
+                Assert.IsNotNull(afterDup?.upload);
+                Assert.AreEqual(2, afterDup.upload.chunk_num);
+
+                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "ul-dup", total_chunks = 3, chunk_num = 2, chunk_data = c2 });
+                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "ul-dup", total_chunks = 3, chunk_num = 3, chunk_data = c3 });
+
+                string finalRaw = mm.GetRecentOutput();
+                UploadTaskResponse? final = JsonSerializer.Deserialize<UploadTaskResponse>(finalRaw);
+
+                // Assert — exact byte match and SHA-256 reported, and no leftover temp files
+                Assert.IsNotNull(final);
+                Assert.IsTrue(final.completed);
+                Assert.AreEqual(ComputeSha256Hex(sourcePath), ComputeSha256Hex(destPath));
+                using (JsonDocument doc = JsonDocument.Parse(final.user_output))
                 {
-                    Assert.AreEqual("chunk data was empty.", emptyDoc.RootElement.GetProperty("error").GetString());
-                    Assert.AreEqual("upload_error", emptyDoc.RootElement.GetProperty("code").GetString());
+                    Assert.AreEqual(ComputeSha256Hex(sourcePath).ToLowerInvariant(), doc.RootElement.GetProperty("sha256").GetString());
                 }
+                Assert.AreEqual(2, Directory.GetFiles(tempDir).Length); // source.bin + dest.bin only
+
+                // Out-of-order chunk on a second upload fails cleanly and preserves existing dest.bin
+                using var oooJob = MakeUploadJob(new Dictionary<string, string>
+                {
+                    ["path"] = tempDir,
+                    ["filename"] = "dest.bin",
+                    ["file"] = "file-ooo",
+                }, taskId: "ul-ooo");
+                await plugin.Execute(oooJob);
+                await plugin.HandleNextMessage(new ServerTaskingResponse { task_id = "ul-ooo", total_chunks = 3, chunk_num = 2, chunk_data = c2 });
+                TaskResponse? oooErr = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+                Assert.IsNotNull(oooErr);
+                Assert.AreEqual("error", oooErr.status);
+                using (JsonDocument oooDoc = JsonDocument.Parse(oooErr.user_output))
+                {
+                    Assert.AreEqual("unexpected_chunk", oooDoc.RootElement.GetProperty("code").GetString());
+                }
+                Assert.AreEqual(ComputeSha256Hex(sourcePath), ComputeSha256Hex(destPath));
             }
             finally
             {

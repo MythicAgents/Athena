@@ -74,17 +74,7 @@ namespace Agent
 
         private void ListTokens(ServerJob job)
         {
-            string listResponse = tokenManager.List(job);
-            if (string.IsNullOrWhiteSpace(listResponse))
-            {
-                messageManager.WriteJson(
-                    job.task.id,
-                    new List<TokenListItemOutput>(),
-                    StructuredOutputJsonContext.Default.ListTokenListItemOutput);
-                return;
-            }
-
-            messageManager.AddTaskResponse(listResponse);
+            messageManager.AddTaskResponse(tokenManager.List(job));
             messageManager.CompleteJob(job.task.id);
         }
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -124,10 +114,10 @@ namespace Agent
                     return;
                 }
 
+                tokenOptions.action = "make";
+                tokenOptions.process_id = 0;
                 TokenTaskResponse response = this.tokenManager.AddToken(hToken, tokenOptions, job.task.id);
-                ownershipTransferred = !string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase)
-                    && response.tokens is { Count: > 0 };
-                PopulateStructuredTokenOutput(response, "make", processId: 0);
+                ownershipTransferred = !string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase);
                 messageManager.AddTaskResponse(response);
                 return;
             }
@@ -189,23 +179,18 @@ namespace Agent
                     return;
                 }
 
+                string? resolvedUser = TryResolveTokenUser(dupHandle);
                 CreateToken tokenOptions = new CreateToken
                 {
                     name = $"Process {proc.Id} (Duplicated)",
-                    username = proc.Id.ToString(),
-                    domain = "stolen",
+                    username = string.IsNullOrWhiteSpace(resolvedUser) ? proc.Id.ToString() : resolvedUser,
+                    domain = string.IsNullOrWhiteSpace(resolvedUser) ? "stolen" : string.Empty,
+                    action = "steal",
+                    process_id = proc.Id,
                 };
                 TokenTaskResponse response = this.tokenManager.AddToken(dupHandle, tokenOptions, job.task.id);
-                dupOwnershipTransferred = !string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase)
-                    && response.tokens is { Count: > 0 };
+                dupOwnershipTransferred = !string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase);
 
-                var addedToken = response.tokens?.FirstOrDefault();
-                if (addedToken is not null)
-                {
-                    addedToken.process_id = proc.Id;
-                }
-
-                PopulateStructuredTokenOutput(response, "steal", processId: proc.Id);
                 messageManager.AddTaskResponse(response);
             }
             catch (Exception e)
@@ -222,30 +207,27 @@ namespace Agent
             }
         }
 
-        private static void PopulateStructuredTokenOutput(TokenTaskResponse response, string action, int processId)
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private static string? TryResolveTokenUser(SafeAccessTokenHandle tokenHandle)
         {
-            if (string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase))
+            bool addedRef = false;
+            try
             {
-                return;
+                tokenHandle.DangerousAddRef(ref addedRef);
+                using var identity = new WindowsIdentity(tokenHandle.DangerousGetHandle());
+                return identity.Name;
             }
-
-            Token? addedToken = response.tokens?.FirstOrDefault();
-            if (addedToken is null)
+            catch
             {
-                return;
+                return null;
             }
-
-            response.user_output = JsonSerializer.Serialize(
-                new TokenActionOutput
+            finally
+            {
+                if (addedRef)
                 {
-                    Action = action,
-                    TokenId = addedToken.token_id,
-                    User = addedToken.user ?? string.Empty,
-                    Description = addedToken.description ?? string.Empty,
-                    ProcessId = processId != 0 ? processId : addedToken.process_id,
-                    Handle = addedToken.Handle,
-                },
-                StructuredOutputJsonContext.Default.TokenActionOutput);
+                    tokenHandle.DangerousRelease();
+                }
+            }
         }
     }
 }

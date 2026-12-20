@@ -132,7 +132,17 @@ namespace Agent.Models
         /// </summary>
         public static string? CompatibilityProblem(byte[] assemblyBytes, bool requireContract = false)
         {
+            return CompatibilityProblem(assemblyBytes, requireContract, out _);
+        }
+
+        /// <summary>
+        /// Inspects raw assembly bytes via PE metadata in a single pass, returning why the assembly cannot run
+        /// in this payload (or <c>null</c> when compatible) and extracting its simple assembly name when present.
+        /// </summary>
+        public static string? CompatibilityProblem(byte[] assemblyBytes, bool requireContract, out string? assemblySimpleName)
+        {
             ArgumentNullException.ThrowIfNull(assemblyBytes);
+            assemblySimpleName = null;
 
             try
             {
@@ -144,6 +154,11 @@ namespace Agent.Models
                 }
 
                 MetadataReader reader = peReader.GetMetadataReader();
+                if (reader.IsAssembly)
+                {
+                    assemblySimpleName = reader.GetString(reader.GetAssemblyDefinition().Name);
+                }
+
                 HashSet<string> referencedNames = ReadAssemblyReferenceNames(reader);
                 bool hasMarker = HasValidMarkerInPe(peReader, reader, Seed);
 

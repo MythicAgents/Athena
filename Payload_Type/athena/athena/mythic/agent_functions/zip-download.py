@@ -34,6 +34,24 @@ class ZipDlArguments(TaskArguments):
                 default_value=False,
                 parameter_group_info=[ParameterGroupInfo(required=False, ui_position=2, group_name="Default")],
             ),
+            CommandParameter(
+                name="cleanup",
+                cli_name="cleanup",
+                display_name="Cleanup Staged File",
+                type=ParameterType.Boolean,
+                description="Delete staged zip file from disk after download completes or fails",
+                default_value=False,
+                parameter_group_info=[ParameterGroupInfo(required=False, ui_position=3, group_name="Default")],
+            ),
+            CommandParameter(
+                name="chunk_size",
+                cli_name="chunk_size",
+                display_name="Chunk Size",
+                type=ParameterType.Number,
+                description="(Optional) Override chunk size in bytes for this download (0 uses agent default)",
+                default_value=0,
+                parameter_group_info=[ParameterGroupInfo(required=False, ui_position=4, group_name="Default")],
+            ),
         ]
 
     async def parse_arguments(self):
@@ -55,8 +73,8 @@ class ZipDlCommand(CommandBase):
 Download a directory as a zip file in memory (under 1 GB):
 zip-download /path/to/folder
 
-Download a large directory by staging to disk first:
-zip-download /path/to/folder /tmp/stage.zip
+Download a large directory by staging to disk first (with optional cleanup):
+zip-download /path/to/folder /tmp/stage.zip -cleanup true
 
 Force in-memory zipping over 1 GB:
 zip-download /path/to/folder -force true
@@ -74,7 +92,8 @@ zip-download /path/to/folder -force true
         destination = (taskData.args.get_arg("destination") or "").strip()
         if destination:
             taskData.args.add_arg("write", True, type=ParameterType.Boolean)
-            display = f"{source} (staged at {destination})"
+            cleanup = bool(taskData.args.get_arg("cleanup"))
+            display = f"{source} (staged at {destination}{', auto-cleanup' if cleanup else ''})"
         else:
             display = source
         return PTTaskCreateTaskingMessageResponse(

@@ -143,7 +143,7 @@ namespace Agent
                 uuid = this.config.uuid,
                 architecture = Misc.GetArch(),
                 domain = Environment.UserDomainName,
-                integrity_level = tokenManager.getIntegrity(),
+                integrity_level = tokenManager.GetIntegrity(),
                 process_name = currentProcess.ProcessName
             };
 

@@ -1,30 +1,30 @@
 ﻿using Microsoft.Win32.SafeHandles;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Agent.Tests.TestClasses
 {
     internal class TestTokenManager : ITokenManager
     {
-        public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string task_id)
+        public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string taskId)
         {
             throw new NotImplementedException();
         }
 
-        public SafeAccessTokenHandle GetImpersonationContext(int id)
+        public bool RemoveToken(int tokenId)
         {
             throw new NotImplementedException();
         }
 
-        public int getIntegrity()
+        public SafeAccessTokenHandle GetImpersonationContext(int tokenId)
+        {
+            throw new NotImplementedException();
+        }
+
+        public int GetIntegrity()
         {
             return 1;
         }
 
-        public void HandleFilePluginImpersonated(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
+        public Task HandleFilePluginImpersonatedAsync(IFilePlugin plug, ServerJob job, ServerTaskingResponse response)
         {
             throw new NotImplementedException();
         }
@@ -34,24 +34,18 @@ namespace Agent.Tests.TestClasses
             throw new NotImplementedException();
         }
 
-        public bool Impersonate(int i)
-        {
-            throw new NotImplementedException();
-        }
-
         public string List(ServerJob job)
         {
             throw new NotImplementedException();
         }
 
-        public bool Revert()
+        public Task RunTaskImpersonatedAsync(IPlugin plug, ServerJob job)
         {
             throw new NotImplementedException();
         }
 
-        public void RunTaskImpersonated(IPlugin plug, ServerJob job)
+        public void Dispose()
         {
-            throw new NotImplementedException();
         }
     }
 }

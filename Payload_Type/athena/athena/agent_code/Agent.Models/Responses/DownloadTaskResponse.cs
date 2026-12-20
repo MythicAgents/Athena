@@ -20,13 +20,20 @@ namespace Agent.Models
 
     public class DownloadTaskResponseData
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int total_chunks { get; set; }
-        public string full_path { get; set; }
-        public string filename { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? full_path { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? filename { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int chunk_num { get; set; }
         public bool is_screenshot { get; set; } = false;
-        public string file_id { get; set; }
-        public string host { get; set; } = "";
-        public string chunk_data { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? file_id { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? host { get; set; } = "";
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? chunk_data { get; set; }
     }
 }

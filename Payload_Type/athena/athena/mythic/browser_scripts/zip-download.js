@@ -52,14 +52,26 @@ function(task, responses){
     }
 
     if((task.completed || latest.status === "completed") && fileId){
+        let extras = [];
+        if(latest.sha256){
+            extras.push(`sha256: ${latest.sha256}`);
+        }
+        if(latest.skipped_files){
+            extras.push(`${latest.skipped_files} skipped`);
+        }
+        let suffix = extras.length > 0 ? ` (${extras.join(", ")})` : "";
         return {
             "download": [{
                 "agent_file_id": fileId,
                 "variant": "contained",
                 "name": "Download",
-                "plaintext": "Download the file here: "
+                "plaintext": `Download the file here${suffix}: `
             }]
         };
+    }
+
+    if(task.status && task.status !== "processed" && task.status !== "processing"){
+        return {"plaintext": `Downloading ${pathLabel}: ${task.status}`};
     }
 
     if(latest.status === "started" || chunkNum === 0){

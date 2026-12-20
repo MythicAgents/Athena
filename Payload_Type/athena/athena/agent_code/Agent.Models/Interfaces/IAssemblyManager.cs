@@ -1,14 +1,26 @@
-﻿namespace Agent.Interfaces
+﻿using System.Diagnostics.CodeAnalysis;
+using Agent.Models;
+
+namespace Agent.Interfaces
 {
+    public delegate IPlugin PluginFactory(
+        IMessageManager messageManager,
+        IAgentConfig agentConfig,
+        ILogger logger,
+        ITokenManager tokenManager,
+        ISpawner spawner,
+        IPythonManager pythonManager);
+
     public interface IAssemblyManager
     {
-        public abstract bool LoadAssemblyAsync(string task_id, byte[] buf);
-        public abstract bool LoadPluginAsync(string task_id, string pluginName, byte[] buf);
-        public bool LoadPluginAsync(string task_id, string pluginName, byte[] buf, out string? error)
-        {
-            error = null;
-            return LoadPluginAsync(task_id, pluginName, buf);
-        }
-        public abstract bool TryGetPlugin<T>(string name, out T? plugin) where T : IPlugin;
+        bool LoadAssembly(byte[] buf, out string? error, out string? errorCode);
+
+        bool LoadAssembly(byte[] buf) => LoadAssembly(buf, out _, out _);
+
+        bool LoadPlugin(string pluginName, byte[] buf, out string? error);
+
+        bool LoadPlugin(string pluginName, byte[] buf) => LoadPlugin(pluginName, buf, out _);
+
+        bool TryGetPlugin<T>(string name, [NotNullWhen(true)] out T? plugin) where T : IPlugin;
     }
 }

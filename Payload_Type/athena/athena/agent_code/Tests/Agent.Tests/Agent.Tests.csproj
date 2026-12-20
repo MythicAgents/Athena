@@ -30,10 +30,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\Agent.Managers.Linux\Agent.Managers.Linux.csproj" />
+    <ProjectReference Include="..\..\Agent.Managers.Linux\Agent.Managers.Linux.csproj">
+      <Aliases>global,LinuxManagers</Aliases>
+    </ProjectReference>
     <ProjectReference Include="..\..\Agent.Managers.Python\Agent.Managers.Python.csproj" />
     <ProjectReference Include="..\..\Agent.Managers.Reflection\Agent.Managers.Reflection.csproj" />
-    <ProjectReference Include="..\..\Agent.Managers.Windows\Agent.Managers.Windows.csproj" />
+    <ProjectReference Include="..\..\Agent.Managers.Windows\Agent.Managers.Windows.csproj">
+      <Aliases>global,WindowsManagers</Aliases>
+    </ProjectReference>
     <ProjectReference Include="..\..\Agent.Models\Agent.Models.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.GitHub\Agent.Profiles.GitHub.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Http\Agent.Profiles.Http.csproj" />

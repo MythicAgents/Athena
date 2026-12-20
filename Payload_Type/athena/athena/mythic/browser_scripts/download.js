@@ -52,14 +52,19 @@ function(task, responses){
     }
 
     if((task.completed || latest.status === "completed") && fileId){
+        let meta = latest.sha256 ? ` (sha256: ${latest.sha256})` : "";
         return {
             "download": [{
                 "agent_file_id": fileId,
                 "variant": "contained",
                 "name": "Download",
-                "plaintext": "Download the file here: "
+                "plaintext": `Download the file here${meta}: `
             }]
         };
+    }
+
+    if(task.status && task.status !== "processed" && task.status !== "processing"){
+        return {"plaintext": `Downloading ${pathLabel}: ${task.status}`};
     }
 
     if(latest.status === "started" || chunkNum === 0){

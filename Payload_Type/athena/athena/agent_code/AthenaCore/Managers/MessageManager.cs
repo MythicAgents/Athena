@@ -1,407 +1,151 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
-using Agent.Utilities;
 using System.Collections.Concurrent;
-using System.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Agent.Managers
 {
-    public class MessageManager : IMessageManager
+    public class MessageManager : IMessageManager, IDisposable
     {
         public const int DefaultMaxBufferedBytesPerConnection = 2 * 1024 * 1024;
         public const long DefaultMaxTotalBufferedBytes = 16 * 1024 * 1024;
         public const int DefaultMaxDrainBytes = 1_572_864;
 
-        private readonly ConcurrentDictionary<string, TaskResponse> responseResults = new();
-        private readonly ConcurrentQueue<string> responseStrings = new();
-        private readonly DatagramBufferMap socksOut = new();
-        private readonly DatagramBufferMap rpfwdOut = new();
-        private readonly ConcurrentQueue<InteractMessage> interactiveOut = new();
-        private readonly ConcurrentQueue<DelegateMessage> delegateMessages = new();
-        private readonly ConcurrentDictionary<string, ServerJob> activeJobs = new();
-        private bool stdOutIsMonitored = false;
-        private string monitoring_task = string.Empty;
-        private TextWriter? origStdOut;
-        private string klTask = string.Empty;
-        private readonly object klLock = new();
-        private readonly object responseUpdateLock = new();
-        private readonly object datagramUpdateLock = new();
-        private readonly object signalLock = new();
-        private readonly Dictionary<string, Keylogs> klLogs = new();
-        private ILogger logger { get; set; }
+        private readonly TaskResponseBuffer _responses = new();
+        private readonly KeylogBuffer _keylogs = new();
+        private readonly ProxyDatagramQueue _proxyQueue = new();
+        private readonly AsyncPulseSignal _responseSignal = new();
+        private readonly AsyncPulseSignal _proxySignal = new();
+        private readonly ConcurrentQueue<InteractMessage> _interactiveOut = new();
+        private readonly ConcurrentQueue<DelegateMessage> _delegateMessages = new();
+        private readonly ConcurrentDictionary<string, ServerJob> _activeJobs = new();
 
-        private long totalBufferedBytes;
-        private long lastProxyActivityTicks;
-        private bool drainRpfwdFirst;
-        private TaskCompletionSource<bool> backpressureSignal = CreateSignal();
-        private TaskCompletionSource<bool> responseSignal = CreateSignal();
-        private TaskCompletionSource<bool> proxySignal = CreateSignal();
+        private readonly object _stdOutLock = new();
+        private bool _stdOutCaptured;
+        private TextWriter? _origStdOut;
 
-        public int MaxBufferedBytesPerConnection { get; set; } = DefaultMaxBufferedBytesPerConnection;
-        public long MaxTotalBufferedBytes { get; set; } = DefaultMaxTotalBufferedBytes;
-        public int MaxDrainBytes { get; set; } = DefaultMaxDrainBytes;
-
-        public MessageManager(ILogger logger)
+        public int MaxBufferedBytesPerConnection
         {
-            this.logger = logger;
+            get => _proxyQueue.MaxBufferedBytesPerConnection;
+            set => _proxyQueue.MaxBufferedBytesPerConnection = value;
+        }
+
+        public long MaxTotalBufferedBytes
+        {
+            get => _proxyQueue.MaxTotalBufferedBytes;
+            set => _proxyQueue.MaxTotalBufferedBytes = value;
+        }
+
+        public int MaxDrainBytes
+        {
+            get => _proxyQueue.MaxDrainBytes;
+            set => _proxyQueue.MaxDrainBytes = value;
+        }
+
+        public MessageManager(ILogger? logger = null)
+        {
         }
 
         public void AddKeystroke(string window_title, string task_id, string key)
         {
-            lock (klLock)
+            if (_keylogs.Add(window_title, task_id, key))
             {
-                if (string.IsNullOrEmpty(klTask))
-                {
-                    klTask = task_id;
-                }
-
-                if (!klLogs.TryGetValue(window_title, out var keylog))
-                {
-                    keylog = new Keylogs()
-                    {
-                        window_title = window_title,
-                        user = Environment.UserName,
-                        builder = new StringBuilder()
-                    };
-                    klLogs[window_title] = keylog;
-                }
-
-                keylog.builder.Append(key);
+                _responseSignal.Pulse();
             }
-
-            SignalResponsesAvailable();
         }
 
         public void AddDelegateMessage(DelegateMessage dm)
         {
-            if (dm is null)
-            {
-                return;
-            }
-            this.delegateMessages.Enqueue(dm);
-            SignalResponsesAvailable();
+            _delegateMessages.Enqueue(dm);
+            _responseSignal.Pulse();
         }
 
         public void AddInteractMessage(InteractMessage im)
         {
-            if (im is null)
-            {
-                return;
-            }
-            this.interactiveOut.Enqueue(im);
-            SignalResponsesAvailable();
+            _interactiveOut.Enqueue(im);
+            _responseSignal.Pulse();
         }
 
         public void AddDatagram(DatagramSource source, ServerDatagram dg)
         {
-            if (dg is null)
+            if (_proxyQueue.Add(source, dg))
             {
-                return;
+                _proxySignal.Pulse();
+                _responseSignal.Pulse();
             }
-
-            if (dg.bdata is { Length: > 0 })
-            {
-                AddDatagram(source, dg.server_id, dg.bdata.AsSpan(), dg.exit);
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(dg.data))
-            {
-                byte[] decoded = Misc.Base64DecodeToByteArray(dg.data);
-                AddDatagram(source, dg.server_id, decoded.AsSpan(), dg.exit);
-                return;
-            }
-
-            AddDatagram(source, dg.server_id, ReadOnlySpan<byte>.Empty, dg.exit);
         }
 
         public void AddDatagram(DatagramSource source, int serverId, ReadOnlySpan<byte> data, bool exit)
         {
-            DatagramBufferMap? map = GetMap(source);
-            if (map is null)
+            if (_proxyQueue.Add(source, serverId, data, exit))
             {
-                return;
+                _proxySignal.Pulse();
+                _responseSignal.Pulse();
             }
-
-            lock (datagramUpdateLock)
-            {
-                int added = map.Append(serverId, data, exit);
-                totalBufferedBytes += added;
-            }
-
-            NotifyProxyActivity();
-            SignalResponsesAvailable();
         }
 
         public ValueTask WaitForBackpressureAsync(DatagramSource source, int serverId, CancellationToken cancellationToken)
         {
-            DatagramBufferMap? map = GetMap(source);
-            if (map is null)
-            {
-                return ValueTask.CompletedTask;
-            }
-
-            Task? waitTask = null;
-            lock (datagramUpdateLock)
-            {
-                if (IsBackpressuredLocked(map, serverId))
-                {
-                    waitTask = backpressureSignal.Task;
-                }
-            }
-
-            if (waitTask is null)
-            {
-                return ValueTask.CompletedTask;
-            }
-
-            return WaitForBackpressureSlowAsync(map, serverId, waitTask, cancellationToken);
+            return _proxyQueue.WaitForBackpressureAsync(source, serverId, cancellationToken);
         }
 
-        public async Task WaitForResponsesAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        public Task WaitForResponsesAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
-            if (timeout <= TimeSpan.Zero || HasResponses())
-            {
-                return;
-            }
-
-            Task signalTask;
-            lock (signalLock)
-            {
-                signalTask = responseSignal.Task;
-            }
-
-            if (HasResponses())
-            {
-                return;
-            }
-
-            try
-            {
-                await signalTask.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-            }
+            return _responseSignal.WaitAsync(timeout, HasResponses, cancellationToken);
         }
 
-        public async Task WaitForProxyDataAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        public Task WaitForProxyDataAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
-            if (timeout <= TimeSpan.Zero || HasPendingProxyDatagrams())
-            {
-                return;
-            }
-
-            Task signalTask;
-            lock (signalLock)
-            {
-                signalTask = proxySignal.Task;
-            }
-
-            if (HasPendingProxyDatagrams())
-            {
-                return;
-            }
-
-            try
-            {
-                await signalTask.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-            }
+            return _proxySignal.WaitAsync(timeout, _proxyQueue.HasPending, cancellationToken);
         }
 
         public bool HasActiveProxyTraffic(int idleWindowMs = 5000)
         {
-            if (HasPendingProxyDatagrams())
-            {
-                return true;
-            }
-
-            long lastTicks = Volatile.Read(ref lastProxyActivityTicks);
-            return lastTicks != 0 && (Environment.TickCount64 - lastTicks) < idleWindowMs;
+            return _proxyQueue.HasActiveTraffic(idleWindowMs);
         }
 
         public void NotifyProxyActivity()
         {
-            Volatile.Write(ref lastProxyActivityTicks, Environment.TickCount64);
-            SignalProxyAvailable();
+            _proxyQueue.NotifyActivity();
+            _proxySignal.Pulse();
         }
 
         public void AddTaskResponse(ITaskResponse res)
         {
-            if (res is null)
+            if (res.completed && !string.IsNullOrEmpty(res.task_id))
             {
-                return;
+                CompleteJob(res.task_id);
             }
 
             if (res.GetType() == typeof(TaskResponse))
             {
-                AddTaskResponse((TaskResponse)res);
-                return;
+                _responses.AddTaskResponse((TaskResponse)res);
             }
-
-            if (res.completed && !string.IsNullOrEmpty(res.task_id))
+            else
             {
-                activeJobs.TryRemove(res.task_id, out _);
+                _responses.AddNonCoalesced(res.task_id, res.ToJson());
             }
 
-            string payload = res.ToJson();
-            lock (responseUpdateLock)
-            {
-                if (!string.IsNullOrEmpty(res.task_id) && responseResults.TryRemove(res.task_id, out var existing))
-                {
-                    if (existing.completed)
-                    {
-                        activeJobs.TryRemove(res.task_id, out _);
-                    }
-                    this.responseStrings.Enqueue(existing.ToJson());
-                }
-
-                this.responseStrings.Enqueue(payload);
-            }
-
-            SignalResponsesAvailable();
-        }
-
-        private void AddTaskResponse(TaskResponse res)
-        {
-            if (string.IsNullOrEmpty(res.task_id))
-            {
-                string payload = res.ToJson();
-                lock (responseUpdateLock)
-                {
-                    this.responseStrings.Enqueue(payload);
-                }
-
-                SignalResponsesAvailable();
-                return;
-            }
-
-            if (res.completed)
-            {
-                activeJobs.TryRemove(res.task_id, out _);
-            }
-
-            lock (responseUpdateLock)
-            {
-                if (!responseResults.TryGetValue(res.task_id, out var existingValue))
-                {
-                    responseResults[res.task_id] = res;
-                }
-                else
-                {
-                    if (!string.IsNullOrEmpty(res.user_output))
-                    {
-                        existingValue.user_output = string.IsNullOrEmpty(existingValue.user_output)
-                            ? res.user_output
-                            : $"{existingValue.user_output}{Environment.NewLine}{res.user_output}";
-                    }
-
-                    existingValue.completed |= res.completed;
-                    if (!string.IsNullOrEmpty(res.status))
-                    {
-                        existingValue.status = res.status;
-                    }
-
-                    if (!string.IsNullOrEmpty(res.file_id))
-                    {
-                        existingValue.file_id = res.file_id;
-                    }
-
-                    if (res.process_response is { Count: > 0 })
-                    {
-                        existingValue.process_response ??= new Dictionary<string, string>();
-
-                        foreach (var kvp in res.process_response)
-                        {
-                            if (existingValue.process_response.TryGetValue(kvp.Key, out var existingValueString))
-                            {
-                                existingValue.process_response[kvp.Key] = $"{existingValueString}{Environment.NewLine}{kvp.Value}";
-                            }
-                            else
-                            {
-                                existingValue.process_response[kvp.Key] = kvp.Value;
-                            }
-                        }
-                    }
-                }
-            }
-
-            SignalResponsesAvailable();
+            _responseSignal.Pulse();
         }
 
         public void AddTaskResponse(string res)
         {
-            if (!string.IsNullOrWhiteSpace(res))
+            if (string.IsNullOrWhiteSpace(res))
             {
-                lock (responseUpdateLock)
-                {
-                    responseStrings.Enqueue(res);
-                }
-
-                SignalResponsesAvailable();
+                return;
             }
+
+            _responses.AddRaw(res);
+            _responseSignal.Pulse();
         }
 
         public List<string> GetTaskResponses()
         {
-            var returnResults = new List<string>();
-
-            var drainedStrings = new List<string>();
-            List<TaskResponse> drainedResponses;
-            lock (responseUpdateLock)
-            {
-                while (responseStrings.TryDequeue(out var raw))
-                {
-                    drainedStrings.Add(raw);
-                }
-
-                drainedResponses = new List<TaskResponse>(responseResults.Count);
-                foreach (var key in responseResults.Keys)
-                {
-                    if (responseResults.TryRemove(key, out var response))
-                    {
-                        drainedResponses.Add(response);
-                    }
-                }
-            }
-
-            returnResults.AddRange(drainedStrings);
-
-            foreach (var response in drainedResponses)
-            {
-                if (response.completed && !string.IsNullOrEmpty(response.task_id))
-                {
-                    activeJobs.TryRemove(response.task_id, out _);
-                }
-                returnResults.Add(response.ToJson());
-            }
-
-            KeyPressTaskResponse? keyPressResponse = null;
-            lock (klLock)
-            {
-                if (!string.IsNullOrEmpty(klTask) && klLogs.Count > 0)
-                {
-                    keyPressResponse = new KeyPressTaskResponse
-                    {
-                        task_id = klTask,
-                        keylogs = klLogs.Values.ToList(),
-                    };
-                    keyPressResponse.Prepare();
-                    klLogs.Clear();
-                }
-            }
-
-            if (keyPressResponse is not null)
-            {
-                returnResults.Add(keyPressResponse.ToJson());
-            }
-
-            return returnResults;
+            List<string> results = _responses.Drain();
+            _keylogs.DrainTo(results);
+            return results;
         }
 
         public void Write(string? output, string task_id, bool completed, string status)
@@ -413,42 +157,14 @@ namespace Agent.Managers
 
             if (completed)
             {
-                activeJobs.TryRemove(task_id, out _);
+                CompleteJob(task_id);
             }
 
-            lock (responseUpdateLock)
-            {
-                if (!responseResults.TryGetValue(task_id, out var existingResponse))
-                {
-                    responseResults[task_id] = new TaskResponse
-                    {
-                        user_output = output,
-                        completed = completed,
-                        status = status,
-                        task_id = task_id
-                    };
-                }
-                else
-                {
-                    existingResponse.user_output += output;
-                    existingResponse.completed |= completed;
-
-                    if (!string.IsNullOrEmpty(status))
-                    {
-                        existingResponse.status = status;
-                    }
-                }
-            }
-
-            SignalResponsesAvailable();
+            _responses.Write(task_id, output, completed, status);
+            _responseSignal.Pulse();
         }
 
-        public void Write(string? output, string task_id, bool completed)
-        {
-            this.Write(output, task_id, completed, "");
-        }
-
-        public void WriteLine(string? output, string task_id, bool completed, string status)
+        public void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
         {
             if (string.IsNullOrEmpty(task_id))
             {
@@ -457,127 +173,45 @@ namespace Agent.Managers
 
             if (completed)
             {
-                activeJobs.TryRemove(task_id, out _);
-            }
-
-            string line = output + Environment.NewLine;
-            lock (responseUpdateLock)
-            {
-                if (!responseResults.TryGetValue(task_id, out var existingResponse))
-                {
-                    responseResults[task_id] = new TaskResponse
-                    {
-                        user_output = line,
-                        completed = completed,
-                        status = status,
-                        task_id = task_id
-                    };
-                }
-                else
-                {
-                    existingResponse.user_output += line;
-                    existingResponse.completed |= completed;
-
-                    if (!string.IsNullOrEmpty(status))
-                    {
-                        existingResponse.status = status;
-                    }
-                }
-            }
-
-            SignalResponsesAvailable();
-        }
-
-        public void WriteLine(string? output, string task_id, bool completed)
-        {
-            WriteLine(output, task_id, completed, "");
-        }
-
-        public void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
-        {
-            if (completed && !string.IsNullOrEmpty(task_id))
-            {
-                activeJobs.TryRemove(task_id, out _);
+                CompleteJob(task_id);
             }
 
             string payload = new TaskResponse
             {
                 task_id = task_id,
-                user_output = json ?? string.Empty,
+                user_output = json,
                 completed = completed,
                 status = status,
             }.ToJson();
 
-            lock (responseUpdateLock)
-            {
-                if (!string.IsNullOrEmpty(task_id) && responseResults.TryRemove(task_id, out var existing))
-                {
-                    if (existing.completed)
-                    {
-                        activeJobs.TryRemove(task_id, out _);
-                    }
-                    this.responseStrings.Enqueue(existing.ToJson());
-                }
-
-                this.responseStrings.Enqueue(payload);
-            }
-
-            SignalResponsesAvailable();
-        }
-
-        public void WriteJson<T>(string task_id, T payload, JsonTypeInfo<T> typeInfo, bool completed = true, string status = "")
-        {
-            ArgumentNullException.ThrowIfNull(typeInfo);
-            WriteRawJson(task_id, JsonSerializer.Serialize(payload, typeInfo), completed, status);
+            _responses.AddNonCoalesced(task_id, payload);
+            _responseSignal.Pulse();
         }
 
         public void WriteRawNdJson(string task_id, string jsonLine, bool completed = false, string status = "")
         {
-            if (string.IsNullOrWhiteSpace(jsonLine))
+            if (string.IsNullOrEmpty(task_id) || string.IsNullOrWhiteSpace(jsonLine))
             {
                 return;
             }
 
-            string normalized = jsonLine.TrimEnd('\r', '\n')
-                .Replace("\r\n", " ", StringComparison.Ordinal)
-                .Replace('\r', ' ')
-                .Replace('\n', ' ');
-            Write(normalized + "\n", task_id, completed, status);
-        }
-
-        public void WriteNdJson<T>(string task_id, T record, JsonTypeInfo<T> typeInfo, bool completed = false, string status = "")
-        {
-            ArgumentNullException.ThrowIfNull(typeInfo);
-            WriteRawNdJson(task_id, JsonSerializer.Serialize(record, typeInfo), completed, status);
-        }
-
-        public void WriteComplete(string task_id, string status = "")
-        {
-            Write(string.Empty, task_id, true, status);
+            Write(MessageManagerExtensions.NormalizeNdJsonLine(jsonLine) + "\n", task_id, completed, status);
         }
 
         public void WriteError(string task_id, string error, string? code = null, bool completed = true)
         {
-            string json = JsonSerializer.Serialize(
-                new ErrorOutput { Error = error ?? string.Empty, Code = code },
-                StructuredOutputJsonContext.Default.ErrorOutput);
-            WriteRawJson(task_id, json, completed, "error");
-        }
-
-        public void WriteNdJsonError(string task_id, string error, string? code = null, bool completed = true)
-        {
-            string json = JsonSerializer.Serialize(
-                new ErrorOutput { Error = error ?? string.Empty, Code = code },
-                StructuredOutputJsonContext.Default.ErrorOutput);
-            WriteRawNdJson(task_id, json, completed, "error");
+            WriteRawJson(task_id, MessageManagerExtensions.SerializeError(error, code), completed, "error");
         }
 
         public void AddJob(ServerJob job)
         {
-            this.activeJobs.TryAdd(job.task.id, job);
+            if (!string.IsNullOrEmpty(job.task.id))
+            {
+                _activeJobs.TryAdd(job.task.id, job);
+            }
         }
 
-        public bool TryGetJob(string task_id, out ServerJob? job)
+        public bool TryGetJob(string task_id, [NotNullWhen(true)] out ServerJob? job)
         {
             if (string.IsNullOrEmpty(task_id))
             {
@@ -585,47 +219,34 @@ namespace Agent.Managers
                 return false;
             }
 
-            return this.activeJobs.TryGetValue(task_id, out job);
+            return _activeJobs.TryGetValue(task_id, out job);
         }
 
-        public Dictionary<string, ServerJob> GetJobs()
-        {
-            return this.activeJobs.ToDictionary(kvp => kvp.Key, kvp => kvp.Value, this.activeJobs.Comparer);
-        }
+        public Dictionary<string, ServerJob> GetJobs() => new(_activeJobs);
 
         public void CompleteJob(string task_id)
         {
             if (!string.IsNullOrEmpty(task_id))
             {
-                activeJobs.TryRemove(task_id, out _);
+                _activeJobs.TryRemove(task_id, out _);
             }
         }
 
         public string GetAgentResponseString()
         {
-            var delegates = new List<DelegateMessage>();
-            while (delegateMessages.TryDequeue(out var dm))
-            {
-                delegates.Add(dm);
-            }
+            List<DelegateMessage>? delegates = DrainQueue(_delegateMessages);
+            List<InteractMessage>? interactive = DrainQueue(_interactiveOut);
+            (List<ServerDatagram>? socks, List<ServerDatagram>? rpfwd) = _proxyQueue.Drain();
 
-            var interactive = new List<InteractMessage>();
-            while (interactiveOut.TryDequeue(out var im))
-            {
-                interactive.Add(im);
-            }
-
-            (List<ServerDatagram>? socks, List<ServerDatagram>? rpfwd) = DrainAllDatagrams();
-
-            GetTasking gt = new GetTasking()
+            var gt = new GetTasking
             {
                 action = "get_tasking",
                 tasking_size = -1,
-                delegates = delegates.Count > 0 ? delegates : null,
+                delegates = delegates,
                 socks = socks,
-                responses = this.GetTaskResponses(),
+                responses = GetTaskResponses(),
                 rpfwd = rpfwd,
-                interactive = interactive.Count > 0 ? interactive : null,
+                interactive = interactive,
             };
 
             return JsonSerializer.Serialize(gt, GetTaskingJsonContext.Default.GetTasking);
@@ -633,201 +254,70 @@ namespace Agent.Managers
 
         public bool HasResponses()
         {
-            bool hasKeylogs;
-            lock (klLock)
-            {
-                hasKeylogs = !string.IsNullOrEmpty(klTask) && klLogs.Count > 0;
-            }
-
-            return !this.responseResults.IsEmpty
-                || !this.responseStrings.IsEmpty
-                || !this.delegateMessages.IsEmpty
-                || HasPendingProxyDatagrams()
-                || !this.interactiveOut.IsEmpty
-                || hasKeylogs;
+            return _responses.HasPending
+                || !_delegateMessages.IsEmpty
+                || _proxyQueue.HasPending()
+                || !_interactiveOut.IsEmpty
+                || _keylogs.HasPending;
         }
 
         public bool CaptureStdOut(string task_id)
         {
-            if (stdOutIsMonitored)
+            lock (_stdOutLock)
             {
-                return false;
-            }
+                if (_stdOutCaptured)
+                {
+                    return false;
+                }
 
-            origStdOut = Console.Out;
-            monitoring_task = task_id;
-            stdOutIsMonitored = true;
-            return true;
+                _origStdOut = Console.Out;
+                _stdOutCaptured = true;
+                return true;
+            }
         }
 
         public bool ReleaseStdOut()
         {
-            stdOutIsMonitored = false;
-            if (origStdOut is not null)
+            lock (_stdOutLock)
             {
-                Console.SetOut(origStdOut);
-                origStdOut = null;
+                if (_origStdOut is not null)
+                {
+                    Console.SetOut(_origStdOut);
+                    _origStdOut = null;
+                }
+
+                _stdOutCaptured = false;
+                return true;
             }
-            return true;
         }
 
         public bool StdIsBusy()
         {
-            return stdOutIsMonitored;
-        }
-
-        public Task<string> GetStdOut()
-        {
-            return Task.FromResult(string.Empty);
-        }
-
-        private (List<ServerDatagram>? Socks, List<ServerDatagram>? Rpfwd) DrainAllDatagrams()
-        {
-            List<DetachedDatagram>? detachedSocks = null;
-            List<DetachedDatagram>? detachedRpfwd = null;
-            TaskCompletionSource<bool>? signalToRelease = null;
-
-            lock (datagramUpdateLock)
+            lock (_stdOutLock)
             {
-                int remainingBudget = MaxDrainBytes;
-                int drainedBytes = 0;
-
-                if (drainRpfwdFirst)
-                {
-                    if (!rpfwdOut.IsEmpty)
-                    {
-                        detachedRpfwd = new List<DetachedDatagram>();
-                        drainedBytes += rpfwdOut.Drain(ref remainingBudget, detachedRpfwd);
-                    }
-
-                    if (!socksOut.IsEmpty)
-                    {
-                        detachedSocks = new List<DetachedDatagram>();
-                        drainedBytes += socksOut.Drain(ref remainingBudget, detachedSocks);
-                    }
-                }
-                else
-                {
-                    if (!socksOut.IsEmpty)
-                    {
-                        detachedSocks = new List<DetachedDatagram>();
-                        drainedBytes += socksOut.Drain(ref remainingBudget, detachedSocks);
-                    }
-
-                    if (!rpfwdOut.IsEmpty)
-                    {
-                        detachedRpfwd = new List<DetachedDatagram>();
-                        drainedBytes += rpfwdOut.Drain(ref remainingBudget, detachedRpfwd);
-                    }
-                }
-
-                drainRpfwdFirst = !drainRpfwdFirst;
-
-                if (drainedBytes > 0)
-                {
-                    totalBufferedBytes = Math.Max(0, totalBufferedBytes - drainedBytes);
-                    signalToRelease = backpressureSignal;
-                    backpressureSignal = CreateSignal();
-                }
-            }
-
-            signalToRelease?.TrySetResult(true);
-
-            // Base64 encoding and ArrayPool returns happen strictly OUTSIDE the lock.
-            List<ServerDatagram>? encodedSocks = EncodeDetached(detachedSocks);
-            List<ServerDatagram>? encodedRpfwd = EncodeDetached(detachedRpfwd);
-            return (encodedSocks, encodedRpfwd);
-        }
-
-        private static List<ServerDatagram>? EncodeDetached(List<DetachedDatagram>? detached)
-        {
-            if (detached is null || detached.Count == 0)
-            {
-                return null;
-            }
-
-            var result = new List<ServerDatagram>(detached.Count);
-            foreach (DetachedDatagram item in detached)
-            {
-                result.Add(item.EncodeAndRelease());
-            }
-
-            return result;
-        }
-
-        private async ValueTask WaitForBackpressureSlowAsync(
-            DatagramBufferMap map,
-            int serverId,
-            Task initialWaitTask,
-            CancellationToken cancellationToken)
-        {
-            Task currentWait = initialWaitTask;
-            while (true)
-            {
-                await currentWait.WaitAsync(cancellationToken).ConfigureAwait(false);
-                lock (datagramUpdateLock)
-                {
-                    if (!IsBackpressuredLocked(map, serverId))
-                    {
-                        return;
-                    }
-
-                    currentWait = backpressureSignal.Task;
-                }
+                return _stdOutCaptured;
             }
         }
 
-        private bool IsBackpressuredLocked(DatagramBufferMap map, int serverId)
+        public Task<string> GetStdOut() => Task.FromResult(string.Empty);
+
+        public void Dispose()
         {
-            return totalBufferedBytes >= MaxTotalBufferedBytes
-                || map.GetBufferedBytes(serverId) >= MaxBufferedBytesPerConnection;
+            _proxyQueue.Dispose();
+            _responseSignal.Pulse();
+            _proxySignal.Pulse();
         }
 
-        private bool HasPendingProxyDatagrams()
+        private static List<T>? DrainQueue<T>(ConcurrentQueue<T> queue)
         {
-            lock (datagramUpdateLock)
+            List<T>? items = null;
+            while (queue.TryDequeue(out T? item))
             {
-                return !socksOut.IsEmpty || !rpfwdOut.IsEmpty;
-            }
-        }
-
-        private DatagramBufferMap? GetMap(DatagramSource source)
-        {
-            return source switch
-            {
-                DatagramSource.Socks5 => socksOut,
-                DatagramSource.RPortFwd => rpfwdOut,
-                _ => null
-            };
-        }
-
-        private void SignalResponsesAvailable()
-        {
-            TaskCompletionSource<bool> toComplete;
-            lock (signalLock)
-            {
-                toComplete = responseSignal;
-                responseSignal = CreateSignal();
+                items ??= new List<T>();
+                items.Add(item);
             }
 
-            toComplete.TrySetResult(true);
-        }
-
-        private void SignalProxyAvailable()
-        {
-            TaskCompletionSource<bool> toComplete;
-            lock (signalLock)
-            {
-                toComplete = proxySignal;
-                proxySignal = CreateSignal();
-            }
-
-            toComplete.TrySetResult(true);
-        }
-
-        private static TaskCompletionSource<bool> CreateSignal()
-        {
-            return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return items;
         }
     }
 }

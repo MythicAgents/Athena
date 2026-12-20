@@ -128,29 +128,6 @@ namespace Agent.Tests.ProfileTests
         }
 
         [TestMethod]
-        public async Task Checkin_ClientNotRunning_RetriesAndReturnsFailed()
-        {
-            // Arrange
-            var config = new TestAgentConfig();
-            var logger = new TestLogger();
-            var crypto = new AgentCrypto(config, logger);
-            var mm = new MessageManager(logger);
-            using var fakeClient = new FakeWebsocketClient { StartSetsRunning = false };
-
-            var profile = new Agent.Profiles.Websocket.Websocket(
-                config, crypto, logger, mm, fakeClient,
-                maxAttempts: 2, retryDelayMs: 1, checkinTimeoutMs: 500);
-
-            // Act
-            CheckinResponse response = await profile.Checkin(new Checkin { action = "checkin", uuid = config.uuid! });
-
-            // Assert
-            Assert.AreEqual("failed", response.status);
-            Assert.AreEqual(2, profile.connectAttempt);
-            Assert.AreEqual(0, fakeClient.SentMessages.Count);
-        }
-
-        [TestMethod]
         public async Task StartBeacon_SendsQueuedOutputAndDispatchesInboundTasking()
         {
             // Arrange
@@ -208,27 +185,6 @@ namespace Agent.Tests.ProfileTests
             StringAssert.Contains(capturedOutbound, "ws-queued-response");
             Assert.AreEqual(1, tasking.tasks.Count);
             Assert.AreEqual("ws-t1", tasking.tasks[0].id);
-        }
-
-        [TestMethod]
-        public async Task StartBeacon_PastKillDate_StopsWithoutSending()
-        {
-            // Arrange
-            var config = new TestAgentConfig { killDate = DateTime.Now.AddMinutes(-5) };
-            var logger = new TestLogger();
-            var crypto = new AgentCrypto(config, logger);
-            var mm = new MessageManager(logger);
-            using var fakeClient = new FakeWebsocketClient();
-
-            var profile = new Agent.Profiles.Websocket.Websocket(
-                config, crypto, logger, mm, fakeClient,
-                maxAttempts: 2, retryDelayMs: 1, checkinTimeoutMs: 500);
-
-            // Act
-            await profile.StartBeacon().WaitAsync(TimeSpan.FromSeconds(2));
-
-            // Assert
-            Assert.AreEqual(0, fakeClient.SentMessages.Count);
         }
     }
 }

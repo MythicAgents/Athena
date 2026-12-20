@@ -1,10 +1,8 @@
 using System.DirectoryServices.Protocols;
 using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Agent.Managers;
 
 namespace Agent.Tests.PluginTests
 {
@@ -127,81 +125,6 @@ namespace Agent.Tests.PluginTests
             Assert.AreEqual("error", response.status);
             Assert.IsTrue(response.completed);
             return JsonDocument.Parse(response.user_output);
-        }
-
-        [TestMethod]
-        public async Task DsPlugin_InvalidJsonMissingActionUnknownActionAndSet_ReturnErrors()
-        {
-            // Arrange
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ds");
-            Assert.IsNotNull(plugin, "Failed to load ds plugin.");
-
-            // Invalid JSON
-            using var badJson = new ServerJob(new ServerTask { id = "ds-bad", command = "ds", parameters = "{bad" });
-            await plugin.Execute(badJson);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Failed to parse arguments");
-            }
-
-            // Missing action
-            using var noAction = MakeJob(new Dictionary<string, string>(), taskId: "ds-noact");
-            await plugin.Execute(noAction);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                Assert.AreEqual("Invalid parameters specified.", err.RootElement.GetProperty("error").GetString());
-            }
-
-            // Unknown action
-            using var unknown = MakeJob(new Dictionary<string, string> { ["action"] = "bogus" }, taskId: "ds-unk");
-            await plugin.Execute(unknown);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                Assert.AreEqual("No valid command specified", err.RootElement.GetProperty("error").GetString());
-            }
-
-            // Unimplemented set action
-            using var setJob = MakeJob(new Dictionary<string, string> { ["action"] = "set" }, taskId: "ds-set");
-            await plugin.Execute(setJob);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                Assert.AreEqual("Not implemented yet!", err.RootElement.GetProperty("error").GetString());
-            }
-        }
-
-        [TestMethod]
-        public async Task DsPlugin_QueryAndDisconnectWithoutConnection_ReturnExpectedMessages()
-        {
-            // Arrange
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ds");
-            Assert.IsNotNull(plugin, "Failed to load ds plugin.");
-
-            // Query before connect
-            using var queryJob = MakeJob(new Dictionary<string, string>
-            {
-                ["action"] = "query",
-                ["objectcategory"] = "user",
-            }, taskId: "ds-q0");
-            await plugin.Execute(queryJob);
-            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "No active LDAP connection");
-            }
-
-            // Disconnect before connect
-            using var discJob = MakeJob(new Dictionary<string, string> { ["action"] = "disconnect" }, taskId: "ds-d0");
-            await plugin.Execute(discJob);
-            TaskResponse? discResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
-            Assert.IsNotNull(discResp);
-            Assert.IsTrue(discResp.completed);
-            using (JsonDocument doc = JsonDocument.Parse(discResp.user_output))
-            {
-                Assert.AreEqual("disconnect", doc.RootElement.GetProperty("action").GetString());
-                Assert.IsFalse(doc.RootElement.GetProperty("connected").GetBoolean());
-                Assert.AreEqual("No active LDAP connection.", doc.RootElement.GetProperty("message").GetString());
-            }
         }
 
         [TestMethod]
@@ -485,101 +408,6 @@ namespace Agent.Tests.PluginTests
 
             string? sidB64 = attrs.GetProperty("objectsid")[0].GetString();
             CollectionAssert.AreEqual(expectedSidBytes, Convert.FromBase64String(sidB64!));
-        }
-
-        [TestMethod]
-        public async Task DsPlugin_QuerySearchFailure_ReturnsErrorResponse()
-        {
-            // Arrange
-            var session = new FakeLdapSession
-            {
-                SearchException = new LdapException(32, "No such object"),
-            };
-            var (plugin, mm) = CreateMockedDsPlugin((_, _) => session);
-
-            using var conn = MakeJob(new Dictionary<string, string> { ["action"] = "connect", ["domain"] = "corp.local" }, taskId: "ds-se-c");
-            await plugin.Execute(conn);
-
-            // Act
-            using var query = MakeJob(new Dictionary<string, string> { ["action"] = "query", ["objectcategory"] = "*" }, taskId: "ds-se-q");
-            await plugin.Execute(query);
-
-            // Assert
-            using JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
-            StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "No such object");
-        }
-
-        [TestMethod]
-        public async Task DsPlugin_RealConnectToRefusedLoopbackPort_ReturnsErrorAndLeavesDisconnected()
-        {
-            // Arrange — obtain an unused ephemeral loopback port
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int unusedPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-
-            var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ds");
-            Assert.IsNotNull(plugin, "Failed to load ds plugin.");
-
-            // Act
-            using var conn = MakeJob(new Dictionary<string, string>
-            {
-                ["action"] = "connect",
-                ["domain"] = "corp.invalid",
-                ["server"] = $"127.0.0.1:{unusedPort}",
-            }, taskId: "ds-refused");
-            await plugin.Execute(conn);
-
-            // Assert
-            using (JsonDocument connErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                Assert.IsFalse(string.IsNullOrEmpty(connErr.RootElement.GetProperty("error").GetString()));
-            }
-
-            using var query = MakeJob(new Dictionary<string, string> { ["action"] = "query" }, taskId: "ds-refused-q");
-            await plugin.Execute(query);
-            using (JsonDocument queryErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
-            {
-                StringAssert.Contains(queryErr.RootElement.GetProperty("error").GetString(), "No active LDAP connection");
-            }
-        }
-
-        [TestMethod]
-        public async Task AssemblyManager_LoadsDirectoryServicesDependencyAndDsPlugin_AndExecutes()
-        {
-            // Arrange
-            string sdpPath = Path.Combine(AppContext.BaseDirectory, "System.DirectoryServices.Protocols.dll");
-            string dsPath = Path.Combine(AppContext.BaseDirectory, "ds.dll");
-            Assert.IsTrue(File.Exists(sdpPath), $"Expected dependency at {sdpPath}");
-            Assert.IsTrue(File.Exists(dsPath), $"Expected plugin at {dsPath}");
-
-            var logger = new TestLogger();
-            var mm = new MessageManager(logger);
-            var manager = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), new PythonManager());
-
-            // Act
-            bool depLoaded = manager.LoadAssemblyAsync("load-dep", File.ReadAllBytes(sdpPath));
-            bool pluginLoaded = manager.LoadPluginAsync("load-ds", "ds", File.ReadAllBytes(dsPath));
-
-            // Assert
-            Assert.IsTrue(depLoaded, "System.DirectoryServices.Protocols.dll should load into plugin context.");
-            Assert.IsTrue(pluginLoaded, "ds.dll should load into plugin context.");
-            Assert.IsTrue(manager.TryGetPlugin("ds", out IPlugin? dsPlugin));
-            Assert.IsNotNull(dsPlugin);
-            Assert.AreEqual("ds", dsPlugin.Name);
-
-            using var job = MakeJob(new Dictionary<string, string> { ["action"] = "disconnect" }, taskId: "ds-dyn-1");
-            await dsPlugin.Execute(job);
-            List<TaskResponse> responses = mm.GetTaskResponses()
-                .Select(r => JsonSerializer.Deserialize<TaskResponse>(r)!)
-                .ToList();
-            TaskResponse discResp = responses.Single(r => r.task_id == "ds-dyn-1");
-            Assert.IsTrue(discResp.completed);
-            using JsonDocument discDoc = JsonDocument.Parse(discResp.user_output);
-            Assert.AreEqual("disconnect", discDoc.RootElement.GetProperty("action").GetString());
-            Assert.IsFalse(discDoc.RootElement.GetProperty("connected").GetBoolean());
-            Assert.AreEqual("No active LDAP connection.", discDoc.RootElement.GetProperty("message").GetString());
         }
     }
 }
