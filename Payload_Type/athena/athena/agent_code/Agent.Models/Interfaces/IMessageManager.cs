@@ -155,13 +155,13 @@ namespace Agent.Interfaces
             bool completed = true) =>
             messageManager.WriteRawNdJson(task_id, SerializeError(error, code), completed, "error");
 
-        internal static string NormalizeNdJsonLine(string jsonLine) =>
+        public static string NormalizeNdJsonLine(string jsonLine) =>
             jsonLine.TrimEnd('\r', '\n')
                 .Replace("\r\n", " ", StringComparison.Ordinal)
                 .Replace('\r', ' ')
                 .Replace('\n', ' ');
 
-        internal static string SerializeError(string error, string? code) =>
+        public static string SerializeError(string error, string? code) =>
             JsonSerializer.Serialize(
                 new ErrorOutput { Error = error, Code = code },
                 StructuredOutputJsonContext.Default.ErrorOutput);

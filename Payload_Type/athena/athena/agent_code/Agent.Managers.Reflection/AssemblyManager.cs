@@ -475,6 +475,6 @@ namespace Agent.Managers
             string.Equals(simpleName, ContractAssemblyName, StringComparison.OrdinalIgnoreCase);
 
         private static Exception UnwrapException(Exception ex) =>
-            ex is TargetInvocationException { InnerException: not null } tie ? tie.InnerException : ex;
+            ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
     }
 }

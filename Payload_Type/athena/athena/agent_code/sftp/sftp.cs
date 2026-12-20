@@ -595,7 +595,7 @@ namespace sftp
 
         private async Task Connect(string task_id, SftpArgs args, CancellationToken ct)
         {
-            var (hostname, port) = ParseHostAndPort(args.hostname);
+            var (hostname, port) = ParseHostAndPort(args.hostname!);
 
             ISftpSession? session = null;
             PrivateKeyFile? pkf = null;
