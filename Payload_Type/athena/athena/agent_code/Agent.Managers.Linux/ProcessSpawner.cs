@@ -1,12 +1,12 @@
 ﻿using Agent.Interfaces;
+using Agent.Models;
 using Microsoft.Win32.SafeHandles;
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Agent.Models;
 
 namespace Agent.Utilities
 {
-    public class ProcessSpawner : ISpawner
+    public class ProcessSpawner : ISpawner, IDisposable
     {
         private readonly IMessageManager messageManager;
         private readonly ILogger logger;
@@ -20,6 +20,8 @@ namespace Agent.Utilities
 
         public Task<bool> Spawn(SpawnOptions opts)
         {
+            ArgumentNullException.ThrowIfNull(opts);
+
             string[] parts = Misc.SplitCommandLine(opts.commandline);
             if (parts.Length == 0)
             {
@@ -27,25 +29,22 @@ namespace Agent.Utilities
                 return Task.FromResult(false);
             }
 
-            string executableName = parts[0];
-            string arguments = parts.Length > 1 ? string.Join(" ", parts[1..]) : string.Empty;
-
-            ProcessStartInfo pInfo = new ProcessStartInfo
-            {
-                FileName = executableName,
-                Arguments = arguments
-            };
-
             bool captureOutput = opts.output && !opts.suspended;
 
-            if (captureOutput)
+            var pInfo = new ProcessStartInfo
             {
-                pInfo.RedirectStandardOutput = true;
-                pInfo.RedirectStandardError = true;
-                pInfo.UseShellExecute = false;
+                FileName = parts[0],
+                UseShellExecute = false,
+                RedirectStandardOutput = captureOutput,
+                RedirectStandardError = captureOutput
+            };
+
+            for (int i = 1; i < parts.Length; i++)
+            {
+                pInfo.ArgumentList.Add(parts[i]);
             }
 
-            Process proc = new Process()
+            var proc = new Process
             {
                 StartInfo = pInfo,
                 EnableRaisingEvents = false
@@ -53,7 +52,7 @@ namespace Agent.Utilities
 
             if (captureOutput)
             {
-                proc.OutputDataReceived += (sender, args) =>
+                proc.OutputDataReceived += (_, args) =>
                 {
                     if (args.Data is not null)
                     {
@@ -63,7 +62,7 @@ namespace Agent.Utilities
                             StructuredOutputJsonContext.Default.StreamOutputChunk);
                     }
                 };
-                proc.ErrorDataReceived += (sender, args) =>
+                proc.ErrorDataReceived += (_, args) =>
                 {
                     if (args.Data is not null)
                     {
@@ -75,7 +74,7 @@ namespace Agent.Utilities
                 };
             }
 
-            proc.Exited += (sender, args) =>
+            proc.Exited += (_, _) =>
             {
                 if (captureOutput)
                 {
@@ -90,14 +89,8 @@ namespace Agent.Utilities
                     }
                 }
 
-                if (this.processes.TryRemove(opts.task_id, out var exitedProc))
-                {
-                    exitedProc.Dispose();
-                }
-                else
-                {
-                    proc.Dispose();
-                }
+                this.processes.TryRemove(new KeyValuePair<string, Process>(opts.task_id, proc));
+                proc.Dispose();
             };
 
             try
@@ -125,7 +118,7 @@ namespace Agent.Utilities
             }
             catch (Exception ex)
             {
-                this.processes.TryRemove(opts.task_id, out _);
+                this.processes.TryRemove(new KeyValuePair<string, Process>(opts.task_id, proc));
                 proc.Dispose();
                 logger?.Debug($"Failed to start process: {ex.Message}");
                 return Task.FromResult(false);
@@ -155,6 +148,17 @@ namespace Agent.Utilities
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
             {
                 return false;
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var kvp in this.processes)
+            {
+                if (this.processes.TryRemove(kvp))
+                {
+                    kvp.Value.Dispose();
+                }
             }
         }
     }

@@ -11,15 +11,19 @@ namespace Agent.Utilities
         public static extern bool CreateProcess(
            string? lpApplicationName,
            string lpCommandLine,
-           SECURITY_ATTRIBUTES lpProcessAttributes,
-           SECURITY_ATTRIBUTES lpThreadAttributes,
-           bool bInheritHandles,
+           IntPtr lpProcessAttributes,
+           IntPtr lpThreadAttributes,
+           [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles,
            CreateProcessFlags dwCreationFlags,
            IntPtr lpEnvironment,
            string? lpCurrentDirectory,
            [In] ref STARTUPINFOEX lpStartupInfo,
            out PROCESS_INFORMATION lpProcessInformation
         );
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
