@@ -79,7 +79,7 @@ class SmbUnlinkArguments(TaskArguments):
 
 class SmbUnlinkCommand(DirectSubcommandBase):
     cmd = "smb-unlink"
-    parent_command = "smb"
+    parent_command = "p2p-smb"
     needs_admin = False
     script_only = False
     help_cmd = "smb-unlink [hostname|link_id] [pipename]"
@@ -87,7 +87,7 @@ class SmbUnlinkCommand(DirectSubcommandBase):
     version = 1
     author = "@checkymander"
     argument_class = SmbUnlinkArguments
-    browser_script = BrowserScript(script_name="smb", author="@checkymander")
+    browser_script = BrowserScript(script_name="p2p-smb", author="@checkymander")
     attackmapping = []
     attributes = CommandAttributes(
         load_only=True,

@@ -87,8 +87,8 @@ def get_inject_shellcode_commands() -> list[str]:
     return ["inject-assembly"]
 
 
-def get_ds_commands() -> list[str]:
-    return ["ds-connect", "ds-query", "ds-disconnect"]
+def get_ldap_commands() -> list[str]:
+    return ["ldap-connect", "ldap-query", "ldap-disconnect"]
 
 
 def get_smb_commands() -> list[str]:
@@ -160,8 +160,8 @@ def get_plugin_subcommands() -> dict[str, list[str]]:
     return {
         "coff": get_coff_commands(),
         "inject-shellcode": get_inject_shellcode_commands(),
-        "ds": get_ds_commands(),
-        "smb": get_smb_commands(),
+        "ldap": get_ldap_commands(),
+        "p2p-smb": get_smb_commands(),
         "reg": get_reg_commands(),
         "token": get_token_commands(),
         "http-server": get_http_server_commands(),

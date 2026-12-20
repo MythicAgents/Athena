@@ -78,10 +78,10 @@ def _make_cmd(cmd_cls):
 # Load all modules under test
 load_mod = _load_mod("load.py", "load")
 builder_mod = _load_mod("builder.py", "builder")
-ds_mod = _load_mod("ds.py", "ds")
-ds_connect_mod = _load_mod("ds-connect.py", "ds_connect")
-ds_query_mod = _load_mod("ds-query.py", "ds_query")
-ds_disconnect_mod = _load_mod("ds-disconnect.py", "ds_disconnect")
+ldap_mod = _load_mod("ldap.py", "ldap")
+ldap_connect_mod = _load_mod("ldap-connect.py", "ldap_connect")
+ldap_query_mod = _load_mod("ldap-query.py", "ldap_query")
+ldap_disconnect_mod = _load_mod("ldap-disconnect.py", "ldap_disconnect")
 smb_link_mod = _load_mod("smb-link.py", "smb_link")
 smb_unlink_mod = _load_mod("smb-unlink.py", "smb_unlink")
 smb_list_mod = _load_mod("smb-list.py", "smb_list")
@@ -113,8 +113,8 @@ class TestRegistryAndLoadExpansion:
     @pytest.mark.parametrize(
         ("parent", "expected_subcommands"),
         [
-            ("ds", ["ds-connect", "ds-query", "ds-disconnect"]),
-            ("smb", ["smb-link", "smb-unlink", "smb-list"]),
+            ("ldap", ["ldap-connect", "ldap-query", "ldap-disconnect"]),
+            ("p2p-smb", ["smb-link", "smb-unlink", "smb-list"]),
             ("reg", ["reg-query", "reg-add", "reg-delete"]),
             ("token", ["token-make", "token-steal", "token-list"]),
             ("http-server", ["http-server-start", "http-server-host", "http-server-list", "http-server-stop"]),
@@ -135,13 +135,13 @@ class TestRegistryAndLoadExpansion:
     @pytest.mark.parametrize(
         ("parent", "subcommand"),
         [
-            ("smb", "smb-link"),
+            ("p2p-smb", "smb-link"),
             ("reg", "reg-query"),
             ("token", "token-make"),
             ("http-server", "http-server-stop"),
             ("rportfwd", "rportfwd-start"),
             ("keylogger", "keylogger-stop"),
-            ("ds", "ds-disconnect"),
+            ("ldap", "ldap-disconnect"),
         ],
     )
     def test_load_rejects_direct_loading_of_split_subcommands(self, tmp_path, parent, subcommand):
@@ -155,10 +155,10 @@ class TestRegistryAndLoadExpansion:
         mock_msg.assert_awaited_once()
 
 
-class TestDsSplitCommands:
-    def test_ds_connect_credential_store_extracts_fields_and_redacts_password(self):
+class TestLdapSplitCommands:
+    def test_ldap_connect_credential_store_extracts_fields_and_redacts_password(self):
         task_data = _make_task_data(
-            ds_connect_mod.DsConnectArguments,
+            ldap_connect_mod.LdapConnectArguments,
             {
                 "credential": {"account": "jdoe", "credential": "SuperSecret!", "realm": "corp.local"},
                 "server": "dc01.corp.local",
@@ -166,10 +166,10 @@ class TestDsSplitCommands:
             group_name="Credential Store",
             location="modal",
         )
-        resp = asyncio.run(_make_cmd(ds_connect_mod.DsConnectCommand).create_go_tasking(task_data))
+        resp = asyncio.run(_make_cmd(ldap_connect_mod.LdapConnectCommand).create_go_tasking(task_data))
 
         assert resp.Success is True
-        assert resp.CommandName == "ds"
+        assert resp.CommandName == "ldap"
         assert "SuperSecret!" not in resp.DisplayParams
         assert "corp.local\\jdoe" in resp.DisplayParams
         payload = json.loads(str(task_data.args))
@@ -181,29 +181,29 @@ class TestDsSplitCommands:
             "server": "dc01.corp.local",
         }
 
-    def test_ds_query_supports_cli_and_trust_category(self):
+    def test_ldap_query_supports_cli_and_trust_category(self):
         task_data = _make_task_data(
-            ds_query_mod.DsQueryArguments,
+            ldap_query_mod.LdapQueryArguments,
             '(name=*) trust -properties cn,trustPartner',
         )
         assert task_data.args.get_arg("ldapfilter") == "(name=*)"
         assert task_data.args.get_arg("objectcategory") == "trust"
         assert task_data.args.get_arg("properties") == "cn,trustPartner"
 
-    def test_ds_disconnect_dispatches_directly_to_ds(self):
-        task_data = _make_task_data(ds_disconnect_mod.DsDisconnectArguments, "")
-        resp = asyncio.run(_make_cmd(ds_disconnect_mod.DsDisconnectCommand).create_go_tasking(task_data))
+    def test_ldap_disconnect_dispatches_directly_to_ldap(self):
+        task_data = _make_task_data(ldap_disconnect_mod.LdapDisconnectArguments, "")
+        resp = asyncio.run(_make_cmd(ldap_disconnect_mod.LdapDisconnectCommand).create_go_tasking(task_data))
 
         assert resp.Success is True
-        assert resp.CommandName == "ds"
+        assert resp.CommandName == "ldap"
         assert json.loads(str(task_data.args)) == {"action": "disconnect"}
 
-    def test_ds_parent_parses_cli_and_redacts_password(self):
+    def test_ldap_parent_parses_cli_and_redacts_password(self):
         task_data = _make_task_data(
-            ds_mod.DsArguments,
+            ldap_mod.LdapArguments,
             "connect -username admin -password Hunter2 -domain corp.local",
         )
-        resp = asyncio.run(_make_cmd(ds_mod.DsCommand).create_go_tasking(task_data))
+        resp = asyncio.run(_make_cmd(ldap_mod.LdapCommand).create_go_tasking(task_data))
 
         assert resp.Success is True
         assert "Hunter2" not in resp.DisplayParams
@@ -215,7 +215,7 @@ class TestSmbSplitCommands:
         cli_td = _make_task_data(smb_link_mod.SmbLinkArguments, "10.0.0.5 athena_pipe")
         resp = asyncio.run(_make_cmd(smb_link_mod.SmbLinkCommand).create_go_tasking(cli_td))
         assert resp.Success is True
-        assert resp.CommandName == "smb"
+        assert resp.CommandName == "p2p-smb"
         assert json.loads(str(cli_td.args)) == {
             "action": "link",
             "hostname": "10.0.0.5",
@@ -235,7 +235,7 @@ class TestSmbSplitCommands:
         )
         resp2 = asyncio.run(_make_cmd(smb_link_mod.SmbLinkCommand).create_go_tasking(conn_td))
         assert resp2.Success is True
-        assert resp2.CommandName == "smb"
+        assert resp2.CommandName == "p2p-smb"
         assert json.loads(str(conn_td.args)) == {
             "action": "link",
             "hostname": "DC01",
@@ -246,7 +246,7 @@ class TestSmbSplitCommands:
         bare_td = _make_task_data(smb_unlink_mod.SmbUnlinkArguments, "")
         resp_bare = asyncio.run(_make_cmd(smb_unlink_mod.SmbUnlinkCommand).create_go_tasking(bare_td))
         assert resp_bare.Success is True
-        assert resp_bare.CommandName == "smb"
+        assert resp_bare.CommandName == "p2p-smb"
         assert json.loads(str(bare_td.args))["action"] == "unlink"
 
         link_td = _make_task_data(
@@ -263,7 +263,7 @@ class TestSmbSplitCommands:
         )
         resp_link = asyncio.run(_make_cmd(smb_unlink_mod.SmbUnlinkCommand).create_go_tasking(link_td))
         assert resp_link.Success is True
-        assert resp_link.CommandName == "smb"
+        assert resp_link.CommandName == "p2p-smb"
         assert json.loads(str(link_td.args)) == {
             "action": "unlink",
             "link_id": "8528a3ab-08e9-42dc-9d24-41a7c51116ef",
@@ -275,7 +275,7 @@ class TestSmbSplitCommands:
         td = _make_task_data(smb_list_mod.SmbListArguments, "")
         resp = asyncio.run(_make_cmd(smb_list_mod.SmbListCommand).create_go_tasking(td))
         assert resp.Success is True
-        assert resp.CommandName == "smb"
+        assert resp.CommandName == "p2p-smb"
         assert json.loads(str(td.args)) == {"action": "list"}
 
 

@@ -145,23 +145,23 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_InMemory_StreamsValidZipArchiveAndCompletes()
+        public async Task ZipDownload_InMemory_StreamsValidZipArchiveAndCompletes()
         {
             // Arrange
-            var (plugin, mm) = LoadPlugin("zip-dl", chunkSize: 512);
-            var zipDl = (IFilePlugin)plugin;
+            var (plugin, mm) = LoadPlugin("zip-download", chunkSize: 512);
+            var zipDownload = (IFilePlugin)plugin;
             string sourcePath = Utilities.CreateTempDirectoryWithFiles(fileCount: 3);
 
             try
             {
-                using var job = MakeJob("zip-dl", new Dictionary<string, object>
+                using var job = MakeJob("zip-download", new Dictionary<string, object>
                 {
                     ["source"] = sourcePath,
                     ["write"] = false,
                 });
 
                 // Act
-                await zipDl.Execute(job);
+                await zipDownload.Execute(job);
                 DownloadTaskResponse? init = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(init?.download);
                 Assert.IsTrue(init.download.total_chunks >= 1);
@@ -178,7 +178,7 @@ namespace Agent.Tests.PluginTests
                 DownloadTaskResponse? last = null;
                 for (int i = 1; i <= init.download.total_chunks; i++)
                 {
-                    await zipDl.HandleNextMessage(new ServerTaskingResponse
+                    await zipDownload.HandleNextMessage(new ServerTaskingResponse
                     {
                         task_id = "1",
                         file_id = "zip-mem-1",
@@ -216,17 +216,17 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_WriteToDisk_CreatesArchiveAndStreamsAllChunks()
+        public async Task ZipDownload_WriteToDisk_CreatesArchiveAndStreamsAllChunks()
         {
             // Arrange
-            var (plugin, mm) = LoadPlugin("zip-dl", chunkSize: 1024);
-            var zipDl = (IFilePlugin)plugin;
+            var (plugin, mm) = LoadPlugin("zip-download", chunkSize: 1024);
+            var zipDownload = (IFilePlugin)plugin;
             string sourcePath = Utilities.CreateTempDirectoryWithFiles(fileCount: 2);
-            string destZip = Path.Combine(Path.GetTempPath(), $"athena_zipdl_{Guid.NewGuid():N}.zip");
+            string destZip = Path.Combine(Path.GetTempPath(), $"athena_zipdownload_{Guid.NewGuid():N}.zip");
 
             try
             {
-                using var job = MakeJob("zip-dl", new Dictionary<string, object>
+                using var job = MakeJob("zip-download", new Dictionary<string, object>
                 {
                     ["source"] = sourcePath,
                     ["destination"] = destZip,
@@ -234,7 +234,7 @@ namespace Agent.Tests.PluginTests
                 });
 
                 // Act
-                await zipDl.Execute(job);
+                await zipDownload.Execute(job);
                 DownloadTaskResponse? init = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(init?.download);
                 Assert.IsTrue(File.Exists(destZip));
@@ -247,7 +247,7 @@ namespace Agent.Tests.PluginTests
                 DownloadTaskResponse? lastChunk = null;
                 for (int i = 1; i <= init.download.total_chunks; i++)
                 {
-                    await zipDl.HandleNextMessage(new ServerTaskingResponse
+                    await zipDownload.HandleNextMessage(new ServerTaskingResponse
                     {
                         task_id = "1",
                         file_id = "zip-disk-1",
@@ -284,18 +284,18 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_WriteTrueWithoutDestination_ReturnsValidationError()
+        public async Task ZipDownload_WriteTrueWithoutDestination_ReturnsValidationError()
         {
             // Arrange
-            var (zipDl, mm) = LoadPlugin("zip-dl");
-            using var job = MakeJob("zip-dl", new Dictionary<string, object>
+            var (zipDownload, mm) = LoadPlugin("zip-download");
+            using var job = MakeJob("zip-download", new Dictionary<string, object>
             {
                 ["source"] = Path.GetTempPath(),
                 ["write"] = true,
             });
 
             // Act
-            await zipDl.Execute(job);
+            await zipDownload.Execute(job);
             TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
@@ -307,18 +307,18 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_DirectoryNotExists_ReturnsError()
+        public async Task ZipDownload_DirectoryNotExists_ReturnsError()
         {
             // Arrange
-            var (zipDl, mm) = LoadPlugin("zip-dl");
-            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_zipdl_missing_{Guid.NewGuid():N}");
-            using var job = MakeJob("zip-dl", new Dictionary<string, string>
+            var (zipDownload, mm) = LoadPlugin("zip-download");
+            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_zipdownload_missing_{Guid.NewGuid():N}");
+            using var job = MakeJob("zip-download", new Dictionary<string, string>
             {
                 ["source"] = missingDir,
             });
 
             // Act
-            await zipDl.Execute(job);
+            await zipDownload.Execute(job);
             TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
@@ -440,6 +440,155 @@ namespace Agent.Tests.PluginTests
                     File.Delete(tempTxt);
                 }
             }
+        }
+
+        [TestMethod]
+        public async Task ZipInspect_NestedFoldersAndEmbeddedZips_ListsInnerEntriesWithArchivePath()
+        {
+            // Arrange
+            var (zipInspect, mm) = LoadPlugin("zip-inspect");
+            string workDir = Path.Combine(Path.GetTempPath(), $"athena_inspect_nested_{Guid.NewGuid():N}");
+            string outerZip = Path.Combine(workDir, "outer.zip");
+            Directory.CreateDirectory(workDir);
+
+            try
+            {
+                byte[] innerZipBytes = CreateInMemoryZip(archive =>
+                {
+                    archive.CreateEntry("inner_folder/");
+                    WriteZipTextEntry(archive, "inner_folder/inner_secret.txt", "inside embedded zip");
+                    archive.CreateEntry("inner_folder/deep/");
+                    WriteZipTextEntry(archive, "inner_folder/deep/deep.txt", "two folders deep");
+                });
+
+                using (var outer = ZipFile.Open(outerZip, ZipArchiveMode.Create))
+                {
+                    WriteZipTextEntry(outer, "root.txt", "top-level");
+                    outer.CreateEntry("nested/");
+                    WriteZipTextEntry(outer, "nested/sub_file.txt", "in folder");
+                    ZipArchiveEntry embeddedEntry = outer.CreateEntry("nested/embedded.zip");
+                    using Stream embeddedStream = embeddedEntry.Open();
+                    embeddedStream.Write(innerZipBytes, 0, innerZipBytes.Length);
+                }
+
+                using var job = MakeJob("zip-inspect", new Dictionary<string, string>
+                {
+                    ["path"] = outerZip,
+                });
+
+                // Act
+                await zipInspect.Execute(job);
+                TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+                // Assert
+                Assert.IsNotNull(response);
+                Assert.IsTrue(response.completed);
+                Assert.AreNotEqual("error", response.status);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                JsonElement entries = doc.RootElement.GetProperty("entries");
+                var byFullName = entries.EnumerateArray().ToDictionary(e => e.GetProperty("full_name").GetString()!);
+
+                Assert.IsTrue(byFullName.ContainsKey("root.txt"));
+                Assert.IsTrue(byFullName.ContainsKey("nested/"));
+                Assert.IsTrue(byFullName["nested/"].GetProperty("is_directory").GetBoolean());
+                Assert.IsTrue(byFullName.ContainsKey("nested/sub_file.txt"));
+
+                Assert.IsTrue(byFullName.ContainsKey("nested/embedded.zip"));
+                JsonElement embeddedMeta = byFullName["nested/embedded.zip"];
+                Assert.IsTrue(embeddedMeta.GetProperty("is_archive").GetBoolean());
+                Assert.IsFalse(embeddedMeta.TryGetProperty("inspect_error", out _));
+
+                const string expectedInnerFile = "nested/embedded.zip!/inner_folder/inner_secret.txt";
+                Assert.IsTrue(byFullName.ContainsKey(expectedInnerFile));
+                JsonElement innerFile = byFullName[expectedInnerFile];
+                Assert.AreEqual("inner_secret.txt", innerFile.GetProperty("name").GetString());
+                Assert.AreEqual("nested/embedded.zip", innerFile.GetProperty("archive_path").GetString());
+                Assert.AreEqual(1, innerFile.GetProperty("depth").GetInt32());
+                Assert.IsFalse(innerFile.GetProperty("is_directory").GetBoolean());
+                Assert.AreEqual("inside embedded zip".Length, innerFile.GetProperty("length").GetInt64());
+
+                const string expectedInnerDir = "nested/embedded.zip!/inner_folder/";
+                Assert.IsTrue(byFullName.ContainsKey(expectedInnerDir));
+                Assert.IsTrue(byFullName[expectedInnerDir].GetProperty("is_directory").GetBoolean());
+
+                const string expectedDeepFile = "nested/embedded.zip!/inner_folder/deep/deep.txt";
+                Assert.IsTrue(byFullName.ContainsKey(expectedDeepFile));
+                Assert.AreEqual("nested/embedded.zip", byFullName[expectedDeepFile].GetProperty("archive_path").GetString());
+            }
+            finally
+            {
+                if (Directory.Exists(workDir))
+                {
+                    Directory.Delete(workDir, recursive: true);
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task ZipInspect_CorruptEmbeddedZip_RecordsInspectErrorWithoutFailingOuterArchive()
+        {
+            // Arrange
+            var (zipInspect, mm) = LoadPlugin("zip-inspect");
+            string outerZip = Path.Combine(Path.GetTempPath(), $"athena_inspect_corrupt_{Guid.NewGuid():N}.zip");
+
+            try
+            {
+                using (var outer = ZipFile.Open(outerZip, ZipArchiveMode.Create))
+                {
+                    WriteZipTextEntry(outer, "good.txt", "still readable");
+                    WriteZipTextEntry(outer, "broken.zip", "definitely not a valid zip archive");
+                }
+
+                using var job = MakeJob("zip-inspect", new Dictionary<string, string>
+                {
+                    ["path"] = outerZip,
+                });
+
+                // Act
+                await zipInspect.Execute(job);
+                TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+                // Assert
+                Assert.IsNotNull(response);
+                Assert.IsTrue(response.completed);
+                Assert.AreNotEqual("error", response.status);
+
+                using JsonDocument doc = JsonDocument.Parse(response.user_output);
+                var byFullName = doc.RootElement.GetProperty("entries")
+                    .EnumerateArray()
+                    .ToDictionary(e => e.GetProperty("full_name").GetString()!);
+
+                Assert.IsTrue(byFullName.ContainsKey("good.txt"));
+                Assert.IsTrue(byFullName.ContainsKey("broken.zip"));
+                Assert.IsTrue(byFullName["broken.zip"].GetProperty("is_archive").GetBoolean());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(byFullName["broken.zip"].GetProperty("inspect_error").GetString()));
+            }
+            finally
+            {
+                if (File.Exists(outerZip))
+                {
+                    File.Delete(outerZip);
+                }
+            }
+        }
+
+        private static byte[] CreateInMemoryZip(Action<ZipArchive> populate)
+        {
+            using var ms = new MemoryStream();
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                populate(archive);
+            }
+
+            return ms.ToArray();
+        }
+
+        private static void WriteZipTextEntry(ZipArchive archive, string entryPath, string content)
+        {
+            ZipArchiveEntry entry = archive.CreateEntry(entryPath);
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write(content);
         }
     }
 }

@@ -93,10 +93,10 @@ class LoadCommand(CommandBase):
                 raise Exception(msg)
 
         command_libraries = {
-            "ds": [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}],
+            "ldap": [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}],
             "ssh": [{"libraryname": "Renci.SshNet.dll", "target": "plugin"},{"libraryname":"BouncyCastle.Cryptography.dll", "target":"plugin"}],
             "sftp": [{"libraryname": "Renci.SshNet.dll", "target": "plugin"},{"libraryname":"BouncyCastle.Cryptography.dll", "target":"plugin"}],
-            "smb": [
+            "p2p-smb": [
                 {"libraryname": "H.Formatters.dll", "target": "plugin"},
                 {"libraryname": "H.Formatters.System.Text.Json.dll", "target": "plugin"},
                 {"libraryname": "NamedPipeServerStream.NetFrameworkVersion.dll", "target": "plugin"},

@@ -37,14 +37,14 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task EchoPlugin_SendsReadyMessageAndEchoesInteractiveInput()
+        public async Task InteractiveEchoPlugin_SendsReadyMessageAndEchoesInteractiveInput()
         {
             // Arrange
             var mm = new MessageManager(new TestLogger());
-            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("echo");
-            Assert.IsNotNull(loaded, "Failed to load echo plugin.");
+            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("interactive-echo");
+            Assert.IsNotNull(loaded, "Failed to load interactive-echo plugin.");
             var echo = (IInteractivePlugin)loaded;
-            using var job = MakeJob("echo", new Dictionary<string, string>(), taskId: "echo-1");
+            using var job = MakeJob("interactive-echo", new Dictionary<string, string>(), taskId: "echo-1");
 
             // Act
             await echo.Execute(job);
@@ -84,14 +84,14 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ShellPlugin_ExecutesCommandAndExitsCleanlyViaInteract()
+        public async Task InteractiveShellPlugin_ExecutesCommandAndExitsCleanlyViaInteract()
         {
             // Arrange
             var mm = new MessageManager(new TestLogger());
-            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("shell");
-            Assert.IsNotNull(loaded, "Failed to load shell plugin.");
+            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("interactive-shell");
+            Assert.IsNotNull(loaded, "Failed to load interactive-shell plugin.");
             var shell = (IInteractivePlugin)loaded;
-            using var job = MakeJob("shell", new Dictionary<string, string>(), taskId: "sh-1");
+            using var job = MakeJob("interactive-shell", new Dictionary<string, string>(), taskId: "sh-1");
 
             bool exitSent = false;
             try
@@ -329,16 +329,16 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ExecuteModulePlugin_HandlesUnloadedModuleUploadKickoffAndChunkErrors()
+        public async Task DotnetModulePlugin_HandlesUnloadedModuleUploadKickoffAndChunkErrors()
         {
             // Arrange
             var mm = new TestMessageManager();
-            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("execute-module");
-            Assert.IsNotNull(loaded, "Failed to load execute-module plugin.");
+            IPlugin? loaded = new PluginLoader(mm).LoadPluginFromDisk("dotnet-module");
+            Assert.IsNotNull(loaded, "Failed to load dotnet-module plugin.");
             var modPlugin = (IFilePlugin)loaded;
 
             // Missing module name
-            using var noName = MakeJob("execute-module", new Dictionary<string, string>(), taskId: "em-1");
+            using var noName = MakeJob("dotnet-module", new Dictionary<string, string>(), taskId: "em-1");
             await modPlugin.Execute(noName);
             TaskResponse? r1 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r1);
@@ -350,7 +350,7 @@ namespace Agent.Tests.PluginTests
             }
 
             // Unloaded module without file
-            using var unloaded = MakeJob("execute-module", new Dictionary<string, string> { ["name"] = "notloaded" }, taskId: "em-2");
+            using var unloaded = MakeJob("dotnet-module", new Dictionary<string, string> { ["name"] = "notloaded" }, taskId: "em-2");
             await modPlugin.Execute(unloaded);
             TaskResponse? r2 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r2);
@@ -363,7 +363,7 @@ namespace Agent.Tests.PluginTests
             }
 
             // Start module upload
-            using var uploadStart = MakeJob("execute-module", new Dictionary<string, string>
+            using var uploadStart = MakeJob("dotnet-module", new Dictionary<string, string>
             {
                 ["name"] = "sample-mod",
                 ["file"] = "file-mod-1",
@@ -411,7 +411,7 @@ namespace Agent.Tests.PluginTests
             }
 
             // Failed upload must NOT leave a broken module registered under sample-mod
-            using var afterFail = MakeJob("execute-module", new Dictionary<string, string> { ["name"] = "sample-mod" }, taskId: "em-4");
+            using var afterFail = MakeJob("dotnet-module", new Dictionary<string, string> { ["name"] = "sample-mod" }, taskId: "em-4");
             await modPlugin.Execute(afterFail);
             TaskResponse? r6 = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(r6);

@@ -29,16 +29,25 @@ function(task, responses){
     }
 
     let title = data.path ? `Archive: ${data.path}` : "Zip Archive Entries";
+    if(data.truncated){
+        title += " (truncated)";
+    }
     if(entries.length === 0){
         return {"plaintext": data.path ? `Archive "${data.path}" is empty.` : "Archive is empty."};
     }
 
     let rows = entries.map(function(entry){
         let isDir = Boolean(entry.is_directory);
+        let isArchive = Boolean(entry.is_archive);
+        let entryType = isDir
+            ? "Directory"
+            : isArchive
+                ? (entry.inspect_error ? `Archive (${entry.inspect_error})` : "Archive")
+                : "File";
         return {
             "rowStyle": {},
             "Path": {"plaintext": entry.full_name || entry.name || ""},
-            "Type": {"plaintext": isDir ? "Directory" : "File"},
+            "Type": {"plaintext": entryType},
             "Size": {"plaintext": isDir ? 0 : Number(entry.length || 0)},
             "Compressed": {"plaintext": isDir ? 0 : Number(entry.compressed_length || 0)},
             "Modified": {"plaintext": entry.last_write_time || ""},

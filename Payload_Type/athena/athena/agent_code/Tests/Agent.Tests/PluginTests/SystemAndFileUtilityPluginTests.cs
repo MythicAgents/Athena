@@ -113,14 +113,14 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task CropPlugin_CreatesAndCleansUrlFileAndRejectsInvalidExtensions()
+        public async Task NtlmLurePlugin_CreatesAndCleansUrlFileAndRejectsInvalidExtensions()
         {
             // Arrange
             var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("crop");
-            Assert.IsNotNull(plugin, "Failed to load crop plugin.");
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ntlm-lure");
+            Assert.IsNotNull(plugin, "Failed to load ntlm-lure plugin.");
 
-            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_crop_{Guid.NewGuid():N}");
+            string tempDir = Path.Combine(Path.GetTempPath(), $"athena_ntlm_lure_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempDir);
             string expectedUrlPath = Path.Combine(tempDir, "test.url");
 
@@ -128,14 +128,14 @@ namespace Agent.Tests.PluginTests
             {
                 // Create .url file
                 int beforeCreate = mm.taskResponses.Count;
-                using var createJob = MakeJob("crop", new Dictionary<string, string>
+                using var createJob = MakeJob("ntlm-lure", new Dictionary<string, string>
                 {
                     ["recurse"] = "false",
                     ["clean"] = "false",
                     ["targetLocation"] = tempDir,
                     ["targetFilename"] = "test.url",
                     ["targetPath"] = @"\\example.invalid\share",
-                }, taskId: "crop-1");
+                }, taskId: "lure-1");
                 await plugin.Execute(createJob);
 
                 Assert.IsTrue(File.Exists(expectedUrlPath));
@@ -158,14 +158,14 @@ namespace Agent.Tests.PluginTests
 
                 // Clean .url file
                 int beforeClean = mm.taskResponses.Count;
-                using var cleanJob = MakeJob("crop", new Dictionary<string, string>
+                using var cleanJob = MakeJob("ntlm-lure", new Dictionary<string, string>
                 {
                     ["recurse"] = "false",
                     ["clean"] = "true",
                     ["targetLocation"] = tempDir,
                     ["targetFilename"] = "test.url",
                     ["targetPath"] = @"\\example.invalid\share",
-                }, taskId: "crop-2");
+                }, taskId: "lure-2");
                 await plugin.Execute(cleanJob);
                 Assert.IsFalse(File.Exists(expectedUrlPath));
 
@@ -182,14 +182,14 @@ namespace Agent.Tests.PluginTests
                 }
 
                 // Missing targetIcon for .lnk
-                using var missingIcon = MakeJob("crop", new Dictionary<string, string>
+                using var missingIcon = MakeJob("ntlm-lure", new Dictionary<string, string>
                 {
                     ["recurse"] = "false",
                     ["clean"] = "false",
                     ["targetLocation"] = tempDir,
                     ["targetFilename"] = "bad.lnk",
                     ["targetPath"] = @"\\example.invalid\share",
-                }, taskId: "crop-3");
+                }, taskId: "lure-3");
                 await plugin.Execute(missingIcon);
                 using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
                 {
@@ -197,14 +197,14 @@ namespace Agent.Tests.PluginTests
                 }
 
                 // Unsupported extension
-                using var badExt = MakeJob("crop", new Dictionary<string, string>
+                using var badExt = MakeJob("ntlm-lure", new Dictionary<string, string>
                 {
                     ["recurse"] = "false",
                     ["clean"] = "false",
                     ["targetLocation"] = tempDir,
                     ["targetFilename"] = "invalid.txt",
                     ["targetPath"] = @"\\example.invalid\share",
-                }, taskId: "crop-4");
+                }, taskId: "lure-4");
                 await plugin.Execute(badExt);
                 using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
                 {
@@ -447,15 +447,15 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task FarmerPlugin_StartsAndStopsWithNdJsonEvents()
+        public async Task NtlmCapturePlugin_StartsAndStopsWithNdJsonEvents()
         {
             // Arrange
             var mm = new TestMessageManager();
-            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("farmer");
-            Assert.IsNotNull(plugin, "Failed to load farmer plugin.");
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("ntlm-capture");
+            Assert.IsNotNull(plugin, "Failed to load ntlm-capture plugin.");
 
             // Start on ephemeral port 0
-            using var startJob = MakeJob("farmer", new Dictionary<string, object> { ["port"] = 0 }, taskId: "farm-1");
+            using var startJob = MakeJob("ntlm-capture", new Dictionary<string, object> { ["port"] = 0 }, taskId: "capture-1");
             await plugin.Execute(startJob);
 
             List<TaskResponse> afterStart = ParseResponses(mm);
@@ -471,10 +471,10 @@ namespace Agent.Tests.PluginTests
 
             // Stop server
             int beforeStop = mm.taskResponses.Count;
-            using var stopJob = MakeJob("farmer", new Dictionary<string, object> { ["port"] = boundPort }, taskId: "farm-2");
+            using var stopJob = MakeJob("ntlm-capture", new Dictionary<string, object> { ["port"] = boundPort }, taskId: "capture-2");
             await plugin.Execute(stopJob);
 
-            List<TaskResponse> stopResps = ParseResponses(mm).Skip(beforeStop).Where(r => r.task_id == "farm-2").ToList();
+            List<TaskResponse> stopResps = ParseResponses(mm).Skip(beforeStop).Where(r => r.task_id == "capture-2").ToList();
             Assert.AreEqual(2, stopResps.Count);
             using (JsonDocument stoppedDoc = JsonDocument.Parse(stopResps[0].user_output.Trim()))
             {
@@ -484,8 +484,8 @@ namespace Agent.Tests.PluginTests
             Assert.IsTrue(stopResps[1].completed);
             Assert.AreEqual(string.Empty, stopResps[1].user_output);
 
-            // Wait for background ListenerWorker on farm-1 to emit its stopped event and complete
-            List<TaskResponse> farm1Resps = new();
+            // Wait for background ListenerWorker on capture-1 to emit its stopped event and complete
+            List<TaskResponse> capture1Resps = new();
             DateTime deadline = DateTime.UtcNow.AddSeconds(3);
             while (DateTime.UtcNow < deadline)
             {
@@ -500,13 +500,13 @@ namespace Agent.Tests.PluginTests
                     continue;
                 }
 
-                farm1Resps = snapshot
+                capture1Resps = snapshot
                     .Where(json => json is not null)
                     .Select(json => JsonSerializer.Deserialize<TaskResponse>(json)!)
-                    .Where(r => r.task_id == "farm-1")
+                    .Where(r => r.task_id == "capture-1")
                     .ToList();
 
-                if (farm1Resps.Any(r => r.completed))
+                if (capture1Resps.Any(r => r.completed))
                 {
                     break;
                 }
@@ -514,24 +514,24 @@ namespace Agent.Tests.PluginTests
                 await Task.Delay(25);
             }
 
-            Assert.IsTrue(farm1Resps.Any(r => r.completed), "Expected farm-1 to receive completed == true after stop.");
-            Assert.IsFalse(farm1Resps.Any(r => r.status == "error"), "Stopping farmer should not emit error status on farm-1.");
+            Assert.IsTrue(capture1Resps.Any(r => r.completed), "Expected capture-1 to receive completed == true after stop.");
+            Assert.IsFalse(capture1Resps.Any(r => r.status == "error"), "Stopping ntlm-capture should not emit error status on capture-1.");
 
-            List<JsonDocument> farm1Events = farm1Resps
+            List<JsonDocument> capture1Events = capture1Resps
                 .Where(r => !string.IsNullOrWhiteSpace(r.user_output))
                 .SelectMany(r => r.user_output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 .Select(line => JsonDocument.Parse(line.Trim()))
                 .ToList();
             try
             {
-                JsonElement stoppedEvent = farm1Events
+                JsonElement stoppedEvent = capture1Events
                     .Select(d => d.RootElement)
                     .Single(e => e.GetProperty("event").GetString() == "stopped");
                 Assert.AreEqual(boundPort, stoppedEvent.GetProperty("port").GetInt32());
             }
             finally
             {
-                foreach (JsonDocument d in farm1Events)
+                foreach (JsonDocument d in capture1Events)
                 {
                     d.Dispose();
                 }

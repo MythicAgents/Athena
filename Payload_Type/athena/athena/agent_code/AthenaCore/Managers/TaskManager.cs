@@ -251,7 +251,7 @@ namespace Agent.Managers
             List<Task> tasks = new List<Task>();
             foreach (var response in responses)
             {
-                if (!this.assemblyManager.TryGetPlugin<IForwarderPlugin>(response.c2_profile, out var plugin) || plugin is null)
+                if (!this.TryGetForwarderPlugin(response.c2_profile, out var plugin) || plugin is null)
                 {
                     continue;
                 }
@@ -259,6 +259,24 @@ namespace Agent.Managers
                 tasks.Add(HandleDelegateSafeAsync(plugin, response));
             }
             await Task.WhenAll(tasks);
+        }
+        private bool TryGetForwarderPlugin(string? c2Profile, out IForwarderPlugin? plugin)
+        {
+            if (string.IsNullOrEmpty(c2Profile))
+            {
+                plugin = null;
+                return false;
+            }
+
+            if (!c2Profile.StartsWith("p2p-", StringComparison.OrdinalIgnoreCase)
+                && this.assemblyManager.TryGetPlugin<IForwarderPlugin>($"p2p-{c2Profile}", out plugin)
+                && plugin is not null)
+            {
+                return true;
+            }
+
+            return this.assemblyManager.TryGetPlugin<IForwarderPlugin>(c2Profile, out plugin)
+                && plugin is not null;
         }
         private async Task HandleDelegateSafeAsync(IForwarderPlugin plugin, DelegateMessage response)
         {
