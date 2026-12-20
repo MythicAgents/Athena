@@ -30,7 +30,6 @@ If applicable, add screenshots to help explain your problem.
 
 **Agent Config**
 - Trimmed?
-- NativeAOT?
 - Compressed?
 - Sleep Time?
 etc etc

@@ -1,5 +1,4 @@
-﻿using Autofac;
-using Agent.Interfaces;
+﻿using Agent.Interfaces;
 using Agent.Config;
 using Agent;
 using Agent.Models;
@@ -36,13 +35,8 @@ namespace Athena
 
             await host.RunAsync();
 #else            
-            var containerBuilder = Agent.Config.ContainerBuilder.Build();
-            var container = containerBuilder.Build();
-            using (var scope = container.BeginLifetimeScope())
-            {
-                var agent = scope.Resolve<IAgent>();
-                await agent.Start();
-            }
+            IAgent agent = Agent.Config.ContainerBuilder.Build();
+            await agent.Start();
 #endif
         }
     }

@@ -41,18 +41,20 @@ IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
 DOTNET_TIMEOUT_SECONDS = 600
 STEP_ERROR_SNIPPET_LINES = 25
 
-COPY_IGNORE_PATTERNS = ("bin", "obj", "Tests", "__pycache__", ".vs", ".git")
+COPY_IGNORE_PATTERNS = ("bin", "obj", "Tests", "Tools", "__pycache__", ".vs", ".git")
 
 # Assemblies always compiled into the payload. Everything here is obfuscated; references between them only
 # resolve when all of them are renamed together.
 OBFUSCATED_CORE_ASSEMBLIES = (
     "Agent.Models",
     "Agent.Managers.Reflection",
-    "Agent.Managers.Python",
 )
+PYTHON_MANAGER_ASSEMBLY = "Agent.Managers.Python"
+PYTHON_COMMANDS = frozenset({"python-exec", "python-load"})
 OS_MANAGER_ASSEMBLIES = {"windows": "Agent.Managers.Windows"}
 DEFAULT_OS_MANAGER_ASSEMBLY = "Agent.Managers.Linux"
 BUILD_INFO_FILE = os.path.join("Agent.Models", "AgentBuildInfo.cs")
+BAKED_MODULES_FILE = os.path.join("AthenaCore", "Config", "BakedModules.cs")
 
 SUPPORTED_RIDS: dict[str, dict[str, str]] = {
     "windows": {
@@ -299,6 +301,7 @@ def _render_zoom_profile_config(params: dict) -> str:
 class ProfileSpec:
     project_suffix: str
     config_filename: str
+    type_name: str
     render_config: Callable[[dict], str]
 
     @property
@@ -307,12 +310,12 @@ class ProfileSpec:
 
 
 PROFILE_SPECS: dict[str, ProfileSpec] = {
-    "http": ProfileSpec("Http", "HttpProfileConfig.cs", _render_http_profile_config),
-    "websocket": ProfileSpec("Websocket", "WebsocketProfileConfig.cs", _render_websocket_profile_config),
-    "smb": ProfileSpec("Smb", "SmbProfileConfig.cs", _render_smb_profile_config),
-    "discord": ProfileSpec("Discord", "DiscordProfileConfig.cs", _render_discord_profile_config),
-    "github": ProfileSpec("GitHub", "GitHubProfileConfig.cs", _render_github_profile_config),
-    "zoom": ProfileSpec("Zoom", "ZoomProfileConfig.cs", _render_zoom_profile_config),
+    "http": ProfileSpec("Http", "HttpProfileConfig.cs", "Agent.Profiles.HttpProfile", _render_http_profile_config),
+    "websocket": ProfileSpec("Websocket", "WebsocketProfileConfig.cs", "Agent.Profiles.Websocket.Websocket", _render_websocket_profile_config),
+    "smb": ProfileSpec("Smb", "SmbProfileConfig.cs", "Agent.Profiles.SmbProfile", _render_smb_profile_config),
+    "discord": ProfileSpec("Discord", "DiscordProfileConfig.cs", "Agent.Profiles.DiscordProfile", _render_discord_profile_config),
+    "github": ProfileSpec("GitHub", "GitHubProfileConfig.cs", "Agent.Profiles.GitHub", _render_github_profile_config),
+    "zoom": ProfileSpec("Zoom", "ZoomProfileConfig.cs", "Agent.Profiles.ZoomProfile", _render_zoom_profile_config),
 }
 
 
@@ -339,7 +342,16 @@ def _read_bytes(file_path: str) -> bytes:
         return f.read()
 
 
-def _add_project_references(csproj_path: str, project_rel_paths: list[str]) -> None:
+def _command_alias(assembly_name: str) -> str:
+    sanitized = re.sub(r"[^A-Za-z0-9_]", "_", assembly_name)
+    return f"cmd_{sanitized}"
+
+
+def _add_project_references(
+    csproj_path: str,
+    project_rel_paths: list[str],
+    aliases: dict[str, str] | None = None,
+) -> None:
     """Append deduplicated ProjectReference elements to an SDK-style .csproj file."""
     if not project_rel_paths:
         return
@@ -366,7 +378,10 @@ def _add_project_references(csproj_path: str, project_rel_paths: list[str]) -> N
         if include_path.lower() in existing:
             continue
         existing.add(include_path.lower())
-        ET.SubElement(item_group, "ProjectReference", Include=include_path)
+        attrs = {"Include": include_path}
+        if aliases and rel_path in aliases:
+            attrs["Aliases"] = aliases[rel_path]
+        ET.SubElement(item_group, "ProjectReference", attrs)
         added += 1
 
     if added == 0:
@@ -720,9 +735,10 @@ class athena(PayloadType):
     async def _configure_c2_profiles(
         self,
         agent_build_path: str,
-    ) -> tuple[list[str], list[str]]:
+    ) -> tuple[list[str], list[str], list[str]]:
         project_refs: list[str] = []
         assemblies: list[str] = []
+        profile_types: list[str] = []
 
         for c2 in self.c2info:
             profile_name = c2.get_c2profile()["name"]
@@ -737,13 +753,14 @@ class athena(PayloadType):
 
             project_refs.append(os.path.join(spec.assembly_name, f"{spec.assembly_name}.csproj"))
             assemblies.append(spec.assembly_name)
+            profile_types.append(spec.type_name)
 
         await self._update_build_step(
             "Configure C2 Profiles",
             f"Configured C2 profiles: {', '.join(assemblies)}",
             True,
         )
-        return project_refs, assemblies
+        return project_refs, assemblies, profile_types
 
     async def _configure_agent(self, agent_build_path: str) -> str:
         config_path = os.path.join(agent_build_path, "AthenaCore", "Config", "AgentBuildConfig.cs")
@@ -802,8 +819,13 @@ class athena(PayloadType):
         ]
 
     def _get_publish_args(
-        self, ctx: BuildContext, output_path: str, obfuscated_assemblies: list[str]
+        self,
+        ctx: BuildContext,
+        output_path: str,
+        obfuscated_assemblies: list[str],
+        include_python: bool = False,
     ) -> list[str]:
+        os_key = self.selected_os.lower()
         args = [
             "publish",
             "AthenaCore",
@@ -819,25 +841,31 @@ class athena(PayloadType):
             f"/p:EnableCompressionInSingleFile={ctx.compressed}",
             f"/p:PublishTrimmed={ctx.trimmed}",
             f"/p:Obfuscate={ctx.obfuscate}",
-            "/p:PublishAOT=False",
+            f"/p:IncludePython={include_python}",
             "/p:DebugType=None",
             "/p:DebugSymbols=false",
             "/p:PluginsOnly=false",
-            f"/p:HandlerOS={self.selected_os.lower()}",
+            f"/p:HandlerOS={os_key}",
             f"/p:UseSystemResourceKeys={self.get_parameter('usesystemresourcekeys')}",
             f"/p:InvariantGlobalization={self.get_parameter('invariantglobalization')}",
             f"/p:StackTraceSupport={self.get_parameter('stacktracesupport')}",
+            "/p:EventSourceSupport=false",
+            "/p:MetricsSupport=false",
+            "/p:MetadataUpdaterSupport=false",
+            "/p:HttpActivityPropagationSupport=false",
             f"/p:PayloadUUID={self.uuid}",
             f"/p:WindowsService={ctx.output_type == 'windows service'}",
             f"/p:RandomName={ctx.assembly_name}",
         ]
+        if ctx.configuration != "Debug":
+            args.append("/p:DebuggerSupport=false")
+        if os_key != "macos":
+            args.append("/p:AutoreleasePoolSupport=false")
         if obfuscated_assemblies:
             args.append("/p:Python=" + sys.executable)
             # %3B keeps MSBuild from splitting the list into separate properties.
             args.append("/p:ObfuscateSeed=" + self.uuid)
             args.append("/p:ObfuscateAssemblies=" + "%3B".join(obfuscated_assemblies))
-        if ctx.trimmed:
-            args.append("/p:OptimizationPreference=Size")
         return args
 
     async def _run_build_step(
@@ -893,18 +921,68 @@ class athena(PayloadType):
         seed_names: dict[str, str],
         crypto_project: str,
         root_assemblies: list[str],
+        include_python: bool = False,
     ) -> list[str]:
         """Seeded names of every Athena assembly to obfuscate."""
         if not ctx.obfuscate:
             return []
         originals = [
             *OBFUSCATED_CORE_ASSEMBLIES,
+            *([PYTHON_MANAGER_ASSEMBLY] if include_python else []),
             OS_MANAGER_ASSEMBLIES.get(self.selected_os.lower(), DEFAULT_OS_MANAGER_ASSEMBLY),
             crypto_project,
             *root_assemblies,
         ]
         # AthenaCore uses ctx.assembly_name (either the seeded name or an explicit user assemblyname).
         return [ctx.assembly_name, *(seed_names[name] for name in originals)]
+
+    @staticmethod
+    def _render_baked_modules(
+        profile_types: list[str],
+        command_assemblies: dict[str, str],
+    ) -> str:
+        """Render AthenaCore/Config/BakedModules.cs with direct static factories for baked-in profiles/commands."""
+        unique_aliases = sorted({_command_alias(asm) for asm in command_assemblies.values()})
+        alias_lines = [f"extern alias {alias};" for alias in unique_aliases]
+        profile_lines = [
+            f"            new {type_name}(config, crypto, logger, messageManager),"
+            for type_name in dict.fromkeys(profile_types)
+        ]
+        factory_lines = [
+            f'            [{_csharp_str(cmd)}] = (mm, cfg, log, tok, spw, py) => new {_command_alias(asm)}::Agent.Plugin(mm, cfg, log, tok, spw, py),'
+            for cmd, asm in sorted(command_assemblies.items())
+        ]
+        lines = [
+            *alias_lines,
+            *([""] if alias_lines else []),
+            "using Agent.Interfaces;",
+            "using Agent.Models;",
+            "",
+            "namespace Agent.Config",
+            "{",
+            "    internal static class BakedModules",
+            "    {",
+            "        internal static bool HasGeneratedRegistry => true;",
+            "",
+            "        internal static IReadOnlyList<IProfile> CreateProfiles(",
+            "            IAgentConfig config,",
+            "            ICryptoManager crypto,",
+            "            ILogger logger,",
+            "            IMessageManager messageManager) => new IProfile[]",
+            "        {",
+            *profile_lines,
+            "        };",
+            "",
+            "        internal static IReadOnlyDictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>",
+            "            CreatePluginFactories() => new Dictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>",
+            "        {",
+            *factory_lines,
+            "        };",
+            "    }",
+            "}",
+            "",
+        ]
+        return "\n".join(lines)
 
     def _render_agent_build_info(
         self,
@@ -1027,7 +1105,7 @@ class athena(PayloadType):
                 archive_path = os.path.join(archive_dir, "output.zip")
 
                 await self._stage_build_dir(agent_build_path)
-                profile_refs, root_assemblies = await self._configure_c2_profiles(agent_build_path)
+                profile_refs, root_assemblies, profile_types = await self._configure_c2_profiles(agent_build_path)
                 crypto_ref = await self._configure_agent(agent_build_path)
                 command_projects, command_assemblies, commands_changed = (
                     self._collect_command_projects(agent_build_path)
@@ -1036,10 +1114,15 @@ class athena(PayloadType):
                     resp.updated_command_list = list(self.commands.get_commands())
                 profile_assemblies = list(root_assemblies)
                 root_assemblies.extend(command_assemblies.values())
+                include_python = bool(PYTHON_COMMANDS.intersection(command_assemblies.keys()))
 
+                command_aliases = {
+                    rel_csproj: _command_alias(pathlib.Path(rel_csproj).stem)
+                    for rel_csproj in command_projects
+                }
                 all_refs = [*profile_refs, crypto_ref, *command_projects]
                 csproj_path = os.path.join(agent_build_path, "AthenaCore", "AthenaCore.csproj")
-                await asyncio.to_thread(_add_project_references, csproj_path, all_refs)
+                await asyncio.to_thread(_add_project_references, csproj_path, all_refs, command_aliases)
                 await self._update_build_step(
                     "Add Tasks",
                     f"Added {len(command_projects)} command(s) and updated project references",
@@ -1051,23 +1134,15 @@ class athena(PayloadType):
                     os.path.join(agent_build_path, BUILD_INFO_FILE),
                     self._render_agent_build_info(seed_names, profile_assemblies, command_assemblies),
                 )
-                crypto_project = pathlib.Path(crypto_ref).stem
-                trimmer_originals = list(root_assemblies)
-                if seed_names:
-                    # Roots.xml lists unseeded names; root the seeded core/manager/crypto assemblies explicitly.
-                    trimmer_originals.extend(
-                        [
-                            *OBFUSCATED_CORE_ASSEMBLIES,
-                            OS_MANAGER_ASSEMBLIES.get(self.selected_os.lower(), DEFAULT_OS_MANAGER_ASSEMBLY),
-                            crypto_project,
-                        ]
-                    )
-                # Trimming runs on the seeded names, before obfuscation.
-                await asyncio.to_thread(
-                    _add_trimmer_root_assemblies,
-                    csproj_path,
-                    list(dict.fromkeys(seed_names.get(assembly, assembly) for assembly in trimmer_originals)),
+                _write_text(
+                    os.path.join(agent_build_path, BAKED_MODULES_FILE),
+                    self._render_baked_modules(profile_types, command_assemblies),
                 )
+                crypto_project = pathlib.Path(crypto_ref).stem
+                # Baked-in profiles, commands, crypto, and managers are statically wired via BakedModules,
+                # so only Agent.Models needs rooting to preserve the full plugin contract for hot-loaded DLLs.
+                trimmer_roots = [seed_names.get("Agent.Models", "Agent.Models")]
+                await asyncio.to_thread(_add_trimmer_root_assemblies, csproj_path, trimmer_roots)
                 if seed_names and not str(self.get_parameter("assemblyname")).strip():
                     ctx = replace(ctx, assembly_name=seed_names["AthenaCore"])
 
@@ -1075,12 +1150,14 @@ class athena(PayloadType):
                     return await self._export_source(resp, ctx, agent_build_path, archive_path)
 
                 obfuscated_assemblies = self._obfuscated_assemblies(
-                    ctx, seed_names, crypto_project, root_assemblies
+                    ctx, seed_names, crypto_project, root_assemblies, include_python=include_python
                 )
                 output_path = os.path.join(agent_build_path, "publish")
                 publish_ok, build_stdout, publish_err = await self._run_build_step(
                     "Compile",
-                    self._get_publish_args(ctx, output_path, obfuscated_assemblies),
+                    self._get_publish_args(
+                        ctx, output_path, obfuscated_assemblies, include_python=include_python
+                    ),
                     agent_build_path,
                     "Successfully compiled payload",
                 )

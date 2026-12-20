@@ -132,8 +132,8 @@ def _create_fake_agent_code(base_dir: pathlib.Path) -> pathlib.Path:
         cdir.mkdir(parents=True)
         (cdir / f"{crypto}.csproj").write_text("<Project />\n", encoding="utf-8")
 
-    # Commands (including OS-specific variant)
-    for cmd in ("whoami", "ds", "inject-shellcode", "inject-shellcode-linux"):
+    # Commands (including OS-specific variant and python command)
+    for cmd in ("whoami", "ds", "inject-shellcode", "inject-shellcode-linux", "python-exec"):
         cmd_dir = code_dir / cmd
         cmd_dir.mkdir(parents=True)
         (cmd_dir / f"{cmd}.csproj").write_text("<Project />\n", encoding="utf-8")
@@ -527,9 +527,25 @@ class TestBuildEndToEnd:
             assert agent_src == "// static agent config implementation\n"
             csproj_root = ET.fromstring((pathlib.Path(cwd) / "AthenaCore" / "AthenaCore.csproj").read_text(encoding="utf-8"))
             trimmer_roots = [el.get("Include") for el in csproj_root.iter("TrimmerRootAssembly")]
-            assert "Agent.Profiles.Http" in trimmer_roots
-            assert "whoami" in trimmer_roots
-            assert "ds" in trimmer_roots
+            assert trimmer_roots == ["Agent.Models"]
+            proj_refs = {
+                el.get("Include"): el.get("Aliases")
+                for el in csproj_root.iter("ProjectReference")
+            }
+            assert proj_refs.get(r"..\whoami\whoami.csproj") == "cmd_whoami"
+            assert proj_refs.get(r"..\ds\ds.csproj") == "cmd_ds"
+            baked_modules = (pathlib.Path(cwd) / "AthenaCore" / "Config" / "BakedModules.cs").read_text(encoding="utf-8")
+            assert "extern alias cmd_whoami;" in baked_modules
+            assert "extern alias cmd_ds;" in baked_modules
+            assert "new Agent.Profiles.HttpProfile(config, crypto, logger, messageManager)" in baked_modules
+            assert '["whoami"] = (mm, cfg, log, tok, spw, py) => new cmd_whoami::Agent.Plugin(mm, cfg, log, tok, spw, py),' in baked_modules
+            assert "/p:IncludePython=False" in args
+            assert "/p:EventSourceSupport=false" in args
+            assert "/p:MetricsSupport=false" in args
+            assert "/p:MetadataUpdaterSupport=false" in args
+            assert "/p:HttpActivityPropagationSupport=false" in args
+            assert "/p:DebuggerSupport=false" in args
+            assert "/p:AutoreleasePoolSupport=false" in args
             out_idx = args.index("-o") + 1
             out_dir = pathlib.Path(args[out_idx])
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -595,11 +611,7 @@ class TestBuildEndToEnd:
             dotnet_calls.append(args)
             csproj_root = ET.fromstring((pathlib.Path(cwd) / "AthenaCore" / "AthenaCore.csproj").read_text(encoding="utf-8"))
             trimmer_roots = [el.get("Include") for el in csproj_root.iter("TrimmerRootAssembly")]
-            assert "QHttpAssembly" in trimmer_roots
-            assert "QWhoamiAssembly" in trimmer_roots
-            assert "QModelsAssembly" in trimmer_roots
-            assert "QLinuxAssembly" in trimmer_roots
-            assert "QCryptoAssembly" in trimmer_roots
+            assert trimmer_roots == ["QModelsAssembly"]
             build_info = (pathlib.Path(cwd) / "Agent.Models" / "AgentBuildInfo.cs").read_text(encoding="utf-8")
             assert '["Http"] = "QHttpAssembly",' in build_info
             assert '["whoami"] = "QWhoamiAssembly",' in build_info
@@ -629,7 +641,7 @@ class TestBuildEndToEnd:
         assert "/p:ObfuscateSeed=11111111-2222-3333-4444-555555555555" in publish_args
         obfuscate_arg = next(arg for arg in publish_args if arg.startswith("/p:ObfuscateAssemblies="))
         assert obfuscate_arg == (
-            "/p:ObfuscateAssemblies=QEntryAthenaCore%3BQModelsAssembly%3BQReflectionAssembly%3BQPythonAssembly"
+            "/p:ObfuscateAssemblies=QEntryAthenaCore%3BQModelsAssembly%3BQReflectionAssembly"
             "%3BQLinuxAssembly%3BQCryptoAssembly%3BQHttpAssembly%3BQWhoamiAssembly"
         )
         assert "obfuscated" in resp.build_message
@@ -677,6 +689,78 @@ class TestBuildEndToEnd:
         assert "/p:RandomName=CustomEntry" in publish_args
         obfuscate_arg = next(arg for arg in publish_args if arg.startswith("/p:ObfuscateAssemblies="))
         assert obfuscate_arg.startswith("/p:ObfuscateAssemblies=CustomEntry%3BQModelsAssembly")
+
+    def test_python_command_enables_include_python_and_obfuscates_python_manager(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="Linux",
+            params={"assemblyname": "PyAgent", "obfuscate": True, "configuration": "Release"},
+            commands=["whoami", "python-exec"],
+            agent_code_path=code_dir,
+        )
+        seed_names = {
+            "AthenaCore": "QEntryAthenaCore",
+            "Agent.Models": "QModelsAssembly",
+            "Agent.Managers.Reflection": "QReflectionAssembly",
+            "Agent.Managers.Python": "QPythonAssembly",
+            "Agent.Managers.Linux": "QLinuxAssembly",
+            "Agent.Crypto.None": "QCryptoAssembly",
+            "Agent.Profiles.Http": "QHttpAssembly",
+            "whoami": "QWhoamiAssembly",
+            "python-exec": "QPyExecAssembly",
+        }
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_process(cmd: list[str], cwd: str, timeout: float = 600):
+            return 0, json.dumps(seed_names, sort_keys=True), ""
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "PyAgent").write_bytes(b"\x7fELF")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_process", side_effect=fake_run_process),
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        publish_args = dotnet_calls[0]
+        assert "/p:IncludePython=True" in publish_args
+        obfuscate_arg = next(arg for arg in publish_args if arg.startswith("/p:ObfuscateAssemblies="))
+        assert "QPythonAssembly" in obfuscate_arg
+        assert "QPyExecAssembly" in obfuscate_arg
+
+    def test_macos_and_debug_preserve_platform_and_debugger_switches(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="macOS",
+            params={"assemblyname": "MacDbg", "configuration": "Debug"},
+            agent_code_path=code_dir,
+        )
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "MacDbg").write_bytes(b"MACHO")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        publish_args = dotnet_calls[0]
+        assert "/p:DebuggerSupport=false" not in publish_args
+        assert "/p:AutoreleasePoolSupport=false" not in publish_args
 
     def test_unobfuscated_build_passes_no_obfuscation_properties(self, tmp_path: pathlib.Path):
         code_dir = _create_fake_agent_code(tmp_path)

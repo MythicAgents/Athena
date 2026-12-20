@@ -154,5 +154,77 @@ namespace Agent.Tests.AssemblyTests
             Assert.IsFalse(result);
             Assert.IsNull(actualPlugin);
         }
+
+        [TestMethod]
+        public void TryGetPlugin_BakedPluginFactory_CreatesOnceAndCachesInstance()
+        {
+            // Arrange
+            var logger = new TestLogger();
+            var mm = new MessageManager(logger);
+            int invocations = 0;
+            var factories = new Dictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>
+            {
+                ["fake-cmd"] = (_, _, _, _, _, _) =>
+                {
+                    invocations++;
+                    return new StubPlugin("fake-cmd");
+                },
+            };
+            var manager = new AssemblyManager(mm, logger, new TestAgentConfig(), new TestTokenManager(), new TestSpawner(), new PythonManager(), factories);
+
+            // Act
+            bool firstFound = manager.TryGetPlugin("fake-cmd", out IPlugin? firstPlugin);
+            bool secondFound = manager.TryGetPlugin("fake-cmd", out IPlugin? secondPlugin);
+
+            // Assert
+            Assert.IsTrue(firstFound);
+            Assert.IsTrue(secondFound);
+            Assert.IsNotNull(firstPlugin);
+            Assert.AreSame(firstPlugin, secondPlugin);
+            Assert.AreEqual(1, invocations);
+        }
+
+        [TestMethod]
+        public void LazyPythonManager_WhenUnloaded_ReturnsUnavailableAndResolvesLazilyOnceAvailable()
+        {
+            // Arrange
+            var lazy = new LazyPythonManager();
+            var stub = new StubPythonManager();
+            bool available = false;
+            int resolveCalls = 0;
+            lazy.SetResolver(() =>
+            {
+                resolveCalls++;
+                return available ? stub : null;
+            });
+
+            // Act & Assert (before runtime loaded)
+            Assert.IsFalse(lazy.LoadPyLib(new byte[] { 1, 2, 3 }));
+            Assert.IsFalse(lazy.ClearPyLib());
+            StringAssert.Contains(lazy.ExecuteScript("print(1)", Array.Empty<string>()), "not bundled");
+
+            // Act & Assert (after runtime dynamically loaded)
+            available = true;
+            Assert.IsTrue(lazy.LoadPyLib(new byte[] { 1, 2, 3 }));
+            Assert.AreEqual("ok", lazy.ExecuteScript("print(1)", Array.Empty<string>()));
+            Assert.AreEqual("ok", lazy.ExecuteScriptAsync(Array.Empty<string>(), "print(2)").GetAwaiter().GetResult());
+            Assert.IsTrue(lazy.ClearPyLib());
+            Assert.AreEqual(4, resolveCalls); // 3 failed attempts + 1 cached success
+        }
+
+        private sealed class StubPlugin : IPlugin
+        {
+            public string Name { get; }
+            public StubPlugin(string name) => Name = name;
+            public Task Execute(ServerJob job) => Task.CompletedTask;
+        }
+
+        private sealed class StubPythonManager : IPythonManager
+        {
+            public bool LoadPyLib(byte[] bytes) => bytes.Length > 0;
+            public Task<string> ExecuteScriptAsync(string[] args, string script) => Task.FromResult("ok");
+            public string ExecuteScript(string script, string[] args) => "ok";
+            public bool ClearPyLib() => true;
+        }
     }
 }

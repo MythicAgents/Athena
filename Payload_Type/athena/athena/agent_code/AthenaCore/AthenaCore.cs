@@ -1,7 +1,6 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
-using Autofac;
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;

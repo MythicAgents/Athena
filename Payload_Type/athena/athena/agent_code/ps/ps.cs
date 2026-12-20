@@ -64,19 +64,10 @@ namespace Agent
         {
             try
             {
-                List<ServerProcessInfo> processes = new List<ServerProcessInfo>();
-
-                if (OperatingSystem.IsWindows())
+                if (!TryCollectProcesses(out List<ServerProcessInfo> processes, out string error))
                 {
-                    if (!ProcessHelper.TryGetProcessesWithParent(out processes, out string error))
-                    {
-                        _messageManager.WriteError(job.task.id, error, "ps_error");
-                        return Task.CompletedTask;
-                    }
-                }
-                else
-                {
-                    processes.AddRange(ConvertProcessToServerProcess(Process.GetProcesses()));
+                    _messageManager.WriteError(job.task.id, error, "ps_error");
+                    return Task.CompletedTask;
                 }
 
                 string serialized = JsonSerializer.Serialize(
@@ -97,6 +88,29 @@ namespace Agent
             }
 
             return Task.CompletedTask;
+        }
+
+        private static bool TryCollectProcesses(out List<ServerProcessInfo> processes, out string error)
+        {
+            error = string.Empty;
+
+            if (OperatingSystem.IsWindows())
+            {
+                return ProcessHelper.TryGetProcessesWithParent(out processes, out error);
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                return LinuxProcessHelper.TryGetProcesses(out processes, out error);
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return MacOsProcessHelper.TryGetProcesses(out processes, out error);
+            }
+
+            processes = ConvertProcessToServerProcess(Process.GetProcesses());
+            return true;
         }
 
         private static List<PsProcessOutput> MapProcessOutputs(List<ServerProcessInfo> processes)
@@ -122,38 +136,78 @@ namespace Agent
             return result;
         }
 
-        private static List<ServerProcessInfo> ConvertProcessToServerProcess(Process[] procs)
+        internal static List<ServerProcessInfo> ConvertProcessToServerProcess(Process[] procs)
         {
             var processes = new List<ServerProcessInfo>(procs.Length);
 
-            foreach (Process proc in procs)
+            try
             {
-                using (proc)
+                foreach (Process proc in procs)
                 {
-                    try
+                    ServerProcessInfo? info = TryConvertProcess(proc);
+                    if (info is not null)
                     {
-                        processes.Add(new ServerProcessInfo
-                        {
-                            process_id = proc.Id,
-                            name = proc.ProcessName,
-                            description = proc.MainWindowTitle,
-                            bin_path = proc.MainModule?.FileName,
-                            start_time = new DateTimeOffset(proc.StartTime).ToUnixTimeMilliseconds(),
-                        });
+                        processes.Add(info);
                     }
-                    catch
-                    {
-                        processes.Add(new ServerProcessInfo
-                        {
-                            process_id = proc.Id,
-                            name = proc.ProcessName,
-                            description = string.Empty,
-                        });
-                    }
+                }
+            }
+            finally
+            {
+                foreach (Process proc in procs)
+                {
+                    proc.Dispose();
                 }
             }
 
             return processes;
+        }
+
+        private static ServerProcessInfo? TryConvertProcess(Process proc)
+        {
+            int pid;
+            string name;
+            try
+            {
+                pid = proc.Id;
+                name = proc.ProcessName;
+            }
+            catch
+            {
+                return null;
+            }
+
+            return new ServerProcessInfo
+            {
+                process_id = pid,
+                name = name,
+                description = TryReadValue(() => proc.MainWindowTitle) ?? string.Empty,
+                bin_path = TryReadValue(() => proc.MainModule?.FileName),
+                start_time = TryReadStartTimeMs(proc),
+            };
+        }
+
+        private static string? TryReadValue(Func<string?> getter)
+        {
+            try
+            {
+                return getter();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static long TryReadStartTimeMs(Process proc)
+        {
+            try
+            {
+                return new DateTimeOffset(proc.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+            }
+            catch
+            {
+                return 0;
+            }
         }
     }
 }

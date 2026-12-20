@@ -23,6 +23,7 @@ ps
 ```
 
 ## MITRE ATT&CK Mapping
+T1057
 
 ## Detailed Summary
 Note: The browser listing can be found in the mythic process browser for the callback

@@ -13,6 +13,7 @@ namespace Agent.Managers
 
         private readonly ConcurrentDictionary<string, IPlugin> loadedPlugins = new();
         private readonly AssemblyLoadContext loadContext = new(Misc.RandomString(LoadContextNameLength));
+        private readonly IReadOnlyDictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>? bakedPluginFactories;
         private ILogger logger { get; set; }
         private IMessageManager messageManager { get; set; }
         private IAgentConfig agentConfig { get; set; }
@@ -20,7 +21,14 @@ namespace Agent.Managers
         private ISpawner spawner { get; set; }
         private IPythonManager pythonManager { get; set; }
 
-        public AssemblyManager(IMessageManager messageManager, ILogger logger, IAgentConfig agentConfig, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+        public AssemblyManager(
+            IMessageManager messageManager,
+            ILogger logger,
+            IAgentConfig agentConfig,
+            ITokenManager tokenManager,
+            ISpawner spawner,
+            IPythonManager pythonManager,
+            IReadOnlyDictionary<string, Func<IMessageManager, IAgentConfig, ILogger, ITokenManager, ISpawner, IPythonManager, IPlugin>>? bakedPluginFactories = null)
         {
             this.logger = logger;
             this.messageManager = messageManager;
@@ -28,11 +36,32 @@ namespace Agent.Managers
             this.tokenManager = tokenManager;
             this.spawner = spawner;
             this.pythonManager = pythonManager;
+            this.bakedPluginFactories = bakedPluginFactories;
         }
 
         private bool TryLoadPlugin(string name, out IPlugin? plugOut)
         {
             plugOut = null;
+            if (this.bakedPluginFactories is not null && this.bakedPluginFactories.TryGetValue(name, out var factory))
+            {
+                try
+                {
+                    IPlugin created = factory(messageManager, agentConfig, logger, tokenManager, spawner, pythonManager);
+                    plugOut = this.loadedPlugins.GetOrAdd(name, created);
+                    if (!string.Equals(created.Name, name, StringComparison.Ordinal))
+                    {
+                        this.loadedPlugins.TryAdd(created.Name, plugOut);
+                    }
+
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    this.logger?.Debug($"Failed to create baked-in plugin '{name}': {e.Message}");
+                    return false;
+                }
+            }
+
             try
             {
                 string assemblyName = AgentBuildInfo.CommandAssemblies.GetValueOrDefault(name, name);
@@ -48,6 +77,48 @@ namespace Agent.Managers
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Searches assemblies dynamically loaded into the plugin <see cref="AssemblyLoadContext"/> for a concrete
+        /// implementation of <typeparamref name="T"/> with a parameterless constructor.
+        /// </summary>
+        public T? TryCreateLoadedService<T>() where T : class
+        {
+            foreach (Assembly asm in this.loadContext.Assemblies)
+            {
+                IEnumerable<Type> types;
+                try
+                {
+                    types = asm.GetTypes();
+                }
+                catch (ReflectionTypeLoadException ex)
+                {
+                    types = ex.Types.Where(t => t is not null)!;
+                }
+
+                foreach (Type t in types)
+                {
+                    if (!t.IsClass || t.IsAbstract || !typeof(T).IsAssignableFrom(t))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        if (Activator.CreateInstance(t) is T instance)
+                        {
+                            return instance;
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        this.logger?.Debug($"Failed to create service '{t.FullName}': {e.Message}");
+                    }
+                }
+            }
+
+            return null;
         }
 
         public bool LoadAssemblyAsync(string task_id, byte[] buf)

@@ -1,63 +1,88 @@
-﻿using Autofac;
+﻿using Agent.Crypto;
 using Agent.Interfaces;
 using Agent.Managers;
-using System.Reflection;
-using Agent.Crypto;
 using Agent.Models;
 using Agent.Utilities;
+using System.Reflection;
 
 namespace Agent.Config
 {
     public static class ContainerBuilder
     {
-        /// The order of the registrations is important. If a registration relies, directly or indirectly, on another registration, 
-        /// then the dependent registration must be added after the registration it depends on. 
-        /// 
-        /// AutoFac will inject the necessary registration into the constructor of the class
-        /// so be sure to add it there so that it can be injected. Example: We have a class that wants to use the AgentConfig and TaskManager
-        /// The constructor should be public MyClass(IAgentConfig config, ITaskManager manager) 
-        /// {
-        ///     this.config = config;
-        ///     this.manager = manager;
-        /// }
-        /// 
-        /// AutoFac will inject the necessary dependencies into this constructor.
-        public static Autofac.ContainerBuilder Build()
+        public static IAgent Build()
         {
+            ILogger logger = new LogManager();
+            IAgentConfig agentConfig = new AgentConfig();
+            IMessageManager messageManager = new MessageManager(logger);
+            ISpawner spawner = new ProcessSpawner(messageManager, logger);
+            ICryptoManager crypto = new AgentCrypto(agentConfig, logger);
+            ITokenManager tokenManager = new TokenManager(logger);
 
-            var containerBuilder = new Autofac.ContainerBuilder();
-            //Register the Agent Configuration, which is needed by all services.
-            containerBuilder.RegisterType<LogManager>().As<ILogger>().SingleInstance();
-            containerBuilder.RegisterType<AgentConfig>().As<IAgentConfig>().SingleInstance();
-            containerBuilder.RegisterType<ProcessSpawner>().As<ISpawner>();
-            //ICrypto is required by the IProfile to be able to encrypt and decrypt messages.
-            containerBuilder.RegisterType<AgentCrypto>().As<ICryptoManager>().SingleInstance();
+#if INCLUDE_PYTHON
+            IPythonManager pythonManager = new PythonManager();
+            var assemblyManager = new AssemblyManager(
+                messageManager,
+                logger,
+                agentConfig,
+                tokenManager,
+                spawner,
+                pythonManager,
+                BakedModules.CreatePluginFactories());
+#else
+            var lazyPython = new LazyPythonManager();
+            var assemblyManager = new AssemblyManager(
+                messageManager,
+                logger,
+                agentConfig,
+                tokenManager,
+                spawner,
+                lazyPython,
+                BakedModules.CreatePluginFactories());
+            lazyPython.SetResolver(() => assemblyManager.TryCreateLoadedService<IPythonManager>());
+#endif
 
-            //MessageManager is in use by Plugins & Other Managers so should be early in the chain.
-            containerBuilder.RegisterType<MessageManager>().As<IMessageManager>().SingleInstance();
+            ITaskManager taskManager = new TaskManager(logger, assemblyManager, messageManager, tokenManager);
+            IReadOnlyList<IProfile> profiles = LoadProfiles(agentConfig, crypto, logger, messageManager);
 
-            containerBuilder.RegisterType<TokenManager>().As<ITokenManager>().SingleInstance();
-            containerBuilder.RegisterType<AssemblyManager>().As<IAssemblyManager>().SingleInstance();
-            containerBuilder.RegisterType<TaskManager>().As<ITaskManager>().SingleInstance();
-            containerBuilder.RegisterType<PythonManager>().As<IPythonManager>().SingleInstance();
-            TryLoadProfiles(containerBuilder);
-            //Finally register the Agent
-            containerBuilder.RegisterType<AthenaCore>().As<IAgent>().SingleInstance();
-            return containerBuilder;
+            return new AthenaCore(profiles, taskManager, logger, agentConfig, tokenManager, Array.Empty<IAgentMod>());
         }
-        private static void TryLoadProfiles(Autofac.ContainerBuilder containerBuilder)
+
+        private static IReadOnlyList<IProfile> LoadProfiles(
+            IAgentConfig config,
+            ICryptoManager crypto,
+            ILogger logger,
+            IMessageManager messageManager)
         {
+            if (BakedModules.HasGeneratedRegistry)
+            {
+                return BakedModules.CreateProfiles(config, crypto, logger, messageManager);
+            }
+
+            var profiles = new List<IProfile>();
             foreach (var profile in AgentBuildInfo.ProfileAssemblies)
             {
                 try
                 {
-                    Assembly _tasksAsm = Assembly.Load($"{profile.Value}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
-                    containerBuilder.RegisterAssemblyTypes(_tasksAsm).As<IProfile>().SingleInstance();
+                    Assembly profileAsm = Assembly.Load($"{profile.Value}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+                    foreach (Type type in profileAsm.GetTypes())
+                    {
+                        if (!type.IsClass || type.IsAbstract || !typeof(IProfile).IsAssignableFrom(type))
+                        {
+                            continue;
+                        }
+
+                        if (Activator.CreateInstance(type, config, crypto, logger, messageManager) is IProfile instance)
+                        {
+                            profiles.Add(instance);
+                        }
+                    }
                 }
-                catch 
+                catch
                 {
                 }
             }
+
+            return profiles;
         }
     }
 }

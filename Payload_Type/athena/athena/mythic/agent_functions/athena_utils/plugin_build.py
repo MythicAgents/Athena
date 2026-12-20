@@ -13,7 +13,7 @@ import tempfile
 import threading
 
 TARGET_FRAMEWORK = "net10.0"
-COPY_IGNORE_PATTERNS = ("bin", "obj", "Tests", "__pycache__", ".vs", ".git")
+COPY_IGNORE_PATTERNS = ("bin", "obj", "Tests", "Tools", "__pycache__", ".vs", ".git")
 
 
 def _run(command: list[str], cwd: str) -> str:

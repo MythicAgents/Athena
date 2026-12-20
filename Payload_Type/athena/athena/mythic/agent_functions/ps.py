@@ -1,5 +1,6 @@
-from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
+
 
 class PsArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,6 +10,9 @@ class PsArguments(TaskArguments):
     async def parse_arguments(self):
         pass
 
+    async def parse_dictionary(self, dictionary_arguments):
+        pass
+
 
 class PsCommand(CommandBase):
     cmd = "ps"
@@ -16,19 +20,13 @@ class PsCommand(CommandBase):
     help_cmd = "ps"
     description = "Get a brief process listing with basic information."
     version = 1
-    is_exit = False
-    is_file_browse = False
     supported_ui_features = ["process_browser:list"]
-    is_download_file = False
-    is_upload_file = False
-    is_remove_file = False
-    is_process_list = True
     author = "@checkymander"
     argument_class = PsArguments
     attackmapping = ["T1057"]
     browser_script = BrowserScript(script_name="ps", author="@checkymander")
-    attributes = CommandAttributes(
-    )
+    attributes = CommandAttributes()
+
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         response = PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,

@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Autofac;
 using Agent.Interfaces;
 using Agent.Config;
 using Agent;
@@ -25,10 +24,7 @@ public class Worker : BackgroundService
 
         try
         {
-            var containerBuilder = Agent.Config.ContainerBuilder.Build();
-            using var container = containerBuilder.Build();
-            using var scope = container.BeginLifetimeScope();
-            var agent = scope.Resolve<IAgent>();
+            IAgent agent = Agent.Config.ContainerBuilder.Build();
             await agent.Start();
         }
         catch (OperationCanceledException)

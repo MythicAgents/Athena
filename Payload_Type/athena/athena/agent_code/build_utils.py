@@ -73,7 +73,7 @@ def seeded_assembly_name(seed: str, original: str) -> str:
 def project_names(agent_code_dir: str) -> list[str]:
     names = []
     for root, dirs, files in os.walk(agent_code_dir):
-        dirs[:] = [d for d in dirs if d not in ("bin", "obj", "Tests", ".vs", ".git")]
+        dirs[:] = [d for d in dirs if d not in ("bin", "obj", "Tests", "Tools", ".vs", ".git")]
         for file in files:
             if file.endswith(".csproj"):
                 name = file[:-len(".csproj")]
