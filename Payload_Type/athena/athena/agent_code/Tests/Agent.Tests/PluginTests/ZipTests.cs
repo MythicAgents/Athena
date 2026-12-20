@@ -145,23 +145,23 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_InMemory_StreamsValidZipArchiveAndCompletes()
+        public async Task ZipDownload_InMemory_StreamsValidZipArchiveAndCompletes()
         {
             // Arrange
-            var (plugin, mm) = LoadPlugin("zip-dl", chunkSize: 512);
-            var zipDl = (IFilePlugin)plugin;
+            var (plugin, mm) = LoadPlugin("zip-download", chunkSize: 512);
+            var zipDownload = (IFilePlugin)plugin;
             string sourcePath = Utilities.CreateTempDirectoryWithFiles(fileCount: 3);
 
             try
             {
-                using var job = MakeJob("zip-dl", new Dictionary<string, object>
+                using var job = MakeJob("zip-download", new Dictionary<string, object>
                 {
                     ["source"] = sourcePath,
                     ["write"] = false,
                 });
 
                 // Act
-                await zipDl.Execute(job);
+                await zipDownload.Execute(job);
                 DownloadTaskResponse? init = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(init?.download);
                 Assert.IsTrue(init.download.total_chunks >= 1);
@@ -178,7 +178,7 @@ namespace Agent.Tests.PluginTests
                 DownloadTaskResponse? last = null;
                 for (int i = 1; i <= init.download.total_chunks; i++)
                 {
-                    await zipDl.HandleNextMessage(new ServerTaskingResponse
+                    await zipDownload.HandleNextMessage(new ServerTaskingResponse
                     {
                         task_id = "1",
                         file_id = "zip-mem-1",
@@ -216,17 +216,17 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_WriteToDisk_CreatesArchiveAndStreamsAllChunks()
+        public async Task ZipDownload_WriteToDisk_CreatesArchiveAndStreamsAllChunks()
         {
             // Arrange
-            var (plugin, mm) = LoadPlugin("zip-dl", chunkSize: 1024);
-            var zipDl = (IFilePlugin)plugin;
+            var (plugin, mm) = LoadPlugin("zip-download", chunkSize: 1024);
+            var zipDownload = (IFilePlugin)plugin;
             string sourcePath = Utilities.CreateTempDirectoryWithFiles(fileCount: 2);
-            string destZip = Path.Combine(Path.GetTempPath(), $"athena_zipdl_{Guid.NewGuid():N}.zip");
+            string destZip = Path.Combine(Path.GetTempPath(), $"athena_zipdownload_{Guid.NewGuid():N}.zip");
 
             try
             {
-                using var job = MakeJob("zip-dl", new Dictionary<string, object>
+                using var job = MakeJob("zip-download", new Dictionary<string, object>
                 {
                     ["source"] = sourcePath,
                     ["destination"] = destZip,
@@ -234,7 +234,7 @@ namespace Agent.Tests.PluginTests
                 });
 
                 // Act
-                await zipDl.Execute(job);
+                await zipDownload.Execute(job);
                 DownloadTaskResponse? init = JsonSerializer.Deserialize<DownloadTaskResponse>(mm.GetRecentOutput());
                 Assert.IsNotNull(init?.download);
                 Assert.IsTrue(File.Exists(destZip));
@@ -247,7 +247,7 @@ namespace Agent.Tests.PluginTests
                 DownloadTaskResponse? lastChunk = null;
                 for (int i = 1; i <= init.download.total_chunks; i++)
                 {
-                    await zipDl.HandleNextMessage(new ServerTaskingResponse
+                    await zipDownload.HandleNextMessage(new ServerTaskingResponse
                     {
                         task_id = "1",
                         file_id = "zip-disk-1",
@@ -284,18 +284,18 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_WriteTrueWithoutDestination_ReturnsValidationError()
+        public async Task ZipDownload_WriteTrueWithoutDestination_ReturnsValidationError()
         {
             // Arrange
-            var (zipDl, mm) = LoadPlugin("zip-dl");
-            using var job = MakeJob("zip-dl", new Dictionary<string, object>
+            var (zipDownload, mm) = LoadPlugin("zip-download");
+            using var job = MakeJob("zip-download", new Dictionary<string, object>
             {
                 ["source"] = Path.GetTempPath(),
                 ["write"] = true,
             });
 
             // Act
-            await zipDl.Execute(job);
+            await zipDownload.Execute(job);
             TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert
@@ -307,18 +307,18 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task ZipDl_DirectoryNotExists_ReturnsError()
+        public async Task ZipDownload_DirectoryNotExists_ReturnsError()
         {
             // Arrange
-            var (zipDl, mm) = LoadPlugin("zip-dl");
-            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_zipdl_missing_{Guid.NewGuid():N}");
-            using var job = MakeJob("zip-dl", new Dictionary<string, string>
+            var (zipDownload, mm) = LoadPlugin("zip-download");
+            string missingDir = Path.Combine(Path.GetTempPath(), $"athena_zipdownload_missing_{Guid.NewGuid():N}");
+            using var job = MakeJob("zip-download", new Dictionary<string, string>
             {
                 ["source"] = missingDir,
             });
 
             // Act
-            await zipDl.Execute(job);
+            await zipDownload.Execute(job);
             TaskResponse? response = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
 
             // Assert

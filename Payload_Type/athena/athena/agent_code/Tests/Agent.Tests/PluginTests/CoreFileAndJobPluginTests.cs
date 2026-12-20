@@ -60,12 +60,12 @@ namespace Agent.Tests.PluginTests
         public async Task JobKillPlugin_CancelsExistingJobAndErrorsOnMissingOrUnknownId()
         {
             // Arrange
-            var (plugin, mm) = LoadPlugin("jobkill");
+            var (plugin, mm) = LoadPlugin("job-kill");
             using var targetJob = new ServerJob(new ServerTask { id = "victim-1", command = "tail" });
             mm.AddJob(targetJob);
 
             // Missing id
-            using var missingIdJob = MakeJob("jobkill", new Dictionary<string, string>(), taskId: "jk-1");
+            using var missingIdJob = MakeJob("job-kill", new Dictionary<string, string>(), taskId: "jk-1");
             await plugin.Execute(missingIdJob);
             TaskResponse? missingRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(missingRes);
@@ -77,7 +77,7 @@ namespace Agent.Tests.PluginTests
             }
 
             // Unknown id
-            using var unknownIdJob = MakeJob("jobkill", new Dictionary<string, string> { ["id"] = "nope" }, taskId: "jk-2");
+            using var unknownIdJob = MakeJob("job-kill", new Dictionary<string, string> { ["id"] = "nope" }, taskId: "jk-2");
             await plugin.Execute(unknownIdJob);
             TaskResponse? unknownRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(unknownRes);
@@ -89,7 +89,7 @@ namespace Agent.Tests.PluginTests
             }
 
             // Valid id
-            using var killJob = MakeJob("jobkill", new Dictionary<string, string> { ["id"] = "victim-1" }, taskId: "jk-3");
+            using var killJob = MakeJob("job-kill", new Dictionary<string, string> { ["id"] = "victim-1" }, taskId: "jk-3");
             await plugin.Execute(killJob);
             TaskResponse? okRes = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(okRes);

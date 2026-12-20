@@ -87,7 +87,7 @@ mv_mod = _load_mod("mv.py", "mv")
 timestomp_mod = _load_mod("timestomp.py", "timestomp")
 tail_mod = _load_mod("tail.py", "tail")
 zip_mod = _load_mod("zip.py", "zip")
-zip_dl_mod = _load_mod("zip-dl.py", "zip_dl")
+zip_download_mod = _load_mod("zip-download.py", "zip_download")
 zip_inspect_mod = _load_mod("zip-inspect.py", "zip_inspect")
 path_utilities = sys.modules[f"{_PKG_NAME}.athena_utils.path_utilities"]
 
@@ -220,23 +220,23 @@ class TestFixedCliPathParsers:
         assert bare_td.args.get_arg("lines") == 5
         assert bare_td.args.get_arg("watch") is False
 
-    def test_zip_zip_dl_and_zip_inspect(self):
+    def test_zip_zip_download_and_zip_inspect(self):
         zip_td = _make_task_data(zip_mod.ZipArguments, r'"C:\My Folder" "C:\Temp\out.zip"')
         assert zip_td.args.get_arg("source") == r"C:\My Folder"
         assert zip_td.args.get_arg("destination") == r"C:\Temp\out.zip"
 
-        single_dl = _make_task_data(zip_dl_mod.ZipDlArguments, r"C:\Users\alice\docs")
-        resp_single = asyncio.run(_make_cmd(zip_dl_mod.ZipDlCommand).create_go_tasking(single_dl))
+        single_dl = _make_task_data(zip_download_mod.ZipDlArguments, r"C:\Users\alice\docs")
+        resp_single = asyncio.run(_make_cmd(zip_download_mod.ZipDlCommand).create_go_tasking(single_dl))
         assert resp_single.Success is True
         assert single_dl.args.get_arg("source") == r"C:\Users\alice\docs"
         assert single_dl.args.get_arg("destination") == ""
 
-        force_dl = _make_task_data(zip_dl_mod.ZipDlArguments, "/var/data -force true")
+        force_dl = _make_task_data(zip_download_mod.ZipDlArguments, "/var/data -force true")
         assert force_dl.args.get_arg("source") == "/var/data"
         assert force_dl.args.get_arg("force") is True
 
-        staged_dl = _make_task_data(zip_dl_mod.ZipDlArguments, "/var/data /tmp/stage.zip")
-        asyncio.run(_make_cmd(zip_dl_mod.ZipDlCommand).create_go_tasking(staged_dl))
+        staged_dl = _make_task_data(zip_download_mod.ZipDlArguments, "/var/data /tmp/stage.zip")
+        asyncio.run(_make_cmd(zip_download_mod.ZipDlCommand).create_go_tasking(staged_dl))
         assert staged_dl.args.get_arg("write") is True
 
         inspect_td = _make_task_data(zip_inspect_mod.ZipInspectArguments, '"/tmp/my archive.zip"')

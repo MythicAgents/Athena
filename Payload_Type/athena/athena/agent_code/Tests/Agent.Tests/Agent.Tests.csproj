@@ -40,7 +40,8 @@
     <ProjectReference Include="..\..\Agent.Profiles.Smb\Agent.Profiles.Smb.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Websocket\Agent.Profiles.Websocket.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Zoom\Agent.Profiles.Zoom.csproj" />
-    <ProjectReference Include="..\..\arp\arp.csproj" />
+    <ProjectReference Include="..\..\applescript\applescript.csproj" />
+    <ProjectReference Include="..\..\arp-scan\arp-scan.csproj" />
     <ProjectReference Include="..\..\AthenaCore\AthenaCore.csproj" />
     <ProjectReference Include="..\..\caffeinate\caffeinate.csproj" />
     <ProjectReference Include="..\..\cat\cat.csproj" />
@@ -54,7 +55,6 @@
     <ProjectReference Include="..\..\drives\drives.csproj" />
     <ProjectReference Include="..\..\ds\ds.csproj" />
     <ProjectReference Include="..\..\echo\echo.csproj" />
-    <ProjectReference Include="..\..\entitlements\entitlements.csproj" />
     <ProjectReference Include="..\..\env\env.csproj" />
     <ProjectReference Include="..\..\execute-assembly\execute-assembly.csproj" />
     <ProjectReference Include="..\..\execute-module\execute-module.csproj" />
@@ -66,13 +66,13 @@
     <ProjectReference Include="..\..\get-sessions\get-sessions.csproj" />
     <ProjectReference Include="..\..\get-shares\get-shares.csproj" />
     <ProjectReference Include="..\..\hostname\hostname.csproj" />
+    <ProjectReference Include="..\..\http-request\http-request.csproj" />
     <ProjectReference Include="..\..\http-server\http-server.csproj" />
     <ProjectReference Include="..\..\ifconfig\ifconfig.csproj" />
     <ProjectReference Include="..\..\inject-shellcode-linux\inject-shellcode-linux.csproj" />
     <ProjectReference Include="..\..\inject-shellcode\inject-shellcode.csproj" />
-    <ProjectReference Include="..\..\jobkill\jobkill.csproj" />
+    <ProjectReference Include="..\..\job-kill\job-kill.csproj" />
     <ProjectReference Include="..\..\jobs\jobs.csproj" />
-    <ProjectReference Include="..\..\jxa\jxa.csproj" />
     <ProjectReference Include="..\..\keychain\keychain.csproj" />
     <ProjectReference Include="..\..\keylogger\keylogger.csproj" />
     <ProjectReference Include="..\..\kill\kill.csproj" />
@@ -83,11 +83,12 @@
     <ProjectReference Include="..\..\netstat\netstat.csproj" />
     <ProjectReference Include="..\..\nidhogg\nidhogg.csproj" />
     <ProjectReference Include="..\..\nslookup\nslookup.csproj" />
-    <ProjectReference Include="..\..\port-bender\port-bender.csproj" />
+    <ProjectReference Include="..\..\portfwd\portfwd.csproj" />
     <ProjectReference Include="..\..\ps\ps.csproj" />
     <ProjectReference Include="..\..\pwd\pwd.csproj" />
     <ProjectReference Include="..\..\python-exec\python-exec.csproj" />
     <ProjectReference Include="..\..\python-load\python-load.csproj" />
+    <ProjectReference Include="..\..\read-info-plist\read-info-plist.csproj" />
     <ProjectReference Include="..\..\reg\reg.csproj" />
     <ProjectReference Include="..\..\rm\rm.csproj" />
     <ProjectReference Include="..\..\rportfwd\rportfwd.csproj" />
@@ -104,9 +105,8 @@
     <ProjectReference Include="..\..\token\token.csproj" />
     <ProjectReference Include="..\..\upload\upload.csproj" />
     <ProjectReference Include="..\..\uptime\uptime.csproj" />
-    <ProjectReference Include="..\..\wget\wget.csproj" />
     <ProjectReference Include="..\..\whoami\whoami.csproj" />
-    <ProjectReference Include="..\..\zip-dl\zip-dl.csproj" />
+    <ProjectReference Include="..\..\zip-download\zip-download.csproj" />
     <ProjectReference Include="..\..\zip-inspect\zip-inspect.csproj" />
     <ProjectReference Include="..\..\zip\zip.csproj" />
   </ItemGroup>

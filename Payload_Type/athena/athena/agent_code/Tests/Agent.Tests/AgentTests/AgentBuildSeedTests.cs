@@ -293,7 +293,7 @@ namespace Agent.Tests.AgentTests
                 }
             }
 
-            string[] requiredPlatformPlugins = ["entitlements", "inject-shellcode-linux", "jxa", "keychain"];
+            string[] requiredPlatformPlugins = ["applescript", "inject-shellcode-linux", "keychain", "read-info-plist"];
             foreach (string requiredPlugin in requiredPlatformPlugins)
             {
                 Assert.IsTrue(

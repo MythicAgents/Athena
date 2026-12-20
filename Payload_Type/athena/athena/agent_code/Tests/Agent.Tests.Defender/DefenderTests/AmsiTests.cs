@@ -57,9 +57,15 @@ namespace Agent.Tests.Defender
         }
 
         [TestMethod]
-        public void ScanPluginArp()
+        public void ScanPluginAppleScript()
         {
-            string path = PluginLoader.GetPluginPath("arp");
+            string path = PluginLoader.GetPluginPath("applescript");
+            Assert.IsFalse(ScanPath(path));
+        }
+        [TestMethod]
+        public void ScanPluginArpScan()
+        {
+            string path = PluginLoader.GetPluginPath("arp-scan");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
@@ -129,12 +135,6 @@ namespace Agent.Tests.Defender
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
-        public void ScanPluginEntitelments()
-        {
-            string path = PluginLoader.GetPluginPath("entitlements");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
         public void ScanPluginEnv()
         {
             string path = PluginLoader.GetPluginPath("env");
@@ -195,6 +195,12 @@ namespace Agent.Tests.Defender
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
+        public void ScanPluginHttpRequest()
+        {
+            string path = PluginLoader.GetPluginPath("http-request");
+            Assert.IsFalse(ScanPath(path));
+        }
+        [TestMethod]
         public void ScanPluginHttpServer()
         {
             string path = PluginLoader.GetPluginPath("http-server");
@@ -221,19 +227,13 @@ namespace Agent.Tests.Defender
         [TestMethod]
         public void ScanPluginJobKill()
         {
-            string path = PluginLoader.GetPluginPath("jobkill");
+            string path = PluginLoader.GetPluginPath("job-kill");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
         public void ScanPluginJobs()
         {
             string path = PluginLoader.GetPluginPath("jobs");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
-        public void ScanPluginJxa()
-        {
-            string path = PluginLoader.GetPluginPath("jxa");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
@@ -291,9 +291,9 @@ namespace Agent.Tests.Defender
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
-        public void ScanPluginPortBender()
+        public void ScanPluginPortfwd()
         {
-            string path = PluginLoader.GetPluginPath("port-bender");
+            string path = PluginLoader.GetPluginPath("portfwd");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
@@ -306,6 +306,12 @@ namespace Agent.Tests.Defender
         public void ScanPluginPwd()
         {
             string path = PluginLoader.GetPluginPath("pwd");
+            Assert.IsFalse(ScanPath(path));
+        }
+        [TestMethod]
+        public void ScanPluginReadInfoPlist()
+        {
+            string path = PluginLoader.GetPluginPath("read-info-plist");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
@@ -402,12 +408,6 @@ namespace Agent.Tests.Defender
         public void ScanPluginUptime()
         {
             string path = PluginLoader.GetPluginPath("uptime");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
-        public void ScanPluginWget()
-        {
-            string path = PluginLoader.GetPluginPath("wget");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]

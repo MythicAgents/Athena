@@ -48,5 +48,5 @@ Valid commands that can be loaded
 * sftp
 * ssh
 * uptime
-* wget
+* http-request
 * whoami

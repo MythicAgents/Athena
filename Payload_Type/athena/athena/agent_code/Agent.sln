@@ -47,7 +47,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Agent.Profiles.Websocket", 
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "coff", "coff\coff.csproj", "{B9F0C374-0EB9-4204-A9FD-A23F8E97E5DB}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "arp", "arp\arp.csproj", "{8845AD97-42C6-46AF-BE93-81BD7A95EF8A}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "arp-scan", "arp-scan\arp-scan.csproj", "{8845AD97-42C6-46AF-BE93-81BD7A95EF8A}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "caffeinate", "caffeinate\caffeinate.csproj", "{24F82630-FB37-450E-847A-997ADCCDAAA6}"
 EndProject
@@ -115,7 +115,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "timestomp", "timestomp\time
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "uptime", "uptime\uptime.csproj", "{9E28A3CA-7903-4F5E-84F0-50767253CF6E}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "wget", "wget\wget.csproj", "{D7B577CF-A0C1-4E94-ACB1-5923D78CC063}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "http-request", "http-request\http-request.csproj", "{D7B577CF-A0C1-4E94-ACB1-5923D78CC063}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Agent.Profiles.Smb", "Agent.Profiles.Smb\Agent.Profiles.Smb.csproj", "{DAAF0CF0-3766-4977-AA81-3E0A96DACACC}"
 EndProject
@@ -125,7 +125,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "config", "config\config.csp
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "tail", "tail\tail.csproj", "{8B3EA5C9-44CA-4974-A779-377168FA5461}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "jxa", "jxa\jxa.csproj", "{540C04B5-3742-4FA9-99FA-887D88E53F30}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "applescript", "applescript\applescript.csproj", "{540C04B5-3742-4FA9-99FA-887D88E53F30}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "exit", "exit\exit.csproj", "{2AFB02F1-C6DC-4D62-9BD3-DB7C7F98D2D5}"
 EndProject
@@ -137,17 +137,17 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "exec", "exec\exec.csproj", 
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "cursed", "cursed\cursed.csproj", "{872D5398-81A4-4CC2-AE03-31D6E8DC8150}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "jobkill", "jobkill\jobkill.csproj", "{AEF6D2E1-0A78-4701-B741-4680643ABD8E}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "job-kill", "job-kill\job-kill.csproj", "{AEF6D2E1-0A78-4701-B741-4680643ABD8E}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "http-server", "http-server\http-server.csproj", "{4CD72CDE-79FB-40FC-B88C-E55840BB4E0F}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "port-bender", "port-bender\port-bender.csproj", "{1393A5DC-8AF8-4184-AA20-10424DC964CF}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "portfwd", "portfwd\portfwd.csproj", "{1393A5DC-8AF8-4184-AA20-10424DC964CF}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "rportfwd", "rportfwd\rportfwd.csproj", "{B8824852-02BB-46A6-BCB4-4C38D81DE198}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "lnk", "lnk\lnk.csproj", "{6C5C21EE-9E5D-41FC-8507-AFF4A82E4293}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "entitlements", "entitlements\entitlements.csproj", "{BDC5BA43-A579-4F82-BF35-BF38EB047174}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "read-info-plist", "read-info-plist\read-info-plist.csproj", "{BDC5BA43-A579-4F82-BF35-BF38EB047174}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "keychain", "keychain\keychain.csproj", "{D300CB3D-A5B3-4A50-95CD-EC3AB5FE33E2}"
 EndProject
@@ -167,7 +167,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "nidhogg", "nidhogg\nidhogg.
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Agent.Profiles.Discord", "Agent.Profiles.Discord\Agent.Profiles.Discord.csproj", "{E6D5BCDC-D3F9-4537-B2EE-B6C4B8CE93E7}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "zip-dl", "zip-dl\zip-dl.csproj", "{B4E6983D-680B-4084-B844-E5CDBD5FA1A2}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "zip-download", "zip-download\zip-download.csproj", "{B4E6983D-680B-4084-B844-E5CDBD5FA1A2}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "zip", "zip\zip.csproj", "{E4098B39-D9DD-467C-A87B-001253F3FE3D}"
 EndProject
