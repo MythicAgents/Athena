@@ -12,6 +12,10 @@ _REG_VALUE_TYPES = [
     "multi_string",
     "expand_string",
 ]
+_DWORD_MIN = -(2**31)
+_DWORD_MAX = 2**31 - 1
+_QWORD_MIN = -(2**63)
+_QWORD_MAX = 2**63 - 1
 
 
 class RegAddArguments(TaskArguments):
@@ -139,13 +143,22 @@ class RegAddCommand(DirectSubcommandBase):
 
         if key_type in ("dword", "qword"):
             try:
-                int(key_value, 0)
+                parsed = int(key_value, 0)
             except ValueError:
                 return PTTaskCreateTaskingMessageResponse(
                     TaskID=taskData.Task.ID,
                     Success=False,
                     Error=f"Value '{key_value}' must be an integer for keyType '{key_type}'.",
                 )
+            min_val, max_val = (_DWORD_MIN, _DWORD_MAX) if key_type == "dword" else (_QWORD_MIN, _QWORD_MAX)
+            if not (min_val <= parsed <= max_val):
+                return PTTaskCreateTaskingMessageResponse(
+                    TaskID=taskData.Task.ID,
+                    Success=False,
+                    Error=f"Value '{key_value}' is out of range for keyType '{key_type}' ({min_val} to {max_val}).",
+                )
+            key_value = str(parsed)
+            taskData.args.add_arg("keyValue", key_value)
         elif key_type == "binary":
             try:
                 validate_base64(key_value, "keyValue")

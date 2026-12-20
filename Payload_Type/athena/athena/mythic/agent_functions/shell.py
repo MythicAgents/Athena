@@ -1,5 +1,13 @@
+import json
+
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+
+from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.path_utilities import strip_matching_quotes
+
+_SHELL_FLAGS = ("-shell", "--shell")
+
 
 class ShellArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -10,18 +18,43 @@ class ShellArguments(TaskArguments):
                 cli_name="shell",
                 display_name="Shell",
                 type=ParameterType.String,
-                description="Path to an executable to run.",
+                default_value="",
+                description="Path to an executable to run (defaults to OS shell when omitted).",
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        ui_position=0,
+                        required=False,
+                        group_name="Default",
+                    )
+                ],
             ),
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line.strip()) == 0:
-            raise Exception("run requires a path to an executable to run.\n\tUsage: {}".format(ShellCommand.help_cmd))
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-        else:
-            self.add_arg("shell", self.command_line)
-        pass
+        raw = (self.command_line or "").strip()
+        if not raw:
+            self.add_arg("shell", "")
+            return
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON arguments must be a JSON object.")
+            self.load_args_from_dictionary(parsed)
+            return
+
+        first_token = raw.split(None, 1)[0].lower()
+        if first_token.split("=", 1)[0] in _SHELL_FLAGS:
+            parse_cli_arguments(self, ("shell",), require_args=False, usage=ShellCommand.help_cmd)
+            return
+
+        shell_path = strip_matching_quotes(raw)
+        self.add_arg("shell", shell_path)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class ShellCommand(CommandBase):
@@ -40,7 +73,6 @@ class ShellCommand(CommandBase):
     author = "@checkymander"
     argument_class = ShellArguments
     attackmapping = ["T1059", "T1059.004"]
-    browser_script = BrowserScript(script_name="shell", author="@checkymander")
     attributes = CommandAttributes(
         builtin=False
     )

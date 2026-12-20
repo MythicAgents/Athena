@@ -35,12 +35,12 @@ def _parse_unc_path(cleaned: str) -> tuple[str | None, str | None, str | None]:
     if not rest:
         return (host, None, None)
 
-    ends_with_sep = rest.endswith("\\")
+    ends_with_sep = rest.endswith(("\\", "/"))
     parts = [part for part in PureWindowsPath(rest).parts if part and part != "\\"]
     if not parts:
         return (host, None, None)
 
-    if ends_with_sep or len(parts) == 1:
+    if ends_with_sep or len(parts) == 1 or parts[-1] in (".", ".."):
         return (host, "\\".join(parts), None)
 
     return (host, "\\".join(parts[:-1]), parts[-1])

@@ -4,6 +4,11 @@ from datetime import datetime
 import base64
 import zlib
 
+from .athena_utils.cli_parser import parse_cli_arguments
+
+_MAX_INTERVAL_SECONDS = 4294967
+
+
 class ScreenshotArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -11,8 +16,7 @@ class ScreenshotArguments(TaskArguments):
             CommandParameter(
                 name="interval",
                 type=ParameterType.Number,
-                description="Interval between screenshots in seconds (default 5).",
-                #default_value=0,
+                description="Interval between screenshots in seconds (omit or <= 0 to take a single screenshot).",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -22,13 +26,10 @@ class ScreenshotArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("interval", self.command_line.split()[0])
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(self, ("interval",), require_args=False)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class ScreenshotCommand(CommandBase):
@@ -55,6 +56,16 @@ class ScreenshotCommand(CommandBase):
             TaskID=taskData.Task.ID,
             Success=True,
         )
+        interval = taskData.args.get_arg("interval")
+        if interval is not None:
+            if isinstance(interval, bool) or not isinstance(interval, int):
+                response.Success = False
+                response.Error = "Invalid interval: expected an integer number of seconds."
+                return response
+            if interval > _MAX_INTERVAL_SECONDS:
+                response.Success = False
+                response.Error = f"Invalid interval: must be <= {_MAX_INTERVAL_SECONDS} seconds."
+                return response
         return response
 
 

@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class DeleteMachineAccountArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,16 +10,16 @@ class DeleteMachineAccountArguments(TaskArguments):
                 name="name",
                 type=ParameterType.String,
                 description="Machine account to delete",
-                default_value="",
             )
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("name",),
+            require_args=True,
+            usage="delete-machine-account -name <Computername>",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

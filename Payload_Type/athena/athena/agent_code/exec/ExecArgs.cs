@@ -13,7 +13,7 @@ namespace Agent
         public int parent { get; set; }
         public string commandline { get; set; }
         public string spoofedcommandline { get; set; }
-        public bool output { get; set; }
+        public bool output { get; set; } = true;
         public bool suspended { get; set; } = false;
 
         public SpawnOptions getSpawnOptions(string task_id)

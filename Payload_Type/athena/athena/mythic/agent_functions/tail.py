@@ -57,12 +57,20 @@ class TailArguments(TaskArguments):
             ),
         ]
 
+    def _set_clean_path(self, raw_path: str) -> None:
+        cleaned = strip_matching_quotes(raw_path)
+        if not cleaned:
+            raise ValueError(f"Require file path to retrieve contents for.\n\tUsage: {TailCommand.help_cmd}")
+        self.add_arg("path", cleaned)
+
     async def parse_arguments(self):
         raw = (self.command_line or "").strip()
         if not raw:
             raise ValueError(f"Require file path to retrieve contents for.\n\tUsage: {TailCommand.help_cmd}")
         if raw.startswith("{"):
             self.load_args_from_json_string(raw)
+            if self.get_arg("path") is not None:
+                self._set_clean_path(str(self.get_arg("path")))
             return
 
         lowered = raw.lower()
@@ -72,13 +80,15 @@ class TailArguments(TaskArguments):
         )
         if has_flag:
             parse_cli_arguments(self, ("path",), require_args=True, usage=TailCommand.help_cmd)
+            if self.get_arg("path") is not None:
+                self._set_clean_path(str(self.get_arg("path")))
         else:
-            self.add_arg("path", strip_matching_quotes(raw))
+            self._set_clean_path(raw)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)
         if self.get_arg("path") is not None:
-            self.add_arg("path", strip_matching_quotes(str(self.get_arg("path"))))
+            self._set_clean_path(str(self.get_arg("path")))
 
 
 class TailCommand(CommandBase):

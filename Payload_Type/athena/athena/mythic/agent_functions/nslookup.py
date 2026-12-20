@@ -1,5 +1,6 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from .athena_utils.cli_parser import parse_cli_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 class NslookupArguments(TaskArguments):
@@ -27,13 +28,10 @@ class NslookupArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("hosts", self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(self, ("hosts",), require_args=True, usage=NsLookupCommand.help_cmd)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class NsLookupCommand(CommandBase):

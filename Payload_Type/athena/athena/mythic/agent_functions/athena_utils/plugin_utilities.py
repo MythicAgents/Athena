@@ -6,7 +6,6 @@ import uuid
 from datetime import datetime, timedelta
 
 from mythic_container.MythicCommandBase import (
-    BrowserScript,
     CommandBase,
     PTTaskCompletionFunctionMessage,
     PTTaskCompletionFunctionMessageResponse,
@@ -113,7 +112,15 @@ def get_http_server_commands() -> list[str]:
 
 
 def get_rportfwd_commands() -> list[str]:
-    return ["rportfwd-start", "rportfwd-stop"]
+    return ["rportfwd-start", "rportfwd-stop", "rportfwd-list"]
+
+
+def get_portfwd_commands() -> list[str]:
+    return ["portfwd-start", "portfwd-stop"]
+
+
+def get_socks_commands() -> list[str]:
+    return ["socks-start", "socks-stop"]
 
 
 def get_keylogger_commands() -> list[str]:
@@ -122,38 +129,6 @@ def get_keylogger_commands() -> list[str]:
 
 def get_builtin_commands() -> list[str]:
     return ["load", "load-assembly"]
-
-
-def get_nidhogg_commands() -> list[str]:
-    return [
-        "nidhogg-disableetwti",
-        "nidhogg-dumpcreds",
-        "nidhogg-elevateprocess",
-        "nidhogg-enableetwti",
-        "nidhogg-hidedriver",
-        "nidhogg-hideport",
-        "nidhogg-hideprocess",
-        "nidhogg-hideregistrykey",
-        "nidhogg-hideregistryvalue",
-        "nidhogg-hidethread",
-        "nidhogg-injectdll",
-        "nidhogg-protectfile",
-        "nidhogg-protectprocess",
-        "nidhogg-protectregistrykey",
-        "nidhogg-protectregistryvalue",
-        "nidhogg-protectthread",
-        "nidhogg-unhidedriver",
-        "nidhogg-unhideport",
-        "nidhogg-unhideprocess",
-        "nidhogg-unhideregistrykey",
-        "nidhogg-unhideregistryvalue",
-        "nidhogg-unhidethread",
-        "nidhogg-unprotectfile",
-        "nidhogg-unprotectprocess",
-        "nidhogg-unprotectregistrykey",
-        "nidhogg-unprotectregistryvalue",
-        "nidhogg-unprotectthread",
-    ]
 
 
 def get_plugin_subcommands() -> dict[str, list[str]]:
@@ -166,8 +141,9 @@ def get_plugin_subcommands() -> dict[str, list[str]]:
         "token": get_token_commands(),
         "http-server": get_http_server_commands(),
         "rportfwd": get_rportfwd_commands(),
+        "portfwd": get_portfwd_commands(),
+        "socks": get_socks_commands(),
         "keylogger": get_keylogger_commands(),
-        "nidhogg": get_nidhogg_commands(),
     }
 
 
@@ -502,23 +478,4 @@ class DirectSubcommandBase(CommandBase, ABC):
             Success=True,
             CommandName=target_command,
             DisplayParams=display_params,
-        )
-
-
-class NidhoggCommandBase(SubtaskCommandBase):
-    browser_script = BrowserScript(script_name="nidhogg", author="@checkymander")
-
-    async def dispatch_nidhogg(
-        self,
-        taskData: PTTaskMessageAllData,
-        command: str,
-        extra_params: dict | None = None,
-        display_params: str = "",
-    ) -> PTTaskCreateTaskingMessageResponse:
-        payload = {"command": command, **(extra_params or {})}
-        return await self.create_subtask(
-            taskData,
-            command_name="nidhogg",
-            params=payload,
-            display_params=display_params,
         )

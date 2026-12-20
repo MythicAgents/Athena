@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class AddMachineAccountArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -13,7 +14,6 @@ class AddMachineAccountArguments(TaskArguments):
                     ParameterGroupInfo(
                         ui_position=0,
                         required=True,
-                        default_value=""
                         )
                     ],
             ),
@@ -32,11 +32,12 @@ class AddMachineAccountArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("computername", "password"),
+            require_args=True,
+            usage="add-machine-account -computername MyComputer [-password P@ssw0rd]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -66,15 +67,15 @@ Credit: The Outflank team for the original BOF - https://github.com/outflanknl/C
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         computername = taskData.args.get_arg("computername")
         password = taskData.args.get_arg("password") or ""
+        encoded_args = [generateWString(computername)]
+        if password:
+            encoded_args.append(generateWString(password))
 
         return await self.dispatch_bof(
             taskData,
             "outflank_bofs/add_machine_account",
             "AddMachineAccount.o",
-            encoded_args=[
-                generateWString(computername),
-                generateWString(password),
-            ],
+            encoded_args=encoded_args,
             supported_archs=("x64",),
         )
 

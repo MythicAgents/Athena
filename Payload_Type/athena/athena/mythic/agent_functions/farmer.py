@@ -1,6 +1,8 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
+from .athena_utils.cli_parser import parse_cli_arguments, validate_port
+
 class FarmerArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -10,17 +12,21 @@ class FarmerArguments(TaskArguments):
                 type=ParameterType.Number,
                 description="The port to run on",
                 default_value = 7777,
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        required=False,
+                        group_name="Default",
+                        ui_position=0,
+                    )
+                ],
             )
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("port", self.command_line.split()[0])
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(self, ("port",), require_args=False)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class FarmerCommand(CommandBase):
@@ -47,12 +53,14 @@ Usage: farmer [port]
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
+        port = taskData.args.get_arg("port")
+        if port is not None:
+            validate_port(port)
         response = PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
         )
-        response.DisplayParams = "-port {}".format(
-            taskData.args.get_arg("port"))
+        response.DisplayParams = "-port {}".format(port)
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

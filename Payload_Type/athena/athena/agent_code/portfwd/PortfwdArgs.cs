@@ -8,6 +8,7 @@ namespace portfwd
 {
     public class PortfwdArgs
     {
+        public string action { get; set; } = string.Empty;
         public int port { get; set; } = 0;
         public string destination { get; set; } = string.Empty;
 

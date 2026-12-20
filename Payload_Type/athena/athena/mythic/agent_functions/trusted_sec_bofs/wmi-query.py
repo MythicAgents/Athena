@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class WmiQueryArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,7 +10,6 @@ class WmiQueryArguments(TaskArguments):
                 name="query",
                 type=ParameterType.String,
                 description="The query to execute",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -42,11 +42,12 @@ class WmiQueryArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("query", "hostname", "namespace"),
+            require_args=True,
+            usage="wmi-query -query <query> [-hostname <host>] [-namespace <namespace>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

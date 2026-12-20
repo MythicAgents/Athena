@@ -427,7 +427,7 @@ class TestLoadAssemblyForDs:
 
         task_data = _make_task_data(
             load_asm_mod.LoadAssemblyArguments,
-            {"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"},
+            {"libraryname": "System.DirectoryServices.Protocols.dll"},
             group_name="InternalLib",
             payload_os=payload_os,
         )
@@ -445,7 +445,7 @@ class TestLoadAssemblyForDs:
     def test_raises_when_directory_services_dll_missing(self, tmp_path):
         task_data = _make_task_data(
             load_asm_mod.LoadAssemblyArguments,
-            {"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"},
+            {"libraryname": "System.DirectoryServices.Protocols.dll"},
             group_name="InternalLib",
             payload_os="Windows",
         )

@@ -165,7 +165,7 @@ def test_load_ds_dispatches_dependency_subtask_and_adds_ds_commands(tmp_path):
         asyncio.run(cmd.create_go_tasking(task_data))
 
     dispatched = [json.loads(call.args[0].Params) for call in mock_subtask.await_args_list]
-    assert dispatched == [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}]
+    assert dispatched == [{"libraryname": "System.DirectoryServices.Protocols.dll"}]
     mock_add_cmd.assert_awaited_once()
     assert mock_add_cmd.await_args.args[0].Commands == ["ds-connect", "ds-query", "ds-disconnect"]
     assert base64.b64decode(task_data.args.get_arg("asm")) == b"obf-ds-dll"

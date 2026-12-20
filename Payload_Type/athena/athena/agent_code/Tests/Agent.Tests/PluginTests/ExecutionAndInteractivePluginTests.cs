@@ -129,7 +129,7 @@ namespace Agent.Tests.PluginTests
                 // Assert interactive output
                 StringAssert.Contains(accumulated, "ATHENA_SHELL_OK");
 
-                // Exit and assert ShellExitOutput JSON with completed == true
+                // Exit and assert Exit interactive message + empty completed TaskResponse (no JSON in user_output)
                 exitSent = true;
                 shell.Interact(new InteractMessage
                 {
@@ -139,31 +139,104 @@ namespace Agent.Tests.PluginTests
                 });
 
                 TaskResponse? exitResponse = null;
+                InteractMessage? exitInteract = null;
                 DateTime exitDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < exitDeadline && exitResponse is null)
+                while (DateTime.UtcNow < exitDeadline && (exitResponse is null || exitInteract is null))
                 {
-                    foreach (string raw in mm.GetTaskResponses())
+                    if (mm.HasResponses())
                     {
-                        TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
-                        if (candidate is not null && candidate.task_id == "sh-1" && candidate.completed)
+                        GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+                        if (gt?.interactive is not null)
                         {
-                            exitResponse = candidate;
-                            break;
+                            foreach (InteractMessage msg in gt.interactive)
+                            {
+                                if (msg.task_id == "sh-1" && msg.message_type == InteractiveMessageType.Exit)
+                                {
+                                    exitInteract = msg;
+                                }
+                            }
+                        }
+
+                        if (gt?.responses is not null)
+                        {
+                            foreach (string raw in gt.responses)
+                            {
+                                TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
+                                if (candidate is not null && candidate.task_id == "sh-1" && candidate.completed)
+                                {
+                                    exitResponse = candidate;
+                                }
+                            }
                         }
                     }
-
-                    if (exitResponse is null)
+                    else
                     {
                         await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
                     }
                 }
 
-                Assert.IsNotNull(exitResponse, "Expected completed ShellExitOutput TaskResponse on Exit.");
+                Assert.IsNotNull(exitInteract, "Expected Exit InteractMessage on shell exit.");
+                StringAssert.Contains(Misc.Base64Decode(exitInteract.data), "exited");
+                Assert.IsNotNull(exitResponse, "Expected completed TaskResponse on Exit.");
                 Assert.IsTrue(exitResponse.completed);
-                using JsonDocument exitDoc = JsonDocument.Parse(exitResponse.user_output);
-                Assert.IsFalse(string.IsNullOrEmpty(exitDoc.RootElement.GetProperty("shell").GetString()));
-                Assert.IsTrue(exitDoc.RootElement.GetProperty("exited").GetBoolean());
-                Assert.IsTrue(exitDoc.RootElement.GetProperty("exit_code").TryGetInt32(out _));
+                Assert.AreEqual(string.Empty, exitResponse.user_output);
+
+                // Short-lived process emits stdout Output before Exit interactive message and completes with empty user_output
+                string shortCmd = OperatingSystem.IsWindows() ? "hostname.exe" : "hostname";
+                using var shortJob = MakeJob("shell", new Dictionary<string, string> { ["shell"] = shortCmd }, taskId: "sh-short");
+                await shell.Execute(shortJob);
+
+                var shortInteractive = new List<InteractMessage>();
+                TaskResponse? shortComplete = null;
+                DateTime shortDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+                while (DateTime.UtcNow < shortDeadline && (shortComplete is null || !shortInteractive.Any(m => m.message_type == InteractiveMessageType.Exit)))
+                {
+                    if (mm.HasResponses())
+                    {
+                        GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+                        if (gt?.interactive is not null)
+                        {
+                            shortInteractive.AddRange(gt.interactive.Where(m => m.task_id == "sh-short"));
+                        }
+
+                        if (gt?.responses is not null)
+                        {
+                            foreach (string raw in gt.responses)
+                            {
+                                TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
+                                if (candidate is not null && candidate.task_id == "sh-short" && candidate.completed)
+                                {
+                                    shortComplete = candidate;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None);
+                    }
+                }
+
+                int outputIndex = shortInteractive.FindIndex(m => m.message_type == InteractiveMessageType.Output);
+                int exitIndex = shortInteractive.FindIndex(m => m.message_type == InteractiveMessageType.Exit);
+                Assert.IsTrue(outputIndex >= 0, "Expected stdout Output InteractMessage from short-lived command.");
+                Assert.IsTrue(exitIndex > outputIndex, "Expected Exit InteractMessage strictly after stdout Output.");
+                StringAssert.Contains(Misc.Base64Decode(shortInteractive[exitIndex].data), "exit code: 0");
+                Assert.IsNotNull(shortComplete, "Expected completed TaskResponse for short-lived command.");
+                Assert.AreEqual("success", shortComplete.status);
+                Assert.AreEqual(string.Empty, shortComplete.user_output);
+
+                // Start failure writes plain-text error (not JSON)
+                using var badShellJob = MakeJob("shell", new Dictionary<string, string> { ["shell"] = "nonexistent_athena_shell_binary_12345" }, taskId: "sh-err");
+                await shell.Execute(badShellJob);
+                TaskResponse? startErr = mm.GetTaskResponses()
+                    .Select(r => JsonSerializer.Deserialize<TaskResponse>(r))
+                    .FirstOrDefault(r => r is not null && r.task_id == "sh-err");
+                Assert.IsNotNull(startErr);
+                Assert.IsTrue(startErr.completed);
+                Assert.AreEqual("error", startErr.status);
+                StringAssert.Contains(startErr.user_output, "Failed to start shell:");
+                Assert.IsFalse(startErr.user_output.TrimStart().StartsWith('{'), "Interactive shell start error should be plain text, not JSON.");
             }
             finally
             {
@@ -218,13 +291,11 @@ namespace Agent.Tests.PluginTests
             Assert.IsFalse(spawner.LastOptions.output);
             Assert.IsTrue(spawner.LastOptions.suspended);
 
-            // Non-suspended with output capture delegates streaming + completion to ProcessSpawner
+            // Omitting output defaults to true (captures output when not suspended)
             int countBeforeStreaming = mm.taskResponses.Count;
             using var streamJob = MakeJob("exec", new Dictionary<string, object>
             {
                 ["commandline"] = "cmd.exe /c echo hi",
-                ["output"] = true,
-                ["suspended"] = false,
             }, taskId: "ex-stream");
             await exec.Execute(streamJob);
             Assert.IsNotNull(spawner.LastOptions);

@@ -6,7 +6,7 @@ hidden = false
 +++
 
 ## Summary
-Perform an ARP scan n your local network.
+Perform an ARP scan in your local network.
 
 - Needs Admin: False  
 - Version: 1  

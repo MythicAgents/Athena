@@ -3,7 +3,38 @@ from mythic_container.MythicRPC import *
 from mythic_container.logging import *
 from .athena_utils.mythicrpc_utilities import *
 from .athena_utils.bof_utilities import *
+from .athena_utils.path_utilities import strip_matching_quotes
 import base64
+import json
+
+
+def _split_coff_tokens(raw: str) -> list[str]:
+    tokens: list[str] = []
+    buf: list[str] = []
+    quote_char: str | None = None
+
+    for ch in raw:
+        if quote_char is not None:
+            buf.append(ch)
+            if ch == quote_char:
+                quote_char = None
+            continue
+        if ch in ('"', "'"):
+            quote_char = ch
+            buf.append(ch)
+            continue
+        if ch.isspace():
+            if buf:
+                tokens.append("".join(buf))
+                buf.clear()
+            continue
+        buf.append(ch)
+
+    if quote_char is not None:
+        raise ValueError("Unclosed quote in COFF arguments.")
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
 
 # create a class that extends TaskArguments class that will supply all the arguments needed for this command
 class CoffArguments(TaskArguments):
@@ -81,9 +112,9 @@ class CoffArguments(TaskArguments):
             ),
             CommandParameter(
                 name="timeout",
-                type=ParameterType.String,
-                description="Time to wait for the coff file to execute before killing it",
-                default_value="30",
+                type=ParameterType.Number,
+                description="Time to wait for the coff file to execute before killing it (in seconds)",
+                default_value=30,
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=3,
@@ -92,7 +123,7 @@ class CoffArguments(TaskArguments):
                         ),
                         ParameterGroupInfo(
                         ui_position=3,
-                        required=True,
+                        required=False,
                         group_name="Argument String"
                         ),
                     ],
@@ -101,38 +132,74 @@ class CoffArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        raw = (self.command_line or "").strip()
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON arguments must be a JSON object.")
+            self.load_args_from_dictionary(parsed)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
     async def get_arguments(self, arguments: PTRPCTypedArrayParseFunctionMessage) -> PTRPCTypedArrayParseFunctionMessageResponse:
-        argumentResponse = PTRPCTypedArrayParseFunctionMessageResponse(Success=True)
-        argumentSplitArray = []
+        argument_tokens = []
         for argValue in arguments.InputArray:
-            argSplitResult = argValue.split(" ")
-            for spaceSplitArg in argSplitResult:
-                argumentSplitArray.append(spaceSplitArg)
-        coff_arguments = []
-        for argument in argumentSplitArray:
-            argType,value = argument.split(":",1)
-            value = value.strip("\'").strip("\"")
-            if argType == "":
-                pass
-            elif argType == "int16" or argType == "-s":
-                coff_arguments.append(["int16",int(value)])
-            elif argType == "int32" or argType == "-i":
-                coff_arguments.append(["int32",int(value)])
-            elif argType == "string" or argType == "-z":
-                coff_arguments.append(["string",value])
-            elif argType == "wchar" or argType == "-Z":
-                coff_arguments.append(["wchar",value])
-            elif argType == "base64" or argType == "-b":
-                coff_arguments.append(["base64",value])
-            else:
-                return PTRPCTypedArrayParseFunctionMessageResponse(Success=False, Error=f"Failed to parse argument: {argument}: Unknown value type.")
+            if not argValue:
+                continue
+            try:
+                tokens = _split_coff_tokens(str(argValue))
+            except ValueError as exc:
+                return PTRPCTypedArrayParseFunctionMessageResponse(
+                    Success=False,
+                    Error=f"Failed to parse argument '{argValue}': {exc}",
+                )
+            for token in tokens:
+                if token:
+                    argument_tokens.append(token)
 
-        argumentResponse = PTRPCTypedArrayParseFunctionMessageResponse(Success=True, TypedArray=coff_arguments)
-        return argumentResponse
+        coff_arguments = []
+        for argument in argument_tokens:
+            argument = strip_matching_quotes(argument)
+            if ":" not in argument:
+                return PTRPCTypedArrayParseFunctionMessageResponse(
+                    Success=False,
+                    Error=f"Failed to parse argument '{argument}': expected 'type:value' format.",
+                )
+            argType, value = argument.split(":", 1)
+            value = strip_matching_quotes(value)
+            if argType in ("int16", "-s"):
+                try:
+                    coff_arguments.append(["int16", str(int(value))])
+                except ValueError:
+                    return PTRPCTypedArrayParseFunctionMessageResponse(
+                        Success=False,
+                        Error=f"Failed to parse argument '{argument}': invalid integer '{value}'.",
+                    )
+            elif argType in ("int32", "-i"):
+                try:
+                    coff_arguments.append(["int32", str(int(value))])
+                except ValueError:
+                    return PTRPCTypedArrayParseFunctionMessageResponse(
+                        Success=False,
+                        Error=f"Failed to parse argument '{argument}': invalid integer '{value}'.",
+                    )
+            elif argType in ("string", "-z"):
+                coff_arguments.append(["string", value])
+            elif argType in ("wchar", "-Z"):
+                coff_arguments.append(["wchar", value])
+            elif argType in ("base64", "-b"):
+                coff_arguments.append(["base64", value])
+            else:
+                return PTRPCTypedArrayParseFunctionMessageResponse(
+                    Success=False,
+                    Error=f"Failed to parse argument: {argument}: Unknown value type.",
+                )
+
+        return PTRPCTypedArrayParseFunctionMessageResponse(Success=True, TypedArray=coff_arguments)
 
 
 # this is information about the command itself
@@ -158,6 +225,14 @@ class CoffCommand(CommandBase):
             Success=True,
         )
         parameter_group = taskData.args.get_parameter_group_name()
+
+        timeout = taskData.args.get_arg("timeout")
+        if timeout is None or isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error="Invalid timeout: expected a positive integer number of seconds.",
+            )
 
         # Retrieve and decode the COFF file
         encoded_file_contents = await get_mythic_file(taskData.args.get_arg("coffFile"))
@@ -211,6 +286,8 @@ class CoffCommand(CommandBase):
                     arg_type = type_aliases.get(arg_type, arg_type)
                     if arg_type in arg_generators:
                         serialized_args.append(arg_generators[arg_type](value))
+                    else:
+                        raise ValueError(f"Unsupported COFF argument type: '{arg_type}'")
 
                 encoded_args = base64.b64encode(SerializeArgs(serialized_args)).decode("utf-8")
                 taskData.args.add_arg(

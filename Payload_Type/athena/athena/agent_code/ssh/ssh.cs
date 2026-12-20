@@ -225,9 +225,9 @@ namespace Agent
             return Task.CompletedTask;
         }
 
-        private void SendErrorResponse(string task_id, string message, string code = "ssh_error")
+        private void SendErrorResponse(string task_id, string message)
         {
-            messageManager.WriteError(task_id, message, code);
+            messageManager.Write(message, task_id, true, "error");
         }
 
         internal static (string Host, int Port) ParseHostAndPort(string host)

@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.cli_parser import parse_cli_arguments, validate_port
 from .athena_utils.mythicrpc_utilities import get_mythic_file, get_mythic_file_name
 
 
@@ -75,7 +75,12 @@ class HttpServerArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("action", "port"))
+        parse_cli_arguments(
+            self,
+            ("action", "port"),
+            require_args=True,
+            usage=HttpServerCommand.help_cmd,
+        )
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)
@@ -109,6 +114,12 @@ http-server stop"""
         if taskData.args.get_parameter_group_name() == "Host a File":
             file_id = taskData.args.get_arg("file")
             file_name = (taskData.args.get_arg("fileName") or "").strip().lstrip("/")
+            if not file_name:
+                return PTTaskCreateTaskingMessageResponse(
+                    TaskID=taskData.Task.ID,
+                    Success=False,
+                    Error="fileName is required.",
+                )
             encoded_file_contents = await get_mythic_file(file_id)
             original_file_name = await get_mythic_file_name(file_id)
             group_info = [ParameterGroupInfo(group_name="Host a File", required=True)]
@@ -121,7 +132,15 @@ http-server stop"""
         else:
             action = (taskData.args.get_arg("action") or "").strip().lower()
             if action == "start":
-                response.DisplayParams = f"start on port {taskData.args.get_arg('port')}"
+                try:
+                    port = validate_port(taskData.args.get_arg("port"), "port")
+                except ValueError as exc:
+                    return PTTaskCreateTaskingMessageResponse(
+                        TaskID=taskData.Task.ID,
+                        Success=False,
+                        Error=str(exc),
+                    )
+                response.DisplayParams = f"start on port {port}"
             else:
                 response.DisplayParams = action
 

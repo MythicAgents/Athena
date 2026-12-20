@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class SchTasksStopArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,7 +10,6 @@ class SchTasksStopArguments(TaskArguments):
                 name="taskname",
                 type=ParameterType.String,
                 description="The task name to stop.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -32,11 +32,12 @@ class SchTasksStopArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("taskname", "hostname"),
+            require_args=True,
+            usage="schtasks-stop -taskname <taskname> [-hostname <host>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

@@ -6,7 +6,7 @@ Unreleased
       and names are pronounceable words rather than random-looking strings
     - Plugins loaded at runtime are built for the payload's UUID by the `load` command, and plugins built for another
       (or no) UUID are rejected with a clear error
-    - `cursed` config and commands that parse arguments with reflection JSON keep their original parameter names
+    - Commands that parse arguments with reflection JSON keep their original parameter names
 - Builder
     - C2 profile references that only exist for local test configurations are no longer treated as already referenced,
       so Windows payloads include the selected profile

@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 
 class ScDeleteArguments(TaskArguments):
@@ -10,7 +11,6 @@ class ScDeleteArguments(TaskArguments):
                 name="servicename",
                 type=ParameterType.String,
                 description="Required. The name of the service to start.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -32,11 +32,12 @@ class ScDeleteArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("servicename", "hostname"),
+            require_args=True,
+            usage="sc-delete -servicename <name> [-hostname <host>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

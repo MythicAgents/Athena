@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class SchTasksRunArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,7 +10,6 @@ class SchTasksRunArguments(TaskArguments):
                 name="taskname",
                 type=ParameterType.String,
                 description="The scheduled task name to start.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -31,11 +31,12 @@ class SchTasksRunArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("taskname", "hostname"),
+            require_args=True,
+            usage="schtasks-run -taskname <taskname> [-hostname <host>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -79,6 +80,5 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
             ],
         )
 
-    async def process_response(self, response: AgentResponse):
-        response.response["output"] = response.response["output"].replace("\\r\\n", "\r\n")
+    async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass

@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
+from .athena_utils.cli_parser import parse_cli_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 class PyLoadArguments(TaskArguments):
@@ -15,15 +16,16 @@ class PyLoadArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class PyLoadCommand(CommandBase):
     cmd = "python-load"
     needs_admin = False
-    help_cmd = "python"
+    help_cmd = "python-load"
     description = "Load required libraries into python interpreter"
     version = 1
     author = "@checkymander"

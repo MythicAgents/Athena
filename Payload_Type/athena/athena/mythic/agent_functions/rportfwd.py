@@ -13,9 +13,9 @@ class RPortFwdArguments(TaskArguments):
                 cli_name="action",
                 display_name="Action",
                 type=ParameterType.ChooseOne,
-                choices=["start", "stop"],
+                choices=["start", "stop", "list"],
                 default_value="start",
-                description="Start or stop rportfwd (prefer rportfwd-start and rportfwd-stop)",
+                description="Start, stop, or list rportfwd (prefer rportfwd-start, rportfwd-stop, rportfwd-list)",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -33,7 +33,7 @@ class RPortFwdArguments(TaskArguments):
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=1,
-                        required=True,
+                        required=False,
                         group_name="Default",
                     ),
                 ],
@@ -83,11 +83,12 @@ class RPortFwdArguments(TaskArguments):
 class RPortFwdCommand(CommandBase):
     cmd = "rportfwd"
     needs_admin = False
-    help_cmd = """Prefer the dedicated commands: rportfwd-start, rportfwd-stop
+    help_cmd = """Prefer the dedicated commands: rportfwd-start, rportfwd-stop, rportfwd-list
 
 rportfwd start -lport 1234 -rhost 127.0.0.1 -rport 1234
-rportfwd stop -lport 1234"""
-    description = "Start or stop reverse port forwarding"
+rportfwd stop -lport 1234
+rportfwd list"""
+    description = "Start, stop, or list reverse port forwarding"
     version = 1
     author = "@checkymander"
     argument_class = RPortFwdArguments
@@ -100,7 +101,31 @@ rportfwd stop -lport 1234"""
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         action = (taskData.args.get_arg("action") or "start").strip().lower()
-        lport = validate_port(taskData.args.get_arg("lport"), "lport")
+        if action not in ("start", "stop", "list"):
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error=f"Unknown action '{action}'. Expected start, stop, or list.",
+            )
+
+        if action == "list":
+            for unused in ("lport", "rport", "rhost"):
+                if taskData.args.has_arg(unused):
+                    taskData.args.remove_arg(unused)
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=True,
+                DisplayParams="list active reverse port forwards",
+            )
+
+        try:
+            lport = validate_port(taskData.args.get_arg("lport"), "lport")
+        except ValueError as exc:
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error=str(exc),
+            )
 
         if action == "stop":
             resp = await SendMythicRPCProxyStopCommand(

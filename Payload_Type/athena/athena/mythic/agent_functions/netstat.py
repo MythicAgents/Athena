@@ -13,7 +13,7 @@ class NetstatArguments(TaskArguments):
 class NetstatCommand(CommandBase):
     cmd = "netstat"
     needs_admin = False
-    help_cmd = "jobs"
+    help_cmd = "netstat"
     description = "Lists endpoints and listening ports"
     version = 1
     author = "@checkymander"
@@ -22,7 +22,8 @@ class NetstatCommand(CommandBase):
     browser_script = BrowserScript(script_name="netstat", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
-        builtin=False
+        builtin=False,
+        supported_os=[SupportedOS.Windows],
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         response = PTTaskCreateTaskingMessageResponse(

@@ -84,13 +84,44 @@ namespace Agent
                 isRunning = running;
             }
 
-            if (isRunning)
+            string action = (args.action ?? string.Empty).Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(action))
             {
+                if (isRunning)
+                {
+                    StopListener(job.task.id);
+                    return Task.CompletedTask;
+                }
+
+                StartListener(args, job.task.id);
+                return Task.CompletedTask;
+            }
+
+            if (action == "stop")
+            {
+                if (!isRunning)
+                {
+                    messageManager.WriteError(job.task.id, "Listener is not running.", "not_running");
+                    return Task.CompletedTask;
+                }
+
                 StopListener(job.task.id);
                 return Task.CompletedTask;
             }
 
-            StartListener(args, job.task.id);
+            if (action == "start")
+            {
+                if (isRunning)
+                {
+                    messageManager.WriteError(job.task.id, "Listener is already running.", "already_running");
+                    return Task.CompletedTask;
+                }
+
+                StartListener(args, job.task.id);
+                return Task.CompletedTask;
+            }
+
+            messageManager.WriteError(job.task.id, $"Unknown action '{action}'. Expected 'start' or 'stop'.", "invalid_action");
             return Task.CompletedTask;
         }
 

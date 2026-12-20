@@ -101,6 +101,13 @@ http_server_stop_mod = _load_mod("http-server-stop.py", "http_server_stop")
 rportfwd_mod = _load_mod("rportfwd.py", "rportfwd")
 rportfwd_start_mod = _load_mod("rportfwd-start.py", "rportfwd_start")
 rportfwd_stop_mod = _load_mod("rportfwd-stop.py", "rportfwd_stop")
+rportfwd_list_mod = _load_mod("rportfwd-list.py", "rportfwd_list")
+portfwd_mod = _load_mod("portfwd.py", "portfwd")
+portfwd_start_mod = _load_mod("portfwd-start.py", "portfwd_start")
+portfwd_stop_mod = _load_mod("portfwd-stop.py", "portfwd_stop")
+socks_mod = _load_mod("socks.py", "socks")
+socks_start_mod = _load_mod("socks-start.py", "socks_start")
+socks_stop_mod = _load_mod("socks-stop.py", "socks_stop")
 keylogger_mod = _load_mod("keylogger.py", "keylogger")
 keylogger_start_mod = _load_mod("keylogger-start.py", "keylogger_start")
 keylogger_stop_mod = _load_mod("keylogger-stop.py", "keylogger_stop")
@@ -118,7 +125,9 @@ class TestRegistryAndLoadExpansion:
             ("reg", ["reg-query", "reg-add", "reg-delete"]),
             ("token", ["token-make", "token-steal", "token-list"]),
             ("http-server", ["http-server-start", "http-server-host", "http-server-list", "http-server-stop"]),
-            ("rportfwd", ["rportfwd-start", "rportfwd-stop"]),
+            ("rportfwd", ["rportfwd-start", "rportfwd-stop", "rportfwd-list"]),
+            ("portfwd", ["portfwd-start", "portfwd-stop"]),
+            ("socks", ["socks-start", "socks-stop"]),
             ("keylogger", ["keylogger-start", "keylogger-stop"]),
         ],
     )
@@ -140,6 +149,9 @@ class TestRegistryAndLoadExpansion:
             ("token", "token-make"),
             ("http-server", "http-server-stop"),
             ("rportfwd", "rportfwd-start"),
+            ("rportfwd", "rportfwd-list"),
+            ("portfwd", "portfwd-start"),
+            ("socks", "socks-stop"),
             ("keylogger", "keylogger-stop"),
             ("ds", "ds-disconnect"),
         ],
@@ -401,8 +413,23 @@ class TestTokenSplitCommands:
         td = _make_task_data(token_mod.TokenArguments, "steal -pid 4242")
         resp = asyncio.run(_make_cmd(token_mod.TokenCommand).create_go_tasking(td))
         assert resp.Success is True
+        assert td.args.get_parameter_group_name() == "Steal"
         assert td.args.get_arg("action") == "steal"
         assert td.args.get_arg("pid") == 4242
+
+        list_td = _make_task_data(token_mod.TokenArguments, "list")
+        assert list_td.args.get_parameter_group_name() == "List"
+        assert json.loads(str(list_td.args)) == {"action": "list"}
+
+        make_td = _make_task_data(token_mod.TokenArguments, "make -username alice -password Secret!")
+        assert make_td.args.get_parameter_group_name() == "Make"
+        assert make_td.args.get_arg("netOnly") is True
+        make_resp = asyncio.run(_make_cmd(token_mod.TokenCommand).create_go_tasking(make_td))
+        assert make_resp.Success is True
+        assert "Secret!" not in make_resp.DisplayParams
+
+        with pytest.raises(ValueError):
+            _make_task_data(token_mod.TokenArguments, "make")
 
 
 class TestHttpServerSplitCommands:
@@ -480,6 +507,12 @@ class TestRportfwdAndKeyloggerSplitCommands:
         mock_stop.assert_awaited_once()
         assert json.loads(str(stop_td.args)) == {"action": "stop", "lport": 8080}
 
+        list_td = _make_task_data(rportfwd_list_mod.RPortFwdListArguments, "")
+        resp_list = asyncio.run(_make_cmd(rportfwd_list_mod.RPortFwdListCommand).create_go_tasking(list_td))
+        assert resp_list.Success is True
+        assert resp_list.CommandName == "rportfwd"
+        assert json.loads(str(list_td.args)) == {"action": "list"}
+
     def test_rportfwd_parent_cli_parses_and_uses_group_name(self):
         td = _make_task_data(rportfwd_mod.RPortFwdArguments, "stop -lport 9000")
         assert td.args.get_parameter_group_name() == "Default"
@@ -490,6 +523,75 @@ class TestRportfwdAndKeyloggerSplitCommands:
         ):
             resp = asyncio.run(_make_cmd(rportfwd_mod.RPortFwdCommand).create_go_tasking(td))
         assert resp.Success is True
+
+        list_td = _make_task_data(rportfwd_mod.RPortFwdArguments, "list")
+        with (
+            patch.object(rportfwd_mod, "SendMythicRPCProxyStartCommand", new=AsyncMock()) as mock_start,
+            patch.object(rportfwd_mod, "SendMythicRPCProxyStopCommand", new=AsyncMock()) as mock_stop,
+        ):
+            resp_list = asyncio.run(_make_cmd(rportfwd_mod.RPortFwdCommand).create_go_tasking(list_td))
+        assert resp_list.Success is True
+        assert json.loads(str(list_td.args)) == {"action": "list"}
+        mock_start.assert_not_awaited()
+        mock_stop.assert_not_awaited()
+
+    def test_portfwd_start_stop_and_parent(self):
+        start_td = _make_task_data(portfwd_start_mod.PortfwdStartArguments, "8080 10.0.0.1:80")
+        resp_start = asyncio.run(_make_cmd(portfwd_start_mod.PortfwdStartCommand).create_go_tasking(start_td))
+        assert resp_start.Success is True
+        assert resp_start.CommandName == "portfwd"
+        assert json.loads(str(start_td.args)) == {"action": "start", "port": 8080, "destination": "10.0.0.1:80"}
+
+        stop_td = _make_task_data(portfwd_stop_mod.PortfwdStopArguments, "")
+        resp_stop = asyncio.run(_make_cmd(portfwd_stop_mod.PortfwdStopCommand).create_go_tasking(stop_td))
+        assert resp_stop.Success is True
+        assert resp_stop.CommandName == "portfwd"
+        assert json.loads(str(stop_td.args)) == {"action": "stop"}
+
+        parent_stop_td = _make_task_data(portfwd_mod.PortfwdArguments, "stop")
+        resp_parent_stop = asyncio.run(_make_cmd(portfwd_mod.PortfwdCommand).create_go_tasking(parent_stop_td))
+        assert resp_parent_stop.Success is True
+        assert json.loads(str(parent_stop_td.args)) == {"action": "stop"}
+
+        parent_legacy_td = _make_task_data(portfwd_mod.PortfwdArguments, "8080 10.0.0.1:80")
+        resp_legacy = asyncio.run(_make_cmd(portfwd_mod.PortfwdCommand).create_go_tasking(parent_legacy_td))
+        assert resp_legacy.Success is True
+        assert json.loads(str(parent_legacy_td.args)) == {"action": "start", "port": 8080, "destination": "10.0.0.1:80"}
+
+    def test_socks_start_stop_and_parent(self):
+        start_td = _make_task_data(socks_start_mod.SocksStartArguments, "7000")
+        with patch.object(
+            socks_start_mod,
+            "SendMythicRPCProxyStartCommand",
+            new=AsyncMock(return_value=SimpleNamespace(Success=True, Error="")),
+        ) as mock_start:
+            resp_start = asyncio.run(_make_cmd(socks_start_mod.SocksStartCommand).create_go_tasking(start_td))
+        assert resp_start.Success is True
+        assert resp_start.Completed is True
+        mock_start.assert_awaited_once()
+
+        stop_td = _make_task_data(socks_stop_mod.SocksStopArguments, "7000")
+        with patch.object(
+            socks_stop_mod,
+            "SendMythicRPCProxyStopCommand",
+            new=AsyncMock(return_value=SimpleNamespace(Success=True, Error="")),
+        ) as mock_stop:
+            resp_stop = asyncio.run(_make_cmd(socks_stop_mod.SocksStopCommand).create_go_tasking(stop_td))
+        assert resp_stop.Success is True
+        assert resp_stop.Completed is True
+        mock_stop.assert_awaited_once()
+
+        parent_stop_td = _make_task_data(socks_mod.SocksArguments, "stop 7000")
+        with patch.object(
+            socks_mod,
+            "SendMythicRPCProxyStopCommand",
+            new=AsyncMock(return_value=SimpleNamespace(Success=True, Error="")),
+        ) as mock_parent_stop:
+            resp_parent_stop = asyncio.run(_make_cmd(socks_mod.SocksCommand).create_go_tasking(parent_stop_td))
+        assert resp_parent_stop.Success is True
+        assert resp_parent_stop.Completed is True
+        assert "Stopped SOCKS5" in resp_parent_stop.DisplayParams
+        mock_parent_stop.assert_awaited_once()
 
     def test_keylogger_start_stop_and_parent(self):
         start_td = _make_task_data(keylogger_start_mod.KeyloggerStartArguments, "")

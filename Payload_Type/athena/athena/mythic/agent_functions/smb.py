@@ -1,6 +1,8 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
+from .athena_utils.cli_parser import parse_cli_arguments
+
 class SmbArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -49,21 +51,14 @@ class SmbArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) == 0:
-            return
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-            return
+        parse_cli_arguments(
+            self,
+            ("action", "hostname", "pipename", "link_id"),
+            require_args=False,
+        )
 
-        parts = self.command_line.strip().split()
-        if not parts:
-            return
-
-        self.add_arg("action", parts[0].lower())
-        if len(parts) >= 2:
-            self.add_arg("hostname", parts[1])
-        if len(parts) >= 3:
-            self.add_arg("pipename", parts[2])
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class SmbCommand(CommandBase):
@@ -123,6 +118,10 @@ smb list
                 response.DisplayParams = "unlink"
         elif action == "list":
             response.DisplayParams = "list"
+        else:
+            response.Success = False
+            response.Error = f"Unknown action '{action}'. Expected link, unlink, or list."
+            return response
 
         return response
 

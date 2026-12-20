@@ -1,5 +1,21 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generate16bitInt, generateString
+from ..athena_utils.cli_parser import parse_cli_arguments
+
+_VALID_ERROR_MODES = frozenset({0, 1, 2, 3})
+_VALID_START_MODES = frozenset({2, 3, 4})
+
+
+def _validate_mode(value, valid_values: frozenset[int], name: str) -> int:
+    if value is None or isinstance(value, (bool, float)):
+        raise ValueError(f"Invalid {name}. Must be one of {sorted(valid_values)}.")
+    try:
+        parsed = int(value.strip()) if isinstance(value, str) else int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {name}. Must be one of {sorted(valid_values)}.") from exc
+    if parsed not in valid_values:
+        raise ValueError(f"Invalid {name}. Must be one of {sorted(valid_values)}.")
+    return parsed
 
 
 class ScConfigArguments(TaskArguments):
@@ -10,7 +26,6 @@ class ScConfigArguments(TaskArguments):
                 name="servicename",
                 type=ParameterType.String,
                 description="Required. The name of the service to configure.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -22,7 +37,6 @@ class ScConfigArguments(TaskArguments):
                 name="binpath",
                 type=ParameterType.String,
                 description="Required. The binary path of the service to execute.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=1,
@@ -34,7 +48,6 @@ class ScConfigArguments(TaskArguments):
                 name="errormode",
                 type=ParameterType.Number,
                 description="Required. The error mode of the service. (0 = ignore errors, 1 = normal errors, 2 = severe errors, 3 = critical errors)",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=2,
@@ -46,7 +59,6 @@ class ScConfigArguments(TaskArguments):
                 name="startmode",
                 type=ParameterType.Number,
                 description="Required. The start mode for the service. (2 = auto start, 3 = demand start, 4 = disabled)",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=3,
@@ -69,11 +81,12 @@ class ScConfigArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("servicename", "binpath", "errormode", "startmode", "hostname"),
+            require_args=True,
+            usage="sc-config -servicename <name> -binpath <path> -errormode <0-3> -startmode <2-4> [-hostname <host>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)  
@@ -114,6 +127,9 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
+        errormode = _validate_mode(taskData.args.get_arg("errormode"), _VALID_ERROR_MODES, "errormode")
+        startmode = _validate_mode(taskData.args.get_arg("startmode"), _VALID_START_MODES, "startmode")
+
         return await self.dispatch_bof(
             taskData,
             "trusted_sec_remote_bofs/sc_config",
@@ -122,8 +138,8 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
                 generateString(taskData.args.get_arg("hostname") or ""),
                 generateString(taskData.args.get_arg("servicename")),
                 generateString(taskData.args.get_arg("binpath")),
-                generate16bitInt(taskData.args.get_arg("errormode")),
-                generate16bitInt(taskData.args.get_arg("startmode")),
+                generate16bitInt(errormode),
+                generate16bitInt(startmode),
             ],
         )
 

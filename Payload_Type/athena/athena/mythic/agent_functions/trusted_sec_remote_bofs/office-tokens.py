@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class OfficeTokensArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,17 +8,18 @@ class OfficeTokensArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="pid",
-                type=ParameterType.String,
+                type=ParameterType.Number,
                 description="Required: The pid of the process to search for tokens",
             ),
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("pid",),
+            require_args=True,
+            usage="office-tokens -pid <pid>",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

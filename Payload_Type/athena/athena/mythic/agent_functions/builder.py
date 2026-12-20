@@ -75,13 +75,14 @@ SUPPORTED_RIDS: dict[str, dict[str, str]] = {
 }
 
 COMMAND_EXPANSIONS: dict[str, Callable[[], list[str]]] = {
-    "nidhogg": plugin_utilities.get_nidhogg_commands,
     "ds": plugin_utilities.get_ds_commands,
     "smb": plugin_utilities.get_smb_commands,
     "reg": plugin_utilities.get_reg_commands,
     "token": plugin_utilities.get_token_commands,
     "http-server": plugin_utilities.get_http_server_commands,
     "rportfwd": plugin_utilities.get_rportfwd_commands,
+    "portfwd": plugin_utilities.get_portfwd_commands,
+    "socks": plugin_utilities.get_socks_commands,
     "keylogger": plugin_utilities.get_keylogger_commands,
     "coff": plugin_utilities.get_coff_commands,
     "inject-shellcode": plugin_utilities.get_inject_shellcode_commands,

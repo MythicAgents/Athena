@@ -149,6 +149,53 @@ namespace Agent.Tests.PluginTests
                     Assert.IsFalse(stopDoc.RootElement.GetProperty("running").GetBoolean());
                     Assert.AreEqual(localPort, stopDoc.RootElement.GetProperty("port").GetInt32());
                 }
+
+                // Explicit action="stop" when not running returns not_running error
+                using var stopWhenIdleJob = MakeJob(new Dictionary<string, object> { ["action"] = "stop" }, "pf-stop-idle");
+                await plugin.Execute(stopWhenIdleJob);
+                TaskResponse? idleErrResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+                Assert.IsNotNull(idleErrResp);
+                Assert.AreEqual("error", idleErrResp.status);
+                using (JsonDocument idleErrDoc = JsonDocument.Parse(idleErrResp.user_output.Trim()))
+                {
+                    Assert.AreEqual("not_running", idleErrDoc.RootElement.GetProperty("code").GetString());
+                }
+
+                // Explicit action="start", duplicate action="start" returns already_running, explicit action="stop" stops cleanly
+                int secondPort = GetFreeLoopbackPort();
+                using var explicitStartJob = MakeJob(new Dictionary<string, object>
+                {
+                    ["action"] = "start",
+                    ["port"] = secondPort,
+                    ["destination"] = $"127.0.0.1:{remotePort}",
+                }, "pf-start-2");
+                await plugin.Execute(explicitStartJob);
+
+                using var dupStartJob = MakeJob(new Dictionary<string, object>
+                {
+                    ["action"] = "start",
+                    ["port"] = secondPort,
+                    ["destination"] = $"127.0.0.1:{remotePort}",
+                }, "pf-start-dup");
+                await plugin.Execute(dupStartJob);
+                TaskResponse? dupErrResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+                Assert.IsNotNull(dupErrResp);
+                Assert.AreEqual("error", dupErrResp.status);
+                using (JsonDocument dupErrDoc = JsonDocument.Parse(dupErrResp.user_output.Trim()))
+                {
+                    Assert.AreEqual("already_running", dupErrDoc.RootElement.GetProperty("code").GetString());
+                }
+
+                using var explicitStopJob = MakeJob(new Dictionary<string, object> { ["action"] = "stop" }, "pf-stop-2");
+                await plugin.Execute(explicitStopJob);
+                TaskResponse? explicitStopResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+                Assert.IsNotNull(explicitStopResp);
+                Assert.IsTrue(explicitStopResp.completed);
+                using (JsonDocument explicitStopDoc = JsonDocument.Parse(explicitStopResp.user_output.Trim()))
+                {
+                    Assert.AreEqual("stop", explicitStopDoc.RootElement.GetProperty("action").GetString());
+                    Assert.IsFalse(explicitStopDoc.RootElement.GetProperty("running").GetBoolean());
+                }
             }
             finally
             {

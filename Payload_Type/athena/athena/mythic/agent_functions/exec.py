@@ -1,6 +1,30 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
+from .athena_utils.cli_parser import _tokenize_cli, parse_cli_arguments
+
+_EXEC_FLAGS = frozenset({
+    "-commandline", "--commandline",
+    "-spoofedcommandline", "--spoofedcommandline",
+    "-parent", "--parent",
+    "-output", "--output",
+    "-suspended", "--suspended",
+})
+
+
+def _contains_known_flag(command_line: str) -> bool:
+    try:
+        tokens = _tokenize_cli(command_line)
+    except ValueError:
+        tokens = [(part, False) for part in command_line.split()]
+    for token, was_quoted in tokens:
+        if was_quoted:
+            continue
+        flag_name = token.split("=", 1)[0].lower()
+        if flag_name in _EXEC_FLAGS:
+            return True
+    return False
+
 class ExecArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -20,7 +44,7 @@ class ExecArguments(TaskArguments):
                 name="spoofedcommandline",
                 type=ParameterType.String,
                 default_value = "",
-                description="If set, will only allow Microsoft signed DLLs to be loaded into the process. Default: False",
+                description="Spoofed command line arguments to display for the spawned process.",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -43,8 +67,8 @@ class ExecArguments(TaskArguments):
             CommandParameter(
                 name="output",
                 type=ParameterType.Boolean,
-                default_value = False,
-                description="Display assembly output. Default: True",
+                default_value = True,
+                description="Capture and display process output. Default: True",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -67,17 +91,29 @@ class ExecArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line.strip()) == 0:
-            raise Exception("run requires a path to an executable to run.\n\tUsage: {}".format(ExecCommand.help_cmd))
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)   
-        pass
+        raw = (self.command_line or "").strip()
+        if not raw:
+            raise ValueError(
+                f"exec requires a path to an executable to run.\n\tUsage: {ExecCommand.help_cmd}"
+            )
+        if raw.startswith("{") or _contains_known_flag(raw):
+            parse_cli_arguments(
+                self,
+                ("commandline",),
+                require_args=True,
+                usage=ExecCommand.help_cmd,
+            )
+            return
+        self.add_arg("commandline", raw)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class ExecCommand(CommandBase):
     cmd = "exec"
     needs_admin = False
-    help_cmd = "exec -ppid=1234 -cmdline=\"net user checkymander\" -spoofedcmdline=\"net user notcheckymander\" -output=true -suspended=false"
+    help_cmd = 'exec -parent=1234 -commandline="net user checkymander" -spoofedcommandline="net user notcheckymander" -output=true -suspended=false'
     description = "Executes a command on the target machine"
     version = 1
     author = "@checkymander"

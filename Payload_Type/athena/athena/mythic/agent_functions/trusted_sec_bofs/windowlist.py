@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
-from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class WindowlistArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -19,11 +20,7 @@ class WindowlistArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(self, ("all",), require_args=False)
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -54,7 +51,7 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        encoded_args = [generateWString("all")] if taskData.args.get_arg("all") else None
+        encoded_args = [generate32bitInt(1 if taskData.args.get_arg("all") else 0)]
 
         return await self.dispatch_bof(
             taskData,

@@ -202,10 +202,9 @@ namespace Agent.Tests.PluginTests
             TaskResponse? dupResp = JsonSerializer.Deserialize<TaskResponse>(dupMm.GetRecentOutput());
             Assert.IsNotNull(dupResp);
             Assert.AreEqual("error", dupResp.status);
-            using (JsonDocument dupDoc = JsonDocument.Parse(dupResp.user_output))
-            {
-                StringAssert.Contains(dupDoc.RootElement.GetProperty("error").GetString(), "Session already exists");
-            }
+            Assert.IsTrue(dupResp.completed);
+            StringAssert.Contains(dupResp.user_output, "Session already exists");
+            Assert.IsFalse(dupResp.user_output.TrimStart().StartsWith('{'), "Interactive SSH errors should be plain text, not JSON.");
 
             // Stream data & error events forward as base64 InteractMessages
             session.RaiseData("welcome\n");
@@ -263,18 +262,15 @@ namespace Agent.Tests.PluginTests
                 return session;
             });
 
-            // Malformed JSON and missing required params emit structured TaskResponse errors
+            // Malformed JSON and missing required params emit plain-text TaskResponse errors
             using var badJob = new ServerJob(new ServerTask { id = "sftp-bad", command = "sftp", parameters = "{bad" });
             await interactive.Execute(badJob);
             TaskResponse? badResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(badResp);
             Assert.AreEqual("error", badResp.status);
             Assert.IsTrue(badResp.completed);
-            using (JsonDocument badDoc = JsonDocument.Parse(badResp.user_output))
-            {
-                Assert.AreEqual("invalid_arguments", badDoc.RootElement.GetProperty("code").GetString());
-                StringAssert.Contains(badDoc.RootElement.GetProperty("error").GetString(), "Failed to parse parameters");
-            }
+            StringAssert.Contains(badResp.user_output, "Failed to parse parameters");
+            Assert.IsFalse(badResp.user_output.TrimStart().StartsWith('{'), "Interactive SFTP errors should be plain text, not JSON.");
 
             using var incomplete = MakeJob("sftp", new Dictionary<string, string> { ["hostname"] = "host-only" }, "sftp-inc");
             await interactive.Execute(incomplete);
@@ -282,13 +278,10 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(incResp);
             Assert.AreEqual("error", incResp.status);
             Assert.IsTrue(incResp.completed);
-            using (JsonDocument incDoc = JsonDocument.Parse(incResp.user_output))
-            {
-                Assert.AreEqual("invalid_arguments", incDoc.RootElement.GetProperty("code").GetString());
-                StringAssert.Contains(incDoc.RootElement.GetProperty("error").GetString(), "Hostname and username are required");
-            }
+            StringAssert.Contains(incResp.user_output, "Hostname and username are required");
+            Assert.IsFalse(incResp.user_output.TrimStart().StartsWith('{'), "Interactive SFTP errors should be plain text, not JSON.");
 
-            // Connection failure emits structured TaskResponse error so task never hangs
+            // Connection failure emits plain-text TaskResponse error so task never hangs
             var (failingSftp, _, failingMm) = CreateMockedSftpPlugin((_, _) =>
                 new FakeSftpSession { ConnectException = new SocketException((int)SocketError.ConnectionRefused) });
             using var failConn = MakeJob("sftp", new Dictionary<string, string>
@@ -302,11 +295,8 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(failResp);
             Assert.AreEqual("error", failResp.status);
             Assert.IsTrue(failResp.completed);
-            using (JsonDocument failDoc = JsonDocument.Parse(failResp.user_output))
-            {
-                Assert.AreEqual("sftp_error", failDoc.RootElement.GetProperty("code").GetString());
-                Assert.IsFalse(string.IsNullOrEmpty(failDoc.RootElement.GetProperty("error").GetString()));
-            }
+            Assert.IsFalse(string.IsNullOrEmpty(failResp.user_output));
+            Assert.IsFalse(failResp.user_output.TrimStart().StartsWith('{'), "Interactive SFTP errors should be plain text, not JSON.");
 
             // Interact before connect
             interactive.Interact(MakeCommandInteract("sftp-1", "pwd"));
@@ -427,11 +417,8 @@ namespace Agent.Tests.PluginTests
                 Assert.IsFalse(chunkResp.completed);
                 if (i == 3)
                 {
-                    using JsonDocument dlDoc = JsonDocument.Parse(chunkResp.user_output);
-                    Assert.AreEqual("download", dlDoc.RootElement.GetProperty("action").GetString());
-                    Assert.AreEqual("/data.bin", dlDoc.RootElement.GetProperty("path").GetString());
-                    Assert.AreEqual(3, dlDoc.RootElement.GetProperty("chunks").GetInt32());
-                    Assert.IsTrue(dlDoc.RootElement.GetProperty("completed").GetBoolean());
+                    Assert.IsTrue(string.IsNullOrEmpty(chunkResp.user_output), "Final download chunk should not dump JSON into interactive user_output.");
+                    StringAssert.Contains(DecodeLastInteract(mm), "/data.bin downloaded");
                 }
                 byte[] chunkBytes = Convert.FromBase64String(chunkResp.download.chunk_data);
                 reassembled.Write(chunkBytes, 0, chunkBytes.Length);
@@ -468,14 +455,8 @@ namespace Agent.Tests.PluginTests
             UploadTaskResponse? afterChunk2 = JsonSerializer.Deserialize<UploadTaskResponse>(mm.GetRecentOutput());
             Assert.IsNotNull(afterChunk2);
             Assert.IsFalse(afterChunk2.completed);
-            using (JsonDocument ulDoc = JsonDocument.Parse(afterChunk2.user_output))
-            {
-                Assert.AreEqual("upload", ulDoc.RootElement.GetProperty("action").GetString());
-                Assert.AreEqual("/remote/out.txt", ulDoc.RootElement.GetProperty("path").GetString());
-                Assert.AreEqual("file-up-1", ulDoc.RootElement.GetProperty("file_id").GetString());
-                Assert.AreEqual(2, ulDoc.RootElement.GetProperty("chunks").GetInt32());
-                Assert.IsTrue(ulDoc.RootElement.GetProperty("completed").GetBoolean());
-            }
+            Assert.IsTrue(string.IsNullOrEmpty(afterChunk2.user_output), "Final upload chunk should not dump JSON into interactive user_output.");
+            StringAssert.Contains(DecodeLastInteract(mm), "Successfully uploaded file to /remote/out.txt");
             Assert.AreEqual("HELLOWORLD", Encoding.UTF8.GetString(session.UploadedStreams["/remote/out.txt"].ToArray()));
 
             // Session remains active after completed transfers

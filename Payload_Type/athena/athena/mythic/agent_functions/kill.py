@@ -1,5 +1,6 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from .athena_utils.cli_parser import parse_cli_arguments
 
 class KillArguments(TaskArguments):
 
@@ -13,7 +14,7 @@ class KillArguments(TaskArguments):
                 type=ParameterType.Number,
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=False,
+                        required=True,
                         group_name="ID",
                         ui_position=0,
                     ),
@@ -26,7 +27,7 @@ class KillArguments(TaskArguments):
                 type=ParameterType.String,
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=False,
+                        required=True,
                         group_name="Name",
                         ui_position=0,
                     ),
@@ -54,17 +55,40 @@ class KillArguments(TaskArguments):
             ),
         ]
 
+    def _set_parameter_group(self):
+        has_id = self.get_arg("id") is not None
+        has_name = self.get_arg("name") is not None
+        if has_id and has_name:
+            raise ValueError("Specify either 'id' or 'name', not both.")
+        if has_id:
+            self.parameter_group_name = "ID"
+        elif has_name:
+            self.parameter_group_name = "Name"
+
     async def parse_arguments(self):
-        if len(self.command_line) == 0:
-            raise Exception("No PID given.")
-        if self.command_line[0] == "{":
-            self.load_args_from_json_string(self.command_line)
-        else:
+        parse_cli_arguments(self, ("_target",), require_args=True, usage=killCommand.help_cmd)
+        target = self.get_arg("_target")
+        if target is not None:
+            self.remove_arg("_target")
+            if self.get_arg("id") is not None or self.get_arg("name") is not None:
+                raise ValueError(f"Unexpected positional argument(s): '{target}'.")
+            cleaned = str(target).strip()
+            if not cleaned:
+                raise ValueError(f"Missing target PID or process name.\nUsage: {killCommand.help_cmd}")
             try:
-                int(self.command_line)
-            except:
-                self.add_arg("name", self.command_line, ParameterType.String)
-            self.add_arg("pid", int(self.command_line), ParameterType.Number)
+                pid = int(cleaned)
+            except ValueError:
+                self.add_arg("name", cleaned)
+            else:
+                self.add_arg("id", pid)
+
+        self._set_parameter_group()
+        if self.get_arg("id") is None and self.get_arg("name") is None:
+            raise ValueError(f"Missing required target (id or name).\nUsage: {killCommand.help_cmd}")
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
+        self._set_parameter_group()
         
 
 class killCommand(CommandBase):

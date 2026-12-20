@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class VssEnumArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,7 +10,6 @@ class VssEnumArguments(TaskArguments):
                 name="hostname",
                 type=ParameterType.String,
                 description="Hostname to enumerate the vss snapshots on",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -31,11 +31,12 @@ class VssEnumArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("hostname", "sharename"),
+            require_args=True,
+            usage="vss-enum -hostname <myHost> [-sharename <myShare>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

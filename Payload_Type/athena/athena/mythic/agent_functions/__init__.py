@@ -7,7 +7,6 @@ SUBPACKAGES = (
     "outflank_bofs",
     "trusted_sec_bofs",
     "trusted_sec_remote_bofs",
-    "nidhogg_commands",
 )
 
 

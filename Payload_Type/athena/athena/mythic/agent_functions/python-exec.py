@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
+from .athena_utils.cli_parser import parse_cli_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 class PyExecArguments(TaskArguments):
@@ -16,21 +17,22 @@ class PyExecArguments(TaskArguments):
                 name="args",
                 type=ParameterType.String,
                 description="Args to pass to the script via argv",
-                parameter_group_info=[ParameterGroupInfo(ui_position=1)],
+                parameter_group_info=[ParameterGroupInfo(ui_position=1, required=False)],
                 default_value="",
             ),
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class PyExecCommand(CommandBase):
     cmd = "python-exec"
     needs_admin = False
-    help_cmd = "python"
+    help_cmd = "python-exec"
     description = "Execute a python file using IronPython3 use python-load to add required dependencies (including the standard library)"
     version = 1
     author = "@checkymander"

@@ -30,7 +30,6 @@ class RegArguments(TaskArguments):
                 display_name="Key Path",
                 description="The path to the registry values you want to perform the action against",
                 type=ParameterType.String,
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
@@ -147,6 +146,25 @@ class RegCommand(CommandBase):
         key_path = (taskData.args.get_arg("keyPath") or "").strip()
         key_name = (taskData.args.get_arg("keyName") or "").strip()
         host_name = (taskData.args.get_arg("hostName") or "").strip()
+
+        if action not in {"query", "add", "delete"}:
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error=f"Unknown action '{action}'. Expected query, add, or delete.",
+            )
+        if not key_path:
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error="keyPath is required.",
+            )
+        if action in {"add", "delete"} and not key_name:
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error=f"keyName is required for '{action}'.",
+            )
 
         target = f"{key_path}\\{key_name}" if key_name else key_path
         display = f"{action} {target}" + (f" on {host_name}" if host_name else "")

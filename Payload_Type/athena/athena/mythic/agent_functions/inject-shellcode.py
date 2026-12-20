@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
+from .athena_utils.cli_parser import parse_cli_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 # create a class that extends TaskArguments class that will supply all the arguments needed for this command
@@ -19,7 +20,7 @@ class InjectShellcodeArguments(TaskArguments):
                         ui_position=0,
                     ),
                     ParameterGroupInfo(
-                        required=False,
+                        required=True,
                         group_name="Existing Process",
                         ui_position=0,
                     )
@@ -44,7 +45,7 @@ class InjectShellcodeArguments(TaskArguments):
                 description="Inject into a specific existing process",
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=False,
+                        required=True,
                         group_name="Existing Process",
                         ui_position=1,
                     )
@@ -66,6 +67,7 @@ class InjectShellcodeArguments(TaskArguments):
                 name="output",
                 type=ParameterType.Boolean,
                 description="Display assembly output. Default: True",
+                default_value=True,
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
@@ -95,9 +97,10 @@ class InjectShellcodeArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 # this is information about the command itself
@@ -133,9 +136,9 @@ class InjectShellcodeCommand(CommandBase):
         parameter_group = taskData.args.get_parameter_group_name()
         location = ""
         if taskData.args.get_parameter_group_name() == "Existing Process":
-            location = f"process ID: {taskData.args.get_arg("id")}"
+            location = f"process ID: {taskData.args.get_arg('pid')}"
         else:
-            location = f"new process: {taskData.args.get_arg("commandline".split(" ")[0])}"
+            location = f"new process: {(taskData.args.get_arg('commandline') or '').split(' ')[0]}"
 
         response.DisplayParams = f"{original_file_name} into {location}"
         return response

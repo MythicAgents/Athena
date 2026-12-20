@@ -45,12 +45,28 @@ def generateString(arg: str | None) -> OfArg:
     return OfArg(text.encode("utf-8") + b"\x00", 0)
 
 
+def _parse_unsigned_int(arg: int | str, max_value: int, bit_width: int) -> int:
+    if arg is None or isinstance(arg, bool):
+        raise ValueError(f"Expected a {bit_width}-bit unsigned integer, got {arg!r}.")
+    if isinstance(arg, float):
+        raise ValueError(f"Expected a {bit_width}-bit unsigned integer, got float {arg!r}.")
+    try:
+        value = int(arg.strip()) if isinstance(arg, str) else int(arg)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid {bit_width}-bit unsigned integer: {arg!r}.") from exc
+    if value < 0 or value > max_value:
+        raise ValueError(
+            f"{bit_width}-bit unsigned integer out of range (0..{max_value}): {value}."
+        )
+    return value
+
+
 def generate32bitInt(arg: int | str) -> OfArg:
-    return OfArg(struct.pack("<I", int(arg)), 1)
+    return OfArg(struct.pack("<I", _parse_unsigned_int(arg, 0xFFFFFFFF, 32)), 1)
 
 
 def generate16bitInt(arg: int | str) -> OfArg:
-    return OfArg(struct.pack("<H", int(arg)), 2)
+    return OfArg(struct.pack("<H", _parse_unsigned_int(arg, 0xFFFF, 16)), 2)
 
 
 def generateBinary(arg: bytes | bytearray) -> OfArg:
@@ -218,7 +234,7 @@ class CoffCommandBase(CommandBase, ABC):
                         "coffFile": file_id,
                         "functionName": function_name,
                         "arguments": serialized_args,
-                        "timeout": str(timeout),
+                        "timeout": timeout,
                     }
                 ),
                 Token=taskData.Task.TokenID,

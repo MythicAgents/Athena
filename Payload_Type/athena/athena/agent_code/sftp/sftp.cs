@@ -5,34 +5,9 @@ using Renci.SshNet;
 using Renci.SshNet.Sftp;
 using System.Collections.Concurrent;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace sftp
 {
-    internal sealed class SftpTransferOutput
-    {
-        [JsonPropertyName("action")]
-        public string Action { get; set; } = string.Empty;
-
-        [JsonPropertyName("path")]
-        public string Path { get; set; } = string.Empty;
-
-        [JsonPropertyName("file_id")]
-        public string FileId { get; set; } = string.Empty;
-
-        [JsonPropertyName("chunks")]
-        public int Chunks { get; set; }
-
-        [JsonPropertyName("completed")]
-        public bool Completed { get; set; }
-    }
-
-    [JsonSourceGenerationOptions(WriteIndented = false)]
-    [JsonSerializable(typeof(SftpTransferOutput))]
-    internal partial class SftpJsonContext : JsonSerializerContext
-    {
-    }
     internal sealed record SftpFileEntry(
         string Name,
         long Size,
@@ -185,13 +160,13 @@ namespace sftp
             }
             catch (Exception ex)
             {
-                messageManager.WriteError(job.task.id, $"Failed to parse parameters: {ex.Message}", "invalid_arguments");
+                messageManager.Write($"Failed to parse parameters: {ex.Message}", job.task.id, true, "error");
                 return;
             }
 
             if (args is null || string.IsNullOrEmpty(args.hostname) || string.IsNullOrEmpty(args.username))
             {
-                messageManager.WriteError(job.task.id, "Invalid parameters. Hostname and username are required.", "invalid_arguments");
+                messageManager.Write("Invalid parameters. Hostname and username are required.", job.task.id, true, "error");
                 return;
             }
 
@@ -384,18 +359,7 @@ namespace sftp
                     chunk_num = downloadJob.chunk_num,
                     chunk_data = chunk,
                 },
-                user_output = isCompleted
-                    ? JsonSerializer.Serialize(
-                        new SftpTransferOutput
-                        {
-                            Action = "download",
-                            Path = downloadJob.path,
-                            FileId = downloadJob.file_id,
-                            Chunks = downloadJob.total_chunks,
-                            Completed = true,
-                        },
-                        SftpJsonContext.Default.SftpTransferOutput)
-                    : string.Empty,
+                user_output = string.Empty,
                 completed = false,
             };
 
@@ -506,16 +470,6 @@ namespace sftp
                         file_id = uploadJob.file_id,
                         full_path = uploadJob.path,
                     },
-                    user_output = JsonSerializer.Serialize(
-                        new SftpTransferOutput
-                        {
-                            Action = "upload",
-                            Path = uploadJob.path,
-                            FileId = uploadJob.file_id,
-                            Chunks = uploadJob.total_chunks,
-                            Completed = true,
-                        },
-                        SftpJsonContext.Default.SftpTransferOutput),
                     completed = false,
                 };
                 CompleteFileJob(response.task_id, removeDownload: false, removeUpload: true);
@@ -629,13 +583,13 @@ namespace sftp
                 }
 
                 session.Dispose();
-                messageManager.WriteError(task_id, "Failed to establish SFTP session.", "sftp_error");
+                messageManager.Write("Failed to establish SFTP session.", task_id, true, "error");
             }
             catch (Exception e)
             {
                 session?.Dispose();
                 pkf?.Dispose();
-                messageManager.WriteError(task_id, e.ToString(), "sftp_error");
+                messageManager.Write(e.ToString(), task_id, true, "error");
             }
         }
 

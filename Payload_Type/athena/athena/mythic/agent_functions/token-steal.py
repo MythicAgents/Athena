@@ -57,11 +57,11 @@ class TokenStealCommand(DirectSubcommandBase):
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         pid = taskData.args.get_arg("pid")
-        if pid is None or int(pid) <= 0:
+        if pid is None or isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
             return PTTaskCreateTaskingMessageResponse(
                 TaskID=taskData.Task.ID,
                 Success=False,
-                Error="A positive process ID (pid) is required.",
+                Error="A positive integer process ID (pid) is required.",
             )
 
         return self.dispatch_to_parent(

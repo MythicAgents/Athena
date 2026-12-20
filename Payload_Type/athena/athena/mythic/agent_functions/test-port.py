@@ -1,5 +1,6 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from .athena_utils.cli_parser import parse_cli_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 class TestportArguments(TaskArguments):
@@ -45,14 +46,15 @@ class TestportArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("hosts", self.command_line.split()[0])
-                self.add_arg("ports", self.command_line.split()[1])
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("hosts", "ports"),
+            require_args=True,
+            usage=TestportCommand.help_cmd,
+        )
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class TestportCommand(CommandBase):

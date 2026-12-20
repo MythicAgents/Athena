@@ -1,6 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.mythicrpc_utilities import * 
+from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.mythicrpc_utilities import *
 
 # create a class that extends TaskArguments class that will supply all the arguments needed for this command
 class ExecuteModuleArguments(TaskArguments):
@@ -42,11 +43,11 @@ class ExecuteModuleArguments(TaskArguments):
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=2, 
-                        required=True,
+                        required=False,
                         group_name="Default"
                     ),
                     ParameterGroupInfo(
-                        required=True,
+                        required=False,
                         group_name="Existing Module",
                         ui_position=2
                     )],
@@ -58,11 +59,11 @@ class ExecuteModuleArguments(TaskArguments):
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=3, 
-                        required=True,
+                        required=False,
                         group_name="Default"
                     ),
                     ParameterGroupInfo(
-                        required=True,
+                        required=False,
                         group_name="Existing Module",
                         ui_position=3
                     )],
@@ -71,9 +72,10 @@ class ExecuteModuleArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self, ("name", "arguments"))
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 # this is information about the command itself

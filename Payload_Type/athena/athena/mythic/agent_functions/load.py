@@ -1,4 +1,5 @@
 from .athena_utils import plugin_utilities, message_utilities, mythicrpc_utilities, plugin_build
+from .athena_utils.cli_parser import parse_cli_arguments
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 import asyncio
@@ -40,7 +41,7 @@ class LoadArguments(TaskArguments):
             CommandParameter(
                 name="commandFile",
                 type=ParameterType.File,
-                description="List of hosts in a newline separated file",
+                description="Custom plugin DLL to load",
                 parameter_group_info=[ParameterGroupInfo(
                     required=True,
                     group_name="Custom"
@@ -49,11 +50,10 @@ class LoadArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if self.command_line[0] == "{":
-                tmpjson = json.loads(self.command_line)
-                self.load_args_from_json_string(json.dumps(tmpjson))
-        else:
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self, ("command",), require_args=True, usage=LoadCommand.help_cmd)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 
@@ -105,21 +105,21 @@ class LoadCommand(CommandBase):
                 raise Exception(msg)
 
         command_libraries = {
-            "ds": [{"libraryname": "System.DirectoryServices.Protocols.dll", "target": "plugin"}],
-            "ssh": [{"libraryname": "Renci.SshNet.dll", "target": "plugin"},{"libraryname":"BouncyCastle.Cryptography.dll", "target":"plugin"}],
-            "sftp": [{"libraryname": "Renci.SshNet.dll", "target": "plugin"},{"libraryname":"BouncyCastle.Cryptography.dll", "target":"plugin"}],
+            "ds": [{"libraryname": "System.DirectoryServices.Protocols.dll"}],
+            "ssh": [{"libraryname": "Renci.SshNet.dll"}, {"libraryname": "BouncyCastle.Cryptography.dll"}],
+            "sftp": [{"libraryname": "Renci.SshNet.dll"}, {"libraryname": "BouncyCastle.Cryptography.dll"}],
             "smb": [
-                {"libraryname": "H.Formatters.dll", "target": "plugin"},
-                {"libraryname": "H.Formatters.System.Text.Json.dll", "target": "plugin"},
-                {"libraryname": "NamedPipeServerStream.NetFrameworkVersion.dll", "target": "plugin"},
-                {"libraryname": "H.Pipes.dll", "target": "plugin"},
-                {"libraryname": "H.Pipes.AccessControl.dll", "target": "plugin"},
+                {"libraryname": "H.Formatters.dll"},
+                {"libraryname": "H.Formatters.System.Text.Json.dll"},
+                {"libraryname": "NamedPipeServerStream.NetFrameworkVersion.dll"},
+                {"libraryname": "H.Pipes.dll"},
+                {"libraryname": "H.Pipes.AccessControl.dll"},
             ],
             "screenshot": [
-                {"libraryname": "Microsoft.Win32.SystemEvents.dll", "target": "plugin"},
-                {"libraryname": "System.Private.Windows.Core.dll", "target": "plugin"},
-                {"libraryname": "System.Private.Windows.GdiPlus.dll", "target": "plugin"},
-                {"libraryname": "System.Drawing.Common.dll", "target": "plugin"},
+                {"libraryname": "Microsoft.Win32.SystemEvents.dll"},
+                {"libraryname": "System.Private.Windows.Core.dll"},
+                {"libraryname": "System.Private.Windows.GdiPlus.dll"},
+                {"libraryname": "System.Drawing.Common.dll"},
             ],
             # Add more commands as needed
         }
@@ -175,6 +175,10 @@ class LoadCommand(CommandBase):
                                                                         ParameterGroupName="InternalLib"
                                                                         )
                 subtask = await SendMythicRPCTaskCreateSubtask(createSubtaskMessage)
+                if subtask is not None and hasattr(subtask, "Success") and not subtask.Success:
+                    raise Exception(
+                        f"Failed to queue load-assembly subtask for {lib['libraryname']}: {getattr(subtask, 'Error', '')}"
+                    )
 
         if command in PYTHON_COMMANDS:
             await self._load_python_runtime(taskData, payload_obfuscated)
@@ -240,7 +244,7 @@ class LoadCommand(CommandBase):
             subtask_msg = MythicRPCTaskCreateSubtaskMessage(
                 taskData.Task.ID,
                 CommandName="load-assembly",
-                Params=json.dumps({"libraryname": lib, "target": "plugin"}),
+                Params=json.dumps({"libraryname": lib}),
                 ParameterGroupName="InternalLib",
             )
             subtask = await SendMythicRPCTaskCreateSubtask(subtask_msg)
@@ -253,7 +257,7 @@ class LoadCommand(CommandBase):
         mgr_subtask_msg = MythicRPCTaskCreateSubtaskMessage(
             taskData.Task.ID,
             CommandName="load-assembly",
-            Params=json.dumps({"library": file_resp.AgentFileId, "target": "plugin"}),
+            Params=json.dumps({"library": file_resp.AgentFileId}),
             ParameterGroupName="Default",
         )
         mgr_subtask = await SendMythicRPCTaskCreateSubtask(mgr_subtask_msg)

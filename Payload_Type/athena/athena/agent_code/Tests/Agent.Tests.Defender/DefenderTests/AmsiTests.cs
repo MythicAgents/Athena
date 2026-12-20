@@ -57,12 +57,6 @@ namespace Agent.Tests.Defender
         }
 
         [TestMethod]
-        public void ScanPluginAppleScript()
-        {
-            string path = PluginLoader.GetPluginPath("applescript");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
         public void ScanPluginArpScan()
         {
             string path = PluginLoader.GetPluginPath("arp-scan");
@@ -102,12 +96,6 @@ namespace Agent.Tests.Defender
         public void ScanPluginCp()
         {
             string path = PluginLoader.GetPluginPath("cp");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
-        public void ScanPluginCursed()
-        {
-            string path = PluginLoader.GetPluginPath("cursed");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
@@ -237,12 +225,6 @@ namespace Agent.Tests.Defender
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
-        public void ScanPluginKeychain()
-        {
-            string path = PluginLoader.GetPluginPath("keychain");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
         public void ScanPluginKeylogger()
         {
             string path = PluginLoader.GetPluginPath("keylogger");
@@ -252,12 +234,6 @@ namespace Agent.Tests.Defender
         public void ScanPluginKill()
         {
             string path = PluginLoader.GetPluginPath("kill");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
-        public void ScanPluginLnk()
-        {
-            string path = PluginLoader.GetPluginPath("lnk");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]
@@ -306,12 +282,6 @@ namespace Agent.Tests.Defender
         public void ScanPluginPwd()
         {
             string path = PluginLoader.GetPluginPath("pwd");
-            Assert.IsFalse(ScanPath(path));
-        }
-        [TestMethod]
-        public void ScanPluginReadInfoPlist()
-        {
-            string path = PluginLoader.GetPluginPath("read-info-plist");
             Assert.IsFalse(ScanPath(path));
         }
         [TestMethod]

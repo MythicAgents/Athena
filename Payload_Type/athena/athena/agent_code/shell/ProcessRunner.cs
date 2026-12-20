@@ -3,29 +3,11 @@ using Agent.Models;
 using Agent.Utilities;
 using System;
 using System.Diagnostics;
-using System.Text.Json.Serialization;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Agent
 {
-    internal sealed class ShellExitOutput
-    {
-        [JsonPropertyName("shell")]
-        public string Shell { get; set; } = string.Empty;
-
-        [JsonPropertyName("exited")]
-        public bool Exited { get; set; }
-
-        [JsonPropertyName("exit_code")]
-        public int ExitCode { get; set; }
-    }
-
-    [JsonSourceGenerationOptions(WriteIndented = false)]
-    [JsonSerializable(typeof(ShellExitOutput))]
-    internal partial class ShellJsonContext : JsonSerializerContext
-    {
-    }
-
     public class ProcessRunner
     {
         private readonly Process process;
@@ -62,7 +44,6 @@ namespace Agent
         {
             try
             {
-                this.process.EnableRaisingEvents = true;
                 this.process.ErrorDataReceived += (sender, errorLine) =>
                 {
                     if (errorLine.Data is not null)
@@ -83,21 +64,32 @@ namespace Agent
                             message_type = InteractiveMessageType.Output
                         });
                 };
-                this.process.Exited += Process_Exited;
                 if (!this.process.Start())
                 {
-                    messageManager.WriteError(this.task_id, $"Failed to start shell '{this.command}'.", "shell_start_error");
-                    this.process.Dispose();
+                    messageManager.Write($"Failed to start shell '{this.command}'.", this.task_id, true, "error");
+                    DisposeProcess();
                     return false;
                 }
                 this.process.BeginErrorReadLine();
                 this.process.BeginOutputReadLine();
+                this.process.Exited += Process_Exited;
+                this.process.EnableRaisingEvents = true;
+                try
+                {
+                    if (Volatile.Read(ref _exitedEmitted) == 0 && this.process.HasExited)
+                    {
+                        _ = Task.Run(() => Process_Exited(this.process, EventArgs.Empty));
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                }
                 return true;
             }
             catch (Exception e)
             {
-                messageManager.WriteError(this.task_id, $"Failed to start shell: {e.Message}", "shell_start_error");
-                this.process.Dispose();
+                messageManager.Write($"Failed to start shell: {e.Message}", this.task_id, true, "error");
+                DisposeProcess();
                 return false;
             }
         }
@@ -161,17 +153,15 @@ namespace Agent
             }
 
             this.onExit?.Invoke(this.task_id);
-            this.messageManager.WriteJson(
+            this.messageManager.AddInteractMessage(new InteractMessage
+            {
+                data = Misc.Base64Encode($"Shell '{this.command}' exited (exit code: {exitCode})." + Environment.NewLine),
+                task_id = this.task_id,
+                message_type = InteractiveMessageType.Exit,
+            });
+            this.messageManager.WriteComplete(
                 this.task_id,
-                new ShellExitOutput
-                {
-                    Shell = this.command,
-                    Exited = true,
-                    ExitCode = exitCode,
-                },
-                ShellJsonContext.Default.ShellExitOutput,
-                completed: true,
-                status: exitCode == 0 ? "success" : "error");
+                exitCode == 0 ? "success" : "error");
         }
 
         private void DisposeProcess()

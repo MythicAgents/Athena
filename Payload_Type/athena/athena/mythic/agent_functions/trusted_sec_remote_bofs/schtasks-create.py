@@ -1,6 +1,7 @@
 from mythic_container.MythicCommandBase import *
-from ..athena_utils.mythicrpc_utilities import get_mythic_file
+from ..athena_utils.mythicrpc_utilities import get_mythic_file_bytes
 from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class SchTasksCreateArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -21,7 +22,6 @@ class SchTasksCreateArguments(TaskArguments):
                 name="taskpath",
                 type=ParameterType.String,
                 description="Required. The path for the created task.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=1,
@@ -31,9 +31,10 @@ class SchTasksCreateArguments(TaskArguments):
             ),
             CommandParameter(
                 name="usermode",
-                type=ParameterType.String,
-                description="Required. The username to associate with the task. (user, xml, system)",
-                default_value="",
+                type=ParameterType.ChooseOne,
+                choices=["user", "system", "xml"],
+                default_value="user",
+                description="Required. The username to associate with the task. (user, system, xml)",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=2,
@@ -43,9 +44,10 @@ class SchTasksCreateArguments(TaskArguments):
             ),
             CommandParameter(
                 name="forcemode",
-                type=ParameterType.String,
+                type=ParameterType.ChooseOne,
+                choices=["create", "update"],
+                default_value="create",
                 description="Required. Creation disposition. (create, update)",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=3,
@@ -69,11 +71,12 @@ class SchTasksCreateArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("taskfile", "taskpath", "usermode", "forcemode", "hostname"),
+            require_args=True,
+            usage="schtasks-create -taskfile <file> -taskpath <path> -usermode <user|system|xml> -forcemode <create|update> [-hostname <host>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -82,7 +85,7 @@ class SchTasksCreateCommand(CoffCommandBase):
     cmd = "schtasks-create"
     needs_admin = False
     help_cmd = "schtasks-create"
-    description = "Enumerate CAs and templates in the AD using Win32 functions (Created by TrustedSec)"
+    description = "Create a scheduled task on a local or remote system (Created by TrustedSec)"
     version = 1
     script_only = True
     supported_ui_features = ["T1053.005"]
@@ -91,27 +94,34 @@ class SchTasksCreateCommand(CoffCommandBase):
     attackmapping = []
     attributes = CommandAttributes(
         supported_os=[SupportedOS.Windows],
+        builtin=False,
+        load_only=True,
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         usermode = {"user": 0, "system": 1, "xml": 2}
         forcemode = {"create": 0, "update": 1}
 
-        str_mode = taskData.args.get_arg("usermode").lower()
-        force_mode = taskData.args.get_arg("forcemode").lower()
+        str_mode = (taskData.args.get_arg("usermode") or "").strip().lower()
+        force_mode = (taskData.args.get_arg("forcemode") or "").strip().lower()
 
         if str_mode not in usermode:
-            raise Exception("Invalid usermode. Must be 'user', 'system', or 'xml'.")
+            raise ValueError("Invalid usermode. Must be 'user', 'system', or 'xml'.")
         if force_mode not in forcemode:
-            raise Exception("Invalid forcemode. Must be 'create' or 'update'.")
+            raise ValueError("Invalid forcemode. Must be 'create' or 'update'.")
 
-        file_contents = await get_mythic_file(taskData.args.get_arg("taskfile"))
+        raw = await get_mythic_file_bytes(taskData.args.get_arg("taskfile"))
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            file_contents = raw.decode("utf-16")
+        else:
+            file_contents = raw.decode("utf-8-sig")
+
         return await self.dispatch_bof(
             taskData,
             "trusted_sec_remote_bofs/schtaskscreate",
             "schtaskscreate.{arch}.o",
             encoded_args=[
-                generateWString(taskData.args.get_arg("hostname")),
+                generateWString(taskData.args.get_arg("hostname") or ""),
                 generateWString(taskData.args.get_arg("taskpath")),
                 generateWString(file_contents),
                 generate32bitInt(usermode[str_mode]),

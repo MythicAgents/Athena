@@ -135,15 +135,13 @@ namespace Agent.Tests.PluginTests
                     Assert.AreEqual(JsonValueKind.Null, createDoc.RootElement.GetProperty("error").ValueKind);
                 }
 
-                // Clean .url file
+                // Clean .url file without targetPath
                 int beforeClean = mm.taskResponses.Count;
                 using var cleanJob = MakeJob("crop", new Dictionary<string, string>
                 {
-                    ["recurse"] = "false",
                     ["clean"] = "true",
                     ["targetLocation"] = tempDir,
                     ["targetFilename"] = "test.url",
-                    ["targetPath"] = @"\\example.invalid\share",
                 }, taskId: "crop-2");
                 await plugin.Execute(cleanJob);
                 Assert.IsFalse(File.Exists(expectedUrlPath));
@@ -159,6 +157,18 @@ namespace Agent.Tests.PluginTests
                     Assert.IsTrue(cleanDoc.RootElement.GetProperty("success").GetBoolean());
                     Assert.AreEqual(JsonValueKind.Null, cleanDoc.RootElement.GetProperty("error").ValueKind);
                 }
+
+                // Clean .lnk file without targetPath or targetIcon
+                string expectedLnkPath = Path.Combine(tempDir, "dummy.lnk");
+                File.WriteAllText(expectedLnkPath, "lnk-placeholder");
+                using var cleanLnkJob = MakeJob("crop", new Dictionary<string, string>
+                {
+                    ["clean"] = "true",
+                    ["targetLocation"] = tempDir,
+                    ["targetFilename"] = "dummy.lnk",
+                }, taskId: "crop-2b");
+                await plugin.Execute(cleanLnkJob);
+                Assert.IsFalse(File.Exists(expectedLnkPath));
 
                 // Missing targetIcon for .lnk
                 using var missingIcon = MakeJob("crop", new Dictionary<string, string>

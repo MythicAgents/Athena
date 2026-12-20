@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class KerberoastArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -7,13 +8,14 @@ class KerberoastArguments(TaskArguments):
         self.args = [
             CommandParameter(
                 name="action",
-                type=ParameterType.String,
+                type=ParameterType.ChooseOne,
+                choices=["list", "list-no-aes", "roast", "roast-no-aes"],
+                default_value="list",
                 description="Action to perform [list, list-no-aes, roast, roast-no-aes]",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
                         required=True,
-                        default_value=""
                         )
                 ],
             ),
@@ -32,11 +34,12 @@ class KerberoastArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("action", "user"),
+            require_args=True,
+            usage="kerberoast <list|list-no-aes|roast|roast-no-aes> [username]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -79,7 +82,11 @@ Credit: The Outflank team for the original BOF - https://github.com/outflanknl/C
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        action = taskData.args.get_arg("action")
+        action = (taskData.args.get_arg("action") or "").strip().lower()
+        if action not in {"list", "list-no-aes", "roast", "roast-no-aes"}:
+            raise ValueError(
+                "Invalid action. Must be 'list', 'list-no-aes', 'roast', or 'roast-no-aes'."
+            )
         user = taskData.args.get_arg("user")
 
         args_list = [generateWString(action)]

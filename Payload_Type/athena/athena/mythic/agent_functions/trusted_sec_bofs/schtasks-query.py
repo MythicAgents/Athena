@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class SchtasksQueryArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -13,7 +14,6 @@ class SchtasksQueryArguments(TaskArguments):
                     ParameterGroupInfo(
                         ui_position=0,
                         required=True,
-                        default_value=""
                         )
                     ],
             ),
@@ -31,11 +31,12 @@ class SchtasksQueryArguments(TaskArguments):
 ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("taskpath", "hostname"),
+            require_args=True,
+            usage="schtasks-query -taskpath <taskpath> [-hostname <myHost>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -48,7 +49,7 @@ class SchtasksQueryCommand(CoffCommandBase):
     cmd = "schtasks-query"
     needs_admin = False
     help_cmd = """
-    schtasks-query -taskName \\Microsoft\\Windows\\MUI\\LpRemove [-hostname myHost 
+    schtasks-query -taskpath \\Microsoft\\Windows\\MUI\\LpRemove [-hostname myHost]
 Note the task name must be given by full path including taskname, ex. \\Microsoft\\Windows\\MUI\\LpRemove
     
 Credit: The TrustedSec team for the original BOF. - https://github.com/trustedsec/CS-Situational-Awareness-BOF/ """

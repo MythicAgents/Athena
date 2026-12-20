@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
+from .athena_utils.cli_parser import parse_cli_arguments
 
 
 class JobKillArguments(TaskArguments):
@@ -12,14 +13,20 @@ class JobKillArguments(TaskArguments):
                 description="ID of the job to kill",
             )]
 
+    def _validate_id(self):
+        raw_id = self.get_arg("id")
+        job_id = str(raw_id).strip() if raw_id is not None else ""
+        if not job_id:
+            raise ValueError(f"Job ID cannot be empty.\nUsage: {JobKillCommand.help_cmd}")
+        self.add_arg("id", job_id)
+
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("id", self.command_line)
-        else:
-            raise ValueError("Missing Arguments")
+        parse_cli_arguments(self, ("id",), require_args=True, usage=JobKillCommand.help_cmd)
+        self._validate_id()
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
+        self._validate_id()
 
 
 class JobKillCommand(CommandBase):

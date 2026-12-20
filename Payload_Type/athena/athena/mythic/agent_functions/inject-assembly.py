@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
+from .athena_utils.cli_parser import parse_cli_arguments
 from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_bytes, get_mythic_file_name
 from .athena_utils.plugin_utilities import SubtaskCommandBase
 import donut
@@ -64,7 +65,7 @@ class InjectAssemblyArguments(TaskArguments):
             CommandParameter(
                 name="spoofedcommandline",
                 type=ParameterType.String,
-                description="Display assembly output. Default: True",
+                description="Set spoofed commandline args",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
@@ -130,9 +131,10 @@ class InjectAssemblyArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 # this is information about the command itself
@@ -176,6 +178,8 @@ class InjectAssemblyCommand(SubtaskCommandBase):
                 params=taskData.args.get_arg("arguments"),
                 exit_opt=taskData.args.get_arg("exit_opt"),
             )
+            if not shellcode:
+                raise Exception("Donut failed to generate shellcode from assembly.")
 
         # Create Mythic file for the shellcode
         shellcode_file = await create_mythic_file(

@@ -57,11 +57,23 @@ namespace Agent
                 clean = args.TryGetValue("clean", out string? cleanStr) && bool.Parse(cleanStr);
                 targetLocation = args["targetLocation"];
                 targetFilename = args["targetFilename"];
-                targetPath = args["targetPath"];
+                targetPath = args.TryGetValue("targetPath", out string? rawTargetPath) ? rawTargetPath ?? string.Empty : string.Empty;
             }
             catch (Exception e)
             {
                 messageManager.WriteError(job.task.id, $"Invalid arguments: {e.Message}", "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
+            if (string.IsNullOrWhiteSpace(targetLocation) || string.IsNullOrWhiteSpace(targetFilename))
+            {
+                messageManager.WriteError(job.task.id, "targetLocation and targetFilename are required.", "invalid_arguments");
+                return Task.CompletedTask;
+            }
+
+            if (!clean && string.IsNullOrWhiteSpace(targetPath))
+            {
+                messageManager.WriteError(job.task.id, "targetPath is required when creating crop files.", "invalid_arguments");
                 return Task.CompletedTask;
             }
 
@@ -78,7 +90,7 @@ namespace Agent
             }
 
             string targetIconValue = string.Empty;
-            if (isLnk)
+            if (!clean && isLnk)
             {
                 if (!args.TryGetValue("targetIcon", out string? targetIcon) || string.IsNullOrEmpty(targetIcon))
                 {

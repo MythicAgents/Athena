@@ -1,6 +1,8 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
+from .athena_utils.cli_parser import parse_cli_arguments
+
 class ConfigArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -73,16 +75,17 @@ class ConfigArguments(TaskArguments):
                 description="Whether to print debug messages with task output",
                 parameter_group_info=[ParameterGroupInfo(
                     required=False,
-                    ui_position=3
+                    ui_position=6
                     )
                 ],
             )
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class ConfigCommand(CommandBase):

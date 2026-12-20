@@ -19,7 +19,12 @@ class TokenArguments(TaskArguments):
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=True,
-                        group_name="Default",
+                        group_name="List",
+                        ui_position=0,
+                    ),
+                    ParameterGroupInfo(
+                        required=True,
+                        group_name="Make",
                         ui_position=0,
                     ),
                     ParameterGroupInfo(
@@ -39,7 +44,7 @@ class TokenArguments(TaskArguments):
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
-                        group_name="Default",
+                        group_name="Make",
                         ui_position=1,
                     )
                 ],
@@ -50,11 +55,10 @@ class TokenArguments(TaskArguments):
                 display_name="Username",
                 description="The username to impersonate",
                 type=ParameterType.String,
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=False,
-                        group_name="Default",
+                        required=True,
+                        group_name="Make",
                         ui_position=2,
                     )
                 ],
@@ -65,11 +69,10 @@ class TokenArguments(TaskArguments):
                 display_name="Password",
                 description="The user password",
                 type=ParameterType.String,
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
-                        required=False,
-                        group_name="Default",
+                        required=True,
+                        group_name="Make",
                         ui_position=3,
                     )
                 ],
@@ -78,13 +81,13 @@ class TokenArguments(TaskArguments):
                 name="netOnly",
                 cli_name="netonly",
                 display_name="NetOnly",
-                description="Perform a netonly logon",
+                description="Perform a LOGON32_LOGON_NEW_CREDENTIALS (netonly) logon",
                 type=ParameterType.Boolean,
-                default_value=False,
+                default_value=True,
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
-                        group_name="Default",
+                        group_name="Make",
                         ui_position=4,
                     )
                 ],
@@ -113,25 +116,47 @@ class TokenArguments(TaskArguments):
                 parameter_group_info=[
                     ParameterGroupInfo(
                         required=False,
-                        group_name="Default",
+                        group_name="Make",
                         ui_position=5,
                     ),
                 ],
             ),
         ]
 
+    def _set_parameter_group(self):
+        action_param = next((a for a in self.args if a.name == "action"), None)
+        if action_param is not None and action_param.user_supplied:
+            action = (self.get_arg("action") or "").strip().lower()
+            if action == "steal":
+                self.parameter_group_name = "Steal"
+            elif action == "make":
+                self.parameter_group_name = "Make"
+            elif action == "list":
+                self.parameter_group_name = "List"
+            return
+
+        if self.parameter_group_name in ("Make", "Steal", "List"):
+            self.add_arg("action", self.parameter_group_name.lower())
+        else:
+            self.parameter_group_name = "List"
+
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("action",))
-        action = (self.get_arg("action") or "").strip().lower()
-        if action == "steal" and self.get_arg("pid") is not None:
-            self.parameter_group_name = "Steal"
-        elif action in ("make", "list"):
-            self.parameter_group_name = "Default"
+        raw = (self.command_line or "").strip()
+        positional_names: tuple[str, ...] = ("action",)
+        if raw and not raw.startswith("{"):
+            first = raw.split(None, 1)[0].lower()
+            if first == "steal":
+                positional_names = ("action", "pid")
+            elif first == "make":
+                positional_names = ("action", "username", "password", "domain")
+        parse_cli_arguments(self, positional_names)
+        self._set_parameter_group()
 
     async def parse_dictionary(self, dictionary_arguments):
         if "netonly" in dictionary_arguments and "netOnly" not in dictionary_arguments:
             dictionary_arguments = {**dictionary_arguments, "netOnly": dictionary_arguments["netonly"]}
         self.load_args_from_dictionary(dictionary_arguments)
+        self._set_parameter_group()
 
 
 class TokenCommand(CommandBase):
@@ -140,7 +165,7 @@ class TokenCommand(CommandBase):
     help_cmd = """
     Prefer the dedicated commands: token-make, token-steal, token-list
 
-    token make -username <user> -password <password> -domain <domain> [-netonly true] [-name <label>]
+    token make -username <user> -password <password> -domain <domain> [-netonly true|false] [-name <label>]
     token steal -pid <pid>
     token list
     """
@@ -158,15 +183,35 @@ class TokenCommand(CommandBase):
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         action = (taskData.args.get_arg("action") or "").strip().lower()
+        if action not in {"make", "steal", "list"}:
+            return PTTaskCreateTaskingMessageResponse(
+                TaskID=taskData.Task.ID,
+                Success=False,
+                Error=f"Unknown action '{action}'. Expected make, steal, or list.",
+            )
+
         if action == "make":
             domain = (taskData.args.get_arg("domain") or ".").strip()
             username = (taskData.args.get_arg("username") or "").strip()
+            if not username:
+                return PTTaskCreateTaskingMessageResponse(
+                    TaskID=taskData.Task.ID,
+                    Success=False,
+                    Error="A non-empty username is required for 'make'.",
+                )
             net_only = bool(taskData.args.get_arg("netOnly"))
             display = f"make {domain}\\{username} (netOnly={net_only})"
         elif action == "steal":
-            display = f"steal PID {taskData.args.get_arg('pid')}"
+            pid = taskData.args.get_arg("pid")
+            if pid is None or isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+                return PTTaskCreateTaskingMessageResponse(
+                    TaskID=taskData.Task.ID,
+                    Success=False,
+                    Error="A positive integer process ID (pid) is required for 'steal'.",
+                )
+            display = f"steal PID {pid}"
         else:
-            display = action or "list"
+            display = "list"
 
         return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,

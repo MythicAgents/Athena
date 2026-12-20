@@ -1,3 +1,5 @@
+import json
+
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 from .athena_utils.mythicrpc_utilities import *
@@ -27,9 +29,18 @@ class ExecuteAssemblyArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        raw = (self.command_line or "").strip()
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON arguments must be a JSON object.")
+            self.load_args_from_dictionary(parsed)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 # this is information about the command itself

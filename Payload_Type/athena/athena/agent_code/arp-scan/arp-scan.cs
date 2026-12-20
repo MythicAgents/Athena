@@ -1,7 +1,9 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
 using Agent.Utilities;
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 
@@ -32,58 +34,83 @@ namespace Agent
 
     public class Plugin : IPlugin
     {
-        private const int MacAddressByteLength = 6;
-        private const string EmptyMacAddress = "00-00-00-00-00-00";
+        private const int DefaultTimeoutSeconds = 60;
+        private const int MaxConcurrentProbes = 64;
+        private const int MacBufferLength = 8;
+        private const int Ipv4ByteLength = 4;
+
+        private readonly record struct ArpScanRequest(Ipv4CidrRange Range, int TimeoutSeconds);
 
         public string Name => "arp-scan";
-        private IMessageManager messageManager { get; set; }
+        private readonly IMessageManager _messageManager;
+        private readonly Func<IPAddress, CancellationToken, ArpEntryOutput?> _arpProbe;
+        private readonly bool _usesNativeSendArp;
 
         [DllImport("iphlpapi.dll", ExactSpelling = true)]
-        private static extern int SendARP(int DestIP, int SrcIP, byte[] pMacAddr, ref uint PhyAddrLen);
+        private static extern uint SendARP(uint destIp, uint srcIp, byte[] pMacAddr, ref uint phyAddrLen);
 
-        public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+        public Plugin(
+            IMessageManager messageManager,
+            IAgentConfig config,
+            ILogger logger,
+            ITokenManager tokenManager,
+            ISpawner spawner,
+            IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
+            ArgumentNullException.ThrowIfNull(messageManager);
+            _messageManager = messageManager;
+            _arpProbe = ProbeNativeArp;
+            _usesNativeSendArp = true;
+        }
+
+        internal Plugin(IMessageManager messageManager, Func<IPAddress, CancellationToken, ArpEntryOutput?> arpProbe)
+        {
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(arpProbe);
+            _messageManager = messageManager;
+            _arpProbe = arpProbe;
+            _usesNativeSendArp = false;
         }
 
         public async Task Execute(ServerJob job)
         {
-            IPNetwork ipnetwork;
-            try
-            {
-                Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                if (!args.TryGetValue("cidr", out var cidr) || !IPNetwork.TryParse(cidr, out var parsedNetwork) || parsedNetwork is null)
-                {
-                    messageManager.WriteError(job.task.id, "Invalid or missing CIDR parameter.", "invalid_cidr");
-                    return;
-                }
+            ArgumentNullException.ThrowIfNull(job);
 
-                if (args.TryGetValue("timeout", out var timeoutStr) &&
-                    !string.IsNullOrWhiteSpace(timeoutStr) &&
-                    !int.TryParse(timeoutStr, out _))
-                {
-                    messageManager.WriteError(job.task.id, "Invalid timeout parameter.", "invalid_timeout");
-                    return;
-                }
-
-                ipnetwork = parsedNetwork;
-            }
-            catch (Exception e)
+            if (_usesNativeSendArp && !OperatingSystem.IsWindows())
             {
-                messageManager.WriteError(job.task.id, e.Message, "arp_error");
+                _messageManager.WriteError(job.task.id, "arp-scan is only supported on Windows.", "unsupported_os");
                 return;
             }
 
+            (ArpScanRequest? request, string? error, string? errorCode) = ParseRequest(job.task.parameters);
+            if (request is null)
+            {
+                _messageManager.WriteError(job.task.id, error!, errorCode!);
+                return;
+            }
+
+            CancellationToken jobToken = job.cancellationtokensource?.Token ?? CancellationToken.None;
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(request.Value.TimeoutSeconds));
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(jobToken, timeoutCts.Token);
+
+            await ExecuteScanAsync(request.Value.Range, job.task.id, linkedCts.Token);
+        }
+
+        private async Task ExecuteScanAsync(Ipv4CidrRange range, string taskId, CancellationToken cancellationToken)
+        {
             try
             {
-                System.Net.IPAddressCollection iac = ipnetwork.ListIPAddress();
-                await CheckStatusAsync(iac, job.task.id);
-                messageManager.WriteComplete(job.task.id);
+                await ScanRangeAsync(range, taskId, cancellationToken);
+                _messageManager.WriteComplete(taskId);
+            }
+            catch (OperationCanceledException)
+            {
+                _messageManager.WriteComplete(taskId);
             }
             catch (Exception e)
             {
-                messageManager.WriteNdJson(
-                    job.task.id,
+                _messageManager.WriteNdJson(
+                    taskId,
                     new ErrorOutput { Error = e.ToString(), Code = "arp_error" },
                     StructuredOutputJsonContext.Default.ErrorOutput,
                     completed: true,
@@ -91,70 +118,130 @@ namespace Agent
             }
         }
 
-        private static string MacAddresstoString(byte[] macAdrr)
+        private static (ArpScanRequest? Request, string? Error, string? ErrorCode) ParseRequest(string parameters)
         {
-            string macString = BitConverter.ToString(macAdrr);
-            return macString.ToUpper();
+            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(parameters);
+            if (!args.TryGetValue("cidr", out string? cidr) || !Ipv4CidrRange.TryParse(cidr, out Ipv4CidrRange range))
+            {
+                return (null, "Invalid or missing IPv4 CIDR parameter.", "invalid_cidr");
+            }
+
+            if (!args.TryGetValue("timeout", out string? timeoutStr) || string.IsNullOrWhiteSpace(timeoutStr))
+            {
+                return (new ArpScanRequest(range, DefaultTimeoutSeconds), null, null);
+            }
+
+            if (!int.TryParse(timeoutStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int timeoutSeconds) || timeoutSeconds <= 0)
+            {
+                return (null, "Invalid timeout parameter. Expected a positive integer in seconds.", "invalid_timeout");
+            }
+
+            return (new ArpScanRequest(range, timeoutSeconds), null, null);
         }
 
-        private ArpEntryOutput? ThreadedARPRequest(string ipString)
+        private Task ScanRangeAsync(Ipv4CidrRange range, string taskId, CancellationToken cancellationToken)
         {
-            byte[] macAddr = new byte[MacAddressByteLength];
-            uint macAddrLen = MacAddressByteLength;
+            return Task.Run(() =>
+            {
+                var options = new ParallelOptions
+                {
+                    CancellationToken = cancellationToken,
+                    MaxDegreeOfParallelism = MaxConcurrentProbes,
+                };
+
+                Parallel.ForEach(range.EnumerateAddresses(), options, ipAddress =>
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    ArpEntryOutput? entry = _arpProbe(ipAddress, cancellationToken);
+                    if (entry is not null)
+                    {
+                        _messageManager.WriteNdJson(taskId, entry, ArpJsonContext.Default.ArpEntryOutput);
+                    }
+                });
+            }, cancellationToken);
+        }
+
+        private static ArpEntryOutput? ProbeNativeArp(IPAddress ipAddress, CancellationToken cancellationToken)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            if (!TryGetIpv4AddressUint(ipAddress, out uint destIp))
+            {
+                return CreateInvalidEntry(ipAddress, "Only IPv4 addresses are supported.");
+            }
 
             try
             {
-                if (!IPAddress.TryParse(ipString, out IPAddress? ipAddress))
+                byte[] macAddr = new byte[MacBufferLength];
+                uint macAddrLen = MacBufferLength;
+                uint result = SendARP(destIp, 0, macAddr, ref macAddrLen);
+                if (result != 0)
                 {
-                    return new ArpEntryOutput
-                    {
-                        Ip = ipString,
-                        Status = "invalid",
-                        Error = "Invalid IP address",
-                    };
+                    return null;
                 }
 
-                int result = SendARP(BitConverter.ToInt32(ipAddress.GetAddressBytes(), 0), 0, macAddr, ref macAddrLen);
-                if (result == 0)
-                {
-                    string macString = MacAddresstoString(macAddr);
-                    if (macString != EmptyMacAddress)
-                    {
-                        return new ArpEntryOutput
-                        {
-                            Ip = ipString,
-                            Mac = macString,
-                            Status = "alive",
-                        };
-                    }
-                }
+                string? macString = FormatNonZeroMac(macAddr, macAddrLen);
+                return macString is null
+                    ? null
+                    : new ArpEntryOutput { Ip = ipAddress.ToString(), Mac = macString, Status = "alive" };
             }
             catch (Exception ex)
             {
-                return new ArpEntryOutput
+                return CreateInvalidEntry(ipAddress, ex.Message);
+            }
+        }
+
+        private static bool TryGetIpv4AddressUint(IPAddress ipAddress, out uint destIp)
+        {
+            destIp = 0;
+            if (ipAddress.AddressFamily != AddressFamily.InterNetwork)
+            {
+                return false;
+            }
+
+            Span<byte> ipBytes = stackalloc byte[Ipv4ByteLength];
+            if (!ipAddress.TryWriteBytes(ipBytes, out int written) || written != Ipv4ByteLength)
+            {
+                return false;
+            }
+
+            destIp = MemoryMarshal.Read<uint>(ipBytes);
+            return true;
+        }
+
+        private static string? FormatNonZeroMac(byte[] macAddr, uint macAddrLen)
+        {
+            if (macAddrLen == 0)
+            {
+                return null;
+            }
+
+            int length = (int)Math.Min(macAddrLen, (uint)macAddr.Length);
+            ReadOnlySpan<byte> span = macAddr.AsSpan(0, length);
+            foreach (byte b in span)
+            {
+                if (b != 0)
                 {
-                    Ip = ipString,
-                    Status = "invalid",
-                    Error = ex.Message,
-                };
+                    return BitConverter.ToString(macAddr, 0, length);
+                }
             }
 
             return null;
         }
 
-        private Task CheckStatusAsync(System.Net.IPAddressCollection ipList, string task_id)
-        {
-            return Task.Run(() =>
+        private static ArpEntryOutput CreateInvalidEntry(IPAddress ipAddress, string error) =>
+            new()
             {
-                Parallel.ForEach(ipList, ipAddress =>
-                {
-                    ArpEntryOutput? entry = ThreadedARPRequest(ipAddress.ToString());
-                    if (entry is not null)
-                    {
-                        messageManager.WriteNdJson(task_id, entry, ArpJsonContext.Default.ArpEntryOutput);
-                    }
-                });
-            });
-        }
+                Ip = ipAddress.ToString(),
+                Status = "invalid",
+                Error = error,
+            };
     }
 }

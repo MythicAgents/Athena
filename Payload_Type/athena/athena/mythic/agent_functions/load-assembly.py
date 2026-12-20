@@ -1,17 +1,21 @@
-from mythic_container.MythicCommandBase import *  # import the basics
-from mythic_container import *
-from mythic_container.MythicRPC import *
-from .athena_utils.mythicrpc_utilities import *
-from os.path import exists
+import base64
 import os
+import pathlib
 import re
 
+from mythic_container import *
+from mythic_container.MythicCommandBase import *
+from mythic_container.MythicRPC import *
 
-# create a class that extends TaskArguments class that will supply all the arguments needed for this command
+from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.mythicrpc_utilities import *
+
+_AGENT_CODE_BIN_PATH = pathlib.Path(__file__).resolve().parents[2] / "agent_code" / "bin"
+
+
 class LoadAssemblyArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
-        # this is the part where you'd add in your additional tasking parameters
         self.args = [
             CommandParameter(
                 name="library",
@@ -21,7 +25,7 @@ class LoadAssemblyArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=True,
                         group_name="Default",
-                        ui_position=0
+                        ui_position=0,
                     )
                 ],
             ),
@@ -36,93 +40,70 @@ class LoadAssemblyArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=True,
                         ui_position=0,
-                        group_name="InternalLib"
+                        group_name="InternalLib",
                     )
                 ],
             ),
-            CommandParameter(
-                name="target",
-                cli_name="target",
-                display_name="Where to load the library",
-                description="Load a supported 3rd party library directly into the agent",
-                type=ParameterType.ChooseOne,
-                choices=["external","plugin"],
-                default_value = "plugin",
-                parameter_group_info=[
-                    ParameterGroupInfo(
-                        required=True,
-                        ui_position=1,
-                        group_name="InternalLib"
-                    ),
-                    ParameterGroupInfo(
-                        required=True,
-                        ui_position=1,
-                        group_name="Default"
-                    )
-                ],
-            ),
-            
         ]
 
     async def get_libraries(self, inputMsg: PTRPCDynamicQueryFunctionMessage) -> PTRPCDynamicQueryFunctionMessageResponse:
-        file_names = []
-        callbackSearchMessage = MythicRPCCallbackSearchMessage (AgentCallbackID=inputMsg.Callback)
-        callback =  await SendMythicRPCCallbackSearch(callbackSearchMessage)
+        file_names: list[str] = []
+        callbackSearchMessage = MythicRPCCallbackSearchMessage(AgentCallbackID=inputMsg.Callback)
+        callback = await SendMythicRPCCallbackSearch(callbackSearchMessage)
 
-        if(callback.Error):
-            return file_names
-                
-        osVersion = self.detect_os(callback.Results[0].Os)
-        if  osVersion.lower() == "windows":
-            file_names = self.find_dll_files(os.path.join("/","Mythic", "athena", "agent_code", "bin", "windows"))
-        elif osVersion.lower() == "linux":
-            file_names = self.find_dll_files(os.path.join("/","Mythic", "athena", "agent_code", "bin", "linux"))
-        elif osVersion.lower() == "macos":
-            file_names = self.find_dll_files(os.path.join("/","Mythic", "athena", "agent_code", "bin", "macos"))
+        if not callback.Success or not callback.Results:
+            return PTRPCDynamicQueryFunctionMessageResponse(
+                Success=False,
+                Error=callback.Error or "Callback not found",
+                Choices=[],
+            )
 
-        file_names = file_names + self.find_dll_files(os.path.join("/","Mythic", "athena", "agent_code", "bin", "common"))
+        bin_root = str(_AGENT_CODE_BIN_PATH)
+        os_version = self.detect_os(callback.Results[0].Os)
+        if os_version in ("windows", "linux", "macos"):
+            file_names = self.find_dll_files(os.path.join(bin_root, os_version))
 
-        for name in file_names:
-            print(name)
+        file_names = sorted(set(file_names + self.find_dll_files(os.path.join(bin_root, "common"))))
 
-        return file_names
-
+        return PTRPCDynamicQueryFunctionMessageResponse(Success=True, Choices=file_names)
 
     def detect_os(self, version_string):
         version_string = version_string.lower()
 
-        if re.search(r'windows', version_string):
-            return 'windows'
-        elif re.search(r'linux', version_string):
-            return 'linux'
-        elif re.search(r'mac|darwin', version_string):
-            return 'macos'
+        if re.search(r"windows", version_string):
+            return "windows"
+        elif re.search(r"linux", version_string):
+            return "linux"
+        elif re.search(r"mac|darwin", version_string):
+            return "macos"
         else:
-            return 'unknown'
+            return "unknown"
 
     def find_dll_files(self, directory):
         dll_files = []
+        if not os.path.isdir(directory):
+            return dll_files
 
-        # Iterate over files in the directory
         for filename in os.listdir(directory):
-            # Check if the file has a .dll extension
-            if filename.lower().endswith('.dll'):
-                # Add the DLL file name to the array
+            if filename.lower().endswith(".dll"):
                 dll_files.append(filename)
 
         return dll_files
 
-    # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
+    def _set_parameter_group(self):
+        if self.get_arg("libraryname") and not self.get_arg("library"):
+            self.parameter_group_name = "InternalLib"
+
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
+        parse_cli_arguments(self)
+        self._set_parameter_group()
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
+        self._set_parameter_group()
 
 
-# this is information about the command itself
 class LoadAssemblyCommand(CommandBase):
-
-
     cmd = "load-assembly"
     needs_admin = False
     help_cmd = "load-assembly"
@@ -134,9 +115,8 @@ class LoadAssemblyCommand(CommandBase):
     browser_script = BrowserScript(script_name="load-assembly", author="@checkymander")
     attributes = CommandAttributes(
         load_only=False,
-        builtin=True
+        builtin=True,
     )
-
 
     async def create_go_tasking(self, taskData: MythicCommandBase.PTTaskMessageAllData) -> MythicCommandBase.PTTaskCreateTaskingMessageResponse:
         response = MythicCommandBase.PTTaskCreateTaskingMessageResponse(
@@ -147,9 +127,17 @@ class LoadAssemblyCommand(CommandBase):
 
         if group_name == "InternalLib":
             dll_name = taskData.args.get_arg("libraryname")
+            if (
+                not dll_name
+                or not isinstance(dll_name, str)
+                or os.path.basename(dll_name) != dll_name
+                or dll_name in (".", "..")
+                or "/" in dll_name
+                or "\\" in dll_name
+            ):
+                raise Exception("Invalid library name.")
             common_dll_path = os.path.join(self.agent_code_path, "bin", "common", dll_name)
 
-            # Determine the platform-specific DLL path
             os_paths = {
                 "windows": os.path.join(self.agent_code_path, "bin", "windows", dll_name),
                 "linux": os.path.join(self.agent_code_path, "bin", "linux", dll_name),
@@ -160,11 +148,10 @@ class LoadAssemblyCommand(CommandBase):
             if not dll_file_path:
                 raise Exception(f"This OS is not supported: {taskData.Payload.OS}")
 
-            # Read and encode the DLL file
-            if exists(dll_file_path):  # Platform-specific DLL
+            if os.path.isfile(dll_file_path):
                 with open(dll_file_path, "rb") as dll_file:
                     dll_bytes = dll_file.read()
-            elif exists(common_dll_path):  # Common DLL
+            elif os.path.isfile(common_dll_path):
                 with open(common_dll_path, "rb") as dll_file:
                     dll_bytes = dll_file.read()
             else:
@@ -172,7 +159,6 @@ class LoadAssemblyCommand(CommandBase):
 
             encoded_bytes = base64.b64encode(dll_bytes).decode()
 
-            # Add arguments for the DLL
             taskData.args.add_arg(
                 "asm",
                 encoded_bytes,
@@ -180,7 +166,6 @@ class LoadAssemblyCommand(CommandBase):
             )
             response.DisplayParams = dll_name
         else:
-            # Handle user-supplied library
             encoded_file_contents = await get_mythic_file(taskData.args.get_arg("library"))
             original_file_name = await get_mythic_file_name(taskData.args.get_arg("library"))
             taskData.args.add_arg("asm", encoded_file_contents)
@@ -190,5 +175,3 @@ class LoadAssemblyCommand(CommandBase):
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
         pass
-
-

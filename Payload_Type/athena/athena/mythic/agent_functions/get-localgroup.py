@@ -1,5 +1,6 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
+from .athena_utils.cli_parser import parse_cli_arguments
 
 class GetLocalGroupArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -30,18 +31,16 @@ class GetLocalGroupArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-            else:
-                self.add_arg("hostname", self.command_line.split()[0])
-                self.add_arg("group", self.command_line.split()[1])
+        parse_cli_arguments(self, ("hostname", "group"), require_args=False)
+
+    async def parse_dictionary(self, dictionary_arguments):
+        self.load_args_from_dictionary(dictionary_arguments)
 
 
 class GetLocalGroupCommand(CommandBase):
     cmd = "get-localgroup"
     needs_admin = False
-    help_cmd = "get-localgroup [-server <servername] [-group <groupname>]"
+    help_cmd = "get-localgroup [-hostname <hostname>] [-group <groupname>]"
     description = "Get localgroups on a host, or members of a group if a group is specified."
     version = 1
     author = "@checkymander"

@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class KListArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -19,11 +20,7 @@ class KListArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(self, ("purge",), require_args=False)
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -51,7 +48,7 @@ class KListCommand(CoffCommandBase):
         load_only=True
     )
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        encoded_args = [generateWString("purge")] if taskData.args.get_arg("purge") else None
+        encoded_args = [generateWString("purge" if taskData.args.get_arg("purge") else "")]
 
         return await self.dispatch_bof(
             taskData,

@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class EnableUserArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -9,7 +10,6 @@ class EnableUserArguments(TaskArguments):
                 name="username",
                 type=ParameterType.String,
                 description="Required. The user name to activate/enable.",
-                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=0,
@@ -21,21 +21,23 @@ class EnableUserArguments(TaskArguments):
                 name="domain",
                 type=ParameterType.String,
                 description="Optional. The domain/computer for the account or if not specified, defaults to local.",
+                default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
                         ui_position=1,
-                        required=True,
+                        required=False,
                         )
                     ],
             )
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            raise ValueError("Missing arguments")
+        parse_cli_arguments(
+            self,
+            ("username", "domain"),
+            require_args=True,
+            usage="enable-user -username <username> [-domain <domain>]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -66,7 +68,7 @@ Credit: The TrustedSec team for the original BOF. - https://github.com/trustedse
     )
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
-        domain = taskData.args.get_arg("domain") or "\\"
+        domain = taskData.args.get_arg("domain") or ""
         username = taskData.args.get_arg("username")
 
         return await self.dispatch_bof(

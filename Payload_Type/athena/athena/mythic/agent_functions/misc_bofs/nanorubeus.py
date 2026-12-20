@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateString
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class NanoRubeusArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -69,42 +70,12 @@ class NanoRubeusArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            cmd_split = self.command_line.split()
-            action = cmd_split[0]
-            self.args["action"].value = action
-            if action == "luid":
-                pass
-            elif action == "sessions":
-                if "all" in cmd_split or "-all" in cmd_split:
-                    self.args["all"].value = True
-                else:
-                    self.args["luid"].value = cmd_split[1]
-            elif action == "klist":
-                if "all" in cmd_split or "-all" in cmd_split:
-                    self.args["all"].value = True
-                    self.args["luid"].value = True
-                else:
-                    self.args["luid"].value = cmd_split[1]
-            elif action == "dump":
-                if "all" in cmd_split or "-all" in cmd_split:
-                    self.args["all"].value = True
-                else:
-                    self.args["luid"].value = cmd_split[1]
-            elif action == "ptt":
-                self.args["ticket"].value = cmd_split[0]
-                self.args["luid"].value = cmd_split[1]
-            elif action == "purge":
-                self.args["luid"].value = cmd_split[1]
-            elif action == "tgtdeleg":
-                self.args["spn"].value = cmd_split[1]
-            elif action == "kerberoast":
-                self.args["spn"].value = cmd_split[1]
-            else:
-                raise Exception("Invalid action specified")         
+        parse_cli_arguments(
+            self,
+            ("action",),
+            require_args=True,
+            usage="nanorubeus <action> [options]",
+        )
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)
@@ -143,9 +114,9 @@ kerberoast -spn <spn> - perform Kerberoasting against specified SPN"""
         elif action in {"sessions", "klist", "dump"}:
             luid = taskData.args.get_arg("luid")
             do_all = taskData.args.get_arg("all")
-            if do_all or not luid or luid.lower() == "all":
+            if do_all or (luid and luid.lower() == "all"):
                 of_args.append(generateString("/all"))
-            else:
+            elif luid:
                 of_args.append(generateString("/luid"))
                 of_args.append(generateString(luid))
         elif action == "ptt":

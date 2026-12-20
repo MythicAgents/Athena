@@ -153,7 +153,8 @@ class TokenMakeCommand(DirectSubcommandBase):
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         group_name = taskData.args.get_parameter_group_name()
-        domain = (taskData.args.get_arg("domain") or "").strip()
+        raw_domain = taskData.args.get_arg("domain")
+        domain = (raw_domain or "").strip()
         net_only = bool(taskData.args.get_arg("netOnly"))
         name = (taskData.args.get_arg("name") or "").strip()
 
@@ -174,7 +175,9 @@ class TokenMakeCommand(DirectSubcommandBase):
             remove_args = ("credential",)
         else:
             username = (taskData.args.get_arg("username") or "").strip()
-            domain = domain or "."
+            domain_param = next((a for a in taskData.args.args if a.name == "domain"), None)
+            if raw_domain is None or (not domain and not (domain_param and domain_param.user_supplied)):
+                domain = "."
 
         identity = f"{domain}\\{username}" if domain else username
         label = f" '{name}'" if name else ""

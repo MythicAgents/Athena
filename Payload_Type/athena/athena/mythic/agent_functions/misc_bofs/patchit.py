@@ -1,5 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt
+from ..athena_utils.cli_parser import parse_cli_arguments
 
 class PatchItArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -15,11 +16,7 @@ class PatchItArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        if len(self.command_line) > 0:
-            if self.command_line[0] == "{":
-                self.load_args_from_json_string(self.command_line)
-        else:
-            self.args["action"].value = self.command_line
+        parse_cli_arguments(self, ("action",), require_args=False)
 
             
     
@@ -63,7 +60,7 @@ Note: check command only compares first 4 lines of addresses of functions"""
             "revertetw": 7,
         }
 
-        action = taskData.args.get_arg("action").lower()
+        action = (taskData.args.get_arg("action") or "check").strip().lower()
         if action not in action_mapping:
             raise Exception("Invalid action specified")
 
