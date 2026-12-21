@@ -113,8 +113,6 @@ ds_query_mod = _load_mod("ds-query.py", "ds_query")
 exec_mod = _load_mod("exec.py", "exec")
 execute_module_mod = _load_mod("execute-module.py", "execute_module")
 farmer_mod = _load_mod("farmer.py", "farmer")
-ldap_farmer_mod = _load_mod("ldap-farmer.py", "ldap_farmer")
-smb_farmer_mod = _load_mod("smb-farmer.py", "smb_farmer")
 
 get_localgroup_mod = _load_mod("get-localgroup.py", "get_localgroup")
 http_server_mod = _load_mod("http-server.py", "http_server")
@@ -294,7 +292,7 @@ class TestCoreCommandParsingFixes:
         with pytest.raises(ValueError):
             asyncio.run(_make_cmd(farmer_mod.FarmerCommand).create_go_tasking(farmer_bad))
 
-    def test_farmer_variants_flags_and_default_ports(self):
+    def test_farmer_flags_and_validation(self):
         farmer_td = _make_task_data(farmer_mod.FarmerArguments, "-port 8443 -ssl -auth basic")
         assert farmer_td.args.get_arg("port") == 8443
         assert farmer_td.args.get_arg("ssl") is True
@@ -309,19 +307,6 @@ class TestCoreCommandParsingFixes:
                     _make_task_data(farmer_mod.FarmerArguments, "-ssl -thumbprint nothex")
                 )
             )
-
-        # smb-farmer defaults to 445
-        smb_td = _make_task_data(smb_farmer_mod.SmbFarmerArguments, "")
-        assert smb_td.args.get_arg("port") == 445
-
-        # ldap-farmer defaults to 389 and takes the same certificate options
-        ldap_td = _make_task_data(
-            ldap_farmer_mod.LdapFarmerArguments, {"port": 636, "ssl": True, "thumbprint": "AB" * 20}
-        )
-        assert ldap_td.args.get_arg("port") == 636
-        assert ldap_td.args.get_arg("ssl") is True
-        assert ldap_td.args.get_arg("thumbprint") == "AB" * 20
-        assert asyncio.run(_make_cmd(ldap_farmer_mod.LdapFarmerCommand).create_go_tasking(ldap_td)).Success is True
 
     def test_download_flags_after_positional_and_unc_dict_normalization(self):
         td = _make_task_data(download_mod.DownloadArguments, "/etc/passwd -chunk_size 65536")
