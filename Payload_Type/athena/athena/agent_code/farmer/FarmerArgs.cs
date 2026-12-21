@@ -9,6 +9,8 @@ namespace farmer
     public class FarmerArgs
     {
         public int port { get; set; } = 0;
-
+        public bool ssl { get; set; } = false;
+        public string? thumbprint { get; set; } = null;
+        public string auth { get; set; } = "ntlm";
     }
 }

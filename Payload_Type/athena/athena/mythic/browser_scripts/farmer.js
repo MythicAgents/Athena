@@ -1,4 +1,5 @@
 function(task, responses){
+    const title = "Farmer Events";
     if(responses.length === 0){
         return {"plaintext": task.completed ? "No output from command." : "Waiting for response..."};
     }
@@ -9,6 +10,7 @@ function(task, responses){
     let lines = combined.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
     let rows = [];
     let errors = [];
+    let text = value => value !== undefined && value !== null ? String(value) : "";
     for(let i = 0; i < lines.length; i++){
         try{
             let item = JSON.parse(lines[i]);
@@ -18,10 +20,16 @@ function(task, responses){
                     continue;
                 }
                 rows.push({
-                    "event": {"plaintext": item.event || ""},
-                    "port": {"plaintext": item.port !== undefined && item.port !== null ? String(item.port) : ""},
-                    "hash": {"plaintext": item.hash || ""},
-                    "error": {"plaintext": item.error ? String(item.error) : ""},
+                    "event": {"plaintext": text(item.event)},
+                    "source": {"plaintext": text(item.source)},
+                    "user": {"plaintext": text(item.user)},
+                    "realm": {"plaintext": text(item.realm)},
+                    "hash": {"plaintext": item.hash || text(item.password), "fillWidth": true},
+                    "challenge": {"plaintext": text(item.challenge)},
+                    "client_challenge": {"plaintext": text(item.client_challenge)},
+                    "timestamp": {"plaintext": text(item.timestamp)},
+                    "port": {"plaintext": text(item.port)},
+                    "error": {"plaintext": text(item.error)},
                 });
                 continue;
             }
@@ -36,12 +44,18 @@ function(task, responses){
     let tables = [{
         "headers": [
             {"plaintext": "event", "type": "string"},
-            {"plaintext": "port", "type": "number"},
+            {"plaintext": "source", "type": "string"},
+            {"plaintext": "user", "type": "string"},
+            {"plaintext": "realm", "type": "string"},
             {"plaintext": "hash", "type": "string", "fillWidth": true},
+            {"plaintext": "challenge", "type": "string"},
+            {"plaintext": "client_challenge", "type": "string"},
+            {"plaintext": "timestamp", "type": "string"},
+            {"plaintext": "port", "type": "number"},
             {"plaintext": "error", "type": "string"},
         ],
         "rows": rows,
-        "title": "Farmer Events",
+        "title": title,
     }];
     if(errors.length > 0){
         tables.push({

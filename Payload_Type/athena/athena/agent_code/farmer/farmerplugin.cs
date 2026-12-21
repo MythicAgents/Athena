@@ -1,106 +1,29 @@
-﻿using Agent.Interfaces;
+﻿using System.Security.Cryptography.X509Certificates;
+using Agent.Capture;
+using Agent.Interfaces;
 using Agent.Models;
 using farmer;
 
 namespace Agent
 {
-    public class Plugin : IPlugin
+    public class Plugin : CapturePlugin
     {
-        public string Name => "farmer";
-        private readonly object _stateLock = new();
-        private FarmerServer? farm;
-        private IMessageManager messageManager { get; set; }
-        private ILogger logger { get; set; }
-        private bool running = false;
+        public override string Name => "farmer";
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
+            : base(messageManager, config, logger, tokenManager, spawner, pythonManager)
         {
-            this.messageManager = messageManager;
-            this.logger = logger;
         }
 
-        public Task Execute(ServerJob job)
+        protected override CaptureListener CreateListener(string parameters, string task_id, Action onStopped)
         {
-            FarmerArgs? args;
-            try
-            {
-                args = WireJson.Deserialize<FarmerArgs>(job.task.parameters);
-            }
-            catch (Exception e)
-            {
-                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
-                return Task.CompletedTask;
-            }
-
-            if (args is null)
-            {
-                messageManager.WriteError(job.task.id, "Invalid parameters.", "invalid_arguments");
-                return Task.CompletedTask;
-            }
-
-            FarmerServer? serverToStop = null;
-            int stoppedPort = 0;
-
-            lock (_stateLock)
-            {
-                if (!running)
-                {
-                    FarmerServer? newServer = null;
-                    try
-                    {
-                        newServer = new FarmerServer(this.logger, messageManager, job.task.id, () => OnServerStopped(newServer!));
-                        newServer.Initialize(args.port);
-                        farm = newServer;
-                        running = true;
-                        messageManager.WriteNdJson(
-                            job.task.id,
-                            new FarmerEventOutput { Event = "started", Port = newServer.ListeningPort },
-                            FarmerJsonContext.Default.FarmerEventOutput);
-                    }
-                    catch (Exception e)
-                    {
-                        newServer?.Stop();
-                        farm = null;
-                        running = false;
-                        messageManager.WriteError(job.task.id, $"Failed to start: {e.Message}", "farmer_start_error");
-                    }
-
-                    return Task.CompletedTask;
-                }
-
-                if (farm is null)
-                {
-                    running = false;
-                    messageManager.WriteError(job.task.id, "Farmer is not initialized.", "not_initialized");
-                    return Task.CompletedTask;
-                }
-
-                serverToStop = farm;
-                stoppedPort = serverToStop.ListeningPort;
-                farm = null;
-                running = false;
-            }
-
-            serverToStop.Stop();
-            messageManager.WriteNdJson(
-                job.task.id,
-                new FarmerEventOutput { Event = "stopped", Port = stoppedPort },
-                FarmerJsonContext.Default.FarmerEventOutput);
-            messageManager.WriteComplete(job.task.id);
-
-            return Task.CompletedTask;
-        }
-
-        private void OnServerStopped(FarmerServer stoppedServer)
-        {
-            lock (_stateLock)
-            {
-                if (ReferenceEquals(farm, stoppedServer))
-                {
-                    farm = null;
-                    running = false;
-                }
-            }
+            FarmerArgs args = WireJson.Deserialize<FarmerArgs>(parameters)
+                ?? throw new ArgumentException("Invalid parameters.");
+            var certificate = args.ssl ? CaptureCertificate.Load(args.thumbprint) : null;
+            bool basicAuth = string.Equals(args.auth, "basic", StringComparison.OrdinalIgnoreCase);
+            var server = new FarmerServer(this.logger, this.messageManager, task_id, onStopped, certificate, basicAuth);
+            server.Initialize(args.port);
+            return server;
         }
     }
 }
