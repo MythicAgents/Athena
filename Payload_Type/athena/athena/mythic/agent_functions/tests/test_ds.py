@@ -240,6 +240,44 @@ class TestDsCommandWrappers:
             "server": "dc01.corp.local",
         }
 
+    def test_ds_connect_display_preserves_upn_and_rejects_partial_credentials(self):
+        cmd = ds_connect_mod.DsConnectCommand(
+            agent_path=pathlib.Path("."),
+            agent_code_path=".",
+            agent_browserscript_path=pathlib.Path("."),
+        )
+
+        upn_task = _make_task_data(
+            ds_connect_mod.DsConnectArguments,
+            {
+                "username": "alice@other.local",
+                "password": "secret",
+                "domain": "corp.local",
+                "server": "dc01.corp.local:636",
+            },
+        )
+        resp = asyncio.run(cmd.create_go_tasking(upn_task))
+        assert resp.DisplayParams == "dc01.corp.local:636 as alice@other.local"
+
+        partial_user = _make_task_data(
+            ds_connect_mod.DsConnectArguments,
+            {"username": "alice", "domain": "corp.local"},
+        )
+        with pytest.raises(ValueError, match="Both username and password"):
+            asyncio.run(cmd.create_go_tasking(partial_user))
+
+        ds_cmd = ds_mod.DsCommand(
+            agent_path=pathlib.Path("."),
+            agent_code_path=".",
+            agent_browserscript_path=pathlib.Path("."),
+        )
+        partial_pass = _make_task_data(
+            ds_mod.DsArguments,
+            {"action": "connect", "password": "secret", "domain": "corp.local"},
+        )
+        with pytest.raises(ValueError, match="Both username and password"):
+            asyncio.run(ds_cmd.create_go_tasking(partial_pass))
+
     def test_ds_query_dispatches_ds_query_subtask_with_ldap_callback(self):
         task_data = _make_task_data(
             ds_query_mod.DsQueryArguments,

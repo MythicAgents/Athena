@@ -23,8 +23,15 @@ namespace Agent
         internal const uint IMAGE_SCN_MEM_READ = 0x40000000;
         internal const uint IMAGE_SCN_MEM_WRITE = 0x80000000;
 
-        [DllImport("Kernel32.dll", EntryPoint = "RtlZeroMemory", SetLastError = false)]
-        public static extern void ZeroMemory(IntPtr dest, int size);
+        public static void ZeroMemory(IntPtr dest, int size)
+        {
+            if (dest == IntPtr.Zero || size <= 0)
+            {
+                return;
+            }
+
+            NativeMemory.Clear((void*)dest, (nuint)size);
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct UNICODE_STRING : IDisposable

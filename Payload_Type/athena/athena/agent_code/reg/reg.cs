@@ -3,8 +3,8 @@ using Agent.Models;
 using Agent.Utilities;
 using Microsoft.Win32;
 using reg;
+using System.Globalization;
 using System.Runtime.Versioning;
-using System.Text;
 using System.Text.Json.Serialization;
 
 namespace reg
@@ -30,29 +30,40 @@ namespace reg
         void DeleteValue(string name, bool throwOnMissingValue);
     }
 
+    internal delegate (IRegistryKeyAdapter? Key, string Error) RegistryKeyOpener(
+        string host,
+        string hive,
+        string subKeyPath,
+        string fullKeyPath,
+        bool writable,
+        bool createIfMissing);
+
     [SupportedOSPlatform("windows")]
     internal sealed class WindowsRegistryKeyAdapter : IRegistryKeyAdapter
     {
-        private readonly RegistryKey? _remoteBaseKey;
+        private readonly RegistryKey? _baseKey;
         private readonly RegistryKey _key;
 
-        public WindowsRegistryKeyAdapter(RegistryKey? remoteBaseKey, RegistryKey key)
+        public WindowsRegistryKeyAdapter(RegistryKey? baseKey, RegistryKey key)
         {
-            _remoteBaseKey = remoteBaseKey;
+            _baseKey = baseKey;
             _key = key;
         }
 
         public string[] GetSubKeyNames() => _key.GetSubKeyNames();
         public string[] GetValueNames() => _key.GetValueNames();
         public RegValueKind GetValueKind(string name) => FromWin32(_key.GetValueKind(name));
-        public object? GetValue(string name) => _key.GetValue(name);
+        public object? GetValue(string name) => _key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
         public void SetValue(string name, object value, RegValueKind valueKind) => _key.SetValue(name, value, ToWin32(valueKind));
         public void DeleteValue(string name, bool throwOnMissingValue) => _key.DeleteValue(name, throwOnMissingValue);
 
         public void Dispose()
         {
             _key.Dispose();
-            _remoteBaseKey?.Dispose();
+            if (_baseKey is not null && !ReferenceEquals(_baseKey, _key))
+            {
+                _baseKey.Dispose();
+            }
         }
 
         private static RegValueKind FromWin32(RegistryValueKind kind) => kind switch
@@ -175,93 +186,50 @@ namespace Agent
             ["HKEY_CURRENT_USER"] = "HKCU",
             ["HKEY_USERS"] = "HKU",
             ["HKEY_CURRENT_CONFIG"] = "HKCC",
+            ["HKEY_CLASSES_ROOT"] = "HKCR",
         };
 
         public string Name => "reg";
-        private readonly Func<string, string, string, string, bool, bool, (IRegistryKeyAdapter? Key, string Error)>? _customOpener;
-        private IAgentConfig? config { get; set; }
-        private IMessageManager messageManager { get; set; }
-        private ILogger? logger { get; set; }
-        private ITokenManager? tokenManager { get; set; }
+        private readonly IMessageManager _messageManager;
+        private readonly RegistryKeyOpener? _customOpener;
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.config = config;
-            this.logger = logger;
-            this.tokenManager = tokenManager;
+            ArgumentNullException.ThrowIfNull(messageManager);
+            _messageManager = messageManager;
         }
 
-        internal Plugin(
-            IMessageManager messageManager,
-            Func<string, string, string, string, bool, bool, (IRegistryKeyAdapter? Key, string Error)> customOpener)
+        internal Plugin(IMessageManager messageManager, RegistryKeyOpener customOpener)
         {
             ArgumentNullException.ThrowIfNull(messageManager);
             ArgumentNullException.ThrowIfNull(customOpener);
-            this.messageManager = messageManager;
-            this._customOpener = customOpener;
+            _messageManager = messageManager;
+            _customOpener = customOpener;
         }
 
         public Task Execute(ServerJob job)
         {
             if (_customOpener is null && !OperatingSystem.IsWindows())
             {
-                messageManager.WriteError(job.task.id, "Registry operations are only supported on Windows.", "unsupported_platform");
+                _messageManager.WriteError(job.task.id, "Registry operations are only supported on Windows.", "unsupported_platform");
                 return Task.CompletedTask;
             }
 
-            RegArgs? args;
-            try
+            if (!TryParseArgs(job.task.parameters, out RegArgs? args, out string action, out string argError, out string argErrorCode))
             {
-                args = WireJson.Deserialize<RegArgs>(job.task.parameters);
-            }
-            catch (Exception e)
-            {
-                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                _messageManager.WriteError(job.task.id, argError, argErrorCode);
                 return Task.CompletedTask;
             }
 
-            if (args is null || string.IsNullOrEmpty(args.keyPath) || string.IsNullOrEmpty(args.action))
-            {
-                messageManager.WriteError(job.task.id, "Invalid registry arguments.", "invalid_arguments");
-                return Task.CompletedTask;
-            }
-
-            string action = args.action.ToLowerInvariant();
-            if (action is not ("query" or "add" or "delete"))
-            {
-                messageManager.WriteError(job.task.id, $"Invalid action: {args.action}", "invalid_action");
-                return Task.CompletedTask;
-            }
-
+            ParseKeyPath(args!.keyPath!, out string hive, out string subKeyPath, out string normalizedPath);
+            string host = (args.hostName ?? string.Empty).Trim();
             bool createIfMissing = action == "add";
-            bool writable = action == "add" || action == "delete";
+            bool writable = action is "add" or "delete";
 
-            string normalizedPath = NormalizeKey(args.keyPath);
-            SplitHiveAndSubKey(normalizedPath, out string hive, out string subKeyPath);
-            string host = args.hostName ?? string.Empty;
-
-            IRegistryKeyAdapter? rk = null;
-            string openError = string.Empty;
-            if (_customOpener is not null)
-            {
-                (rk, openError) = _customOpener(host, hive, subKeyPath, normalizedPath, writable, createIfMissing);
-            }
-            else if (OperatingSystem.IsWindows())
-            {
-                if (TryGetRegistryKey(host, hive, subKeyPath, normalizedPath, writable, createIfMissing, out RegistryKey? baseKey, out RegistryKey? winKey, out openError) && winKey is not null)
-                {
-                    rk = new WindowsRegistryKeyAdapter(baseKey, winKey);
-                }
-                else
-                {
-                    baseKey?.Dispose();
-                }
-            }
-
+            (IRegistryKeyAdapter? rk, string openError) = OpenKey(host, hive, subKeyPath, normalizedPath, writable, createIfMissing);
             if (rk is null)
             {
-                messageManager.WriteError(job.task.id, string.IsNullOrEmpty(openError) ? "Registry key not found." : openError, "reg_open_error");
+                _messageManager.WriteError(job.task.id, string.IsNullOrEmpty(openError) ? "Registry key not found." : openError, "reg_open_error");
                 return Task.CompletedTask;
             }
 
@@ -284,6 +252,63 @@ namespace Agent
             return Task.CompletedTask;
         }
 
+        private static bool TryParseArgs(string parameters, out RegArgs? args, out string action, out string error, out string errorCode)
+        {
+            args = null;
+            action = string.Empty;
+
+            try
+            {
+                args = WireJson.Deserialize<RegArgs>(parameters);
+            }
+            catch (Exception e)
+            {
+                error = $"Failed to parse arguments: {e.Message}";
+                errorCode = "invalid_arguments";
+                return false;
+            }
+
+            if (args is null || string.IsNullOrWhiteSpace(args.keyPath) || string.IsNullOrWhiteSpace(args.action))
+            {
+                error = "Invalid registry arguments.";
+                errorCode = "invalid_arguments";
+                return false;
+            }
+
+            action = args.action.Trim().ToLowerInvariant();
+            if (action is not ("query" or "add" or "delete"))
+            {
+                error = $"Invalid action: {args.action}";
+                errorCode = "invalid_action";
+                return false;
+            }
+
+            error = string.Empty;
+            errorCode = string.Empty;
+            return true;
+        }
+
+        private (IRegistryKeyAdapter? Key, string Error) OpenKey(
+            string host,
+            string hive,
+            string subKeyPath,
+            string normalizedPath,
+            bool writable,
+            bool createIfMissing)
+        {
+            if (_customOpener is not null)
+            {
+                return _customOpener(host, hive, subKeyPath, normalizedPath, writable, createIfMissing);
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                return OpenWindowsRegistryKey(host, hive, subKeyPath, normalizedPath, writable, createIfMissing);
+            }
+
+            return (null, "Registry operations are only supported on Windows.");
+        }
+
         private void ExecuteQuery(string taskId, IRegistryKeyAdapter rk, string host, string hive, string subKeyPath)
         {
             try
@@ -294,21 +319,32 @@ namespace Agent
 
                 foreach (string valueName in valueNames)
                 {
-                    RegValueKind kind = rk.GetValueKind(valueName);
-                    object? rawValue = rk.GetValue(valueName);
-                    values.Add(new RegValueOutput
+                    try
                     {
-                        Name = valueName,
-                        Type = kind.ToString(),
-                        Value = FormatRegistryValue(rawValue, kind),
-                    });
+                        RegValueKind kind = rk.GetValueKind(valueName);
+                        object? rawValue = rk.GetValue(valueName);
+                        values.Add(new RegValueOutput
+                        {
+                            Name = valueName,
+                            Type = kind.ToString(),
+                            Value = FormatRegistryValue(rawValue, kind),
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        values.Add(new RegValueOutput
+                        {
+                            Name = valueName,
+                            Type = RegValueKind.Unknown.ToString(),
+                            Value = $"<error: {e.Message}>",
+                        });
+                    }
                 }
 
-                messageManager.WriteJson(
+                _messageManager.WriteJson(
                     taskId,
                     new RegQueryOutput
                     {
-                        Action = "query",
                         Host = host,
                         Hive = hive,
                         Key = subKeyPath,
@@ -319,53 +355,35 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.WriteError(taskId, e.Message, "reg_query_error");
+                _messageManager.WriteError(taskId, e.Message, "reg_query_error");
             }
         }
 
         private void ExecuteAdd(string taskId, IRegistryKeyAdapter rk, string host, string hive, string subKeyPath, RegArgs args)
         {
             string valueName = args.keyName ?? string.Empty;
-            string keyType = (args.keyType ?? string.Empty).ToLowerInvariant();
-            bool ok;
-            string errorMessage;
+            string keyType = (args.keyType ?? string.Empty).Trim().ToLowerInvariant();
 
-            switch (keyType)
+            if (!TryParseAddValue(keyType, args.keyValue ?? string.Empty, out RegValueKind kind, out object? parsedValue, out string parseError, out string errorCode))
             {
-                case "string":
-                    ok = TryAddRegKey(rk, valueName, args.keyValue ?? string.Empty, RegValueKind.String, out errorMessage);
-                    break;
-                case "dword":
-                    ok = TryAddRegKey(rk, valueName, args.keyValue ?? string.Empty, RegValueKind.DWord, out errorMessage);
-                    break;
-                case "qword":
-                    ok = TryAddRegKey(rk, valueName, args.keyValue ?? string.Empty, RegValueKind.QWord, out errorMessage);
-                    break;
-                case "binary":
-                    ok = TryAddRegKey(rk, valueName, Misc.Base64DecodeToByteArray(args.keyValue ?? string.Empty), RegValueKind.Binary, out errorMessage);
-                    break;
-                case "multi_string":
-                    ok = TryAddRegKey(rk, valueName, (args.keyValue ?? string.Empty).Split(','), RegValueKind.MultiString, out errorMessage);
-                    break;
-                case "expand_string":
-                    ok = TryAddRegKey(rk, valueName, args.keyValue ?? string.Empty, RegValueKind.ExpandString, out errorMessage);
-                    break;
-                default:
-                    messageManager.WriteError(taskId, "Invalid key type selected.", "invalid_key_type");
-                    return;
-            }
-
-            if (!ok)
-            {
-                messageManager.WriteError(taskId, errorMessage, "reg_add_error");
+                _messageManager.WriteError(taskId, parseError, errorCode);
                 return;
             }
 
-            messageManager.WriteJson(
+            try
+            {
+                rk.SetValue(valueName, parsedValue!, kind);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(taskId, e.Message, "reg_add_error");
+                return;
+            }
+
+            _messageManager.WriteJson(
                 taskId,
                 new RegAddOutput
                 {
-                    Action = "add",
                     Host = host,
                     Hive = hive,
                     Key = subKeyPath,
@@ -381,11 +399,10 @@ namespace Agent
             try
             {
                 rk.DeleteValue(keyName, true);
-                messageManager.WriteJson(
+                _messageManager.WriteJson(
                     taskId,
                     new RegDeleteOutput
                     {
-                        Action = "delete",
                         Host = host,
                         Hive = hive,
                         Key = subKeyPath,
@@ -396,105 +413,247 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.WriteError(taskId, e.Message, "reg_delete_error");
+                _messageManager.WriteError(taskId, e.Message, "reg_delete_error");
             }
         }
 
-        private static bool TryAddRegKey<T>(IRegistryKeyAdapter rk, string keyName, T keyValue, RegValueKind valueType, out string errorMessage) where T : notnull
+        private static bool TryParseAddValue(
+            string keyType,
+            string rawValue,
+            out RegValueKind kind,
+            out object? value,
+            out string error,
+            out string errorCode)
         {
-            try
+            kind = RegValueKind.Unknown;
+            value = null;
+            error = string.Empty;
+            errorCode = string.Empty;
+
+            switch (keyType)
             {
-                rk.SetValue(keyName, keyValue, valueType);
-                errorMessage = string.Empty;
-                return true;
+                case "string":
+                    kind = RegValueKind.String;
+                    value = rawValue;
+                    return true;
+
+                case "expand_string":
+                    kind = RegValueKind.ExpandString;
+                    value = rawValue;
+                    return true;
+
+                case "dword":
+                    if (!TryParseDWord(rawValue, out int dwordVal))
+                    {
+                        error = $"Invalid DWORD value: '{rawValue}'.";
+                        errorCode = "reg_add_error";
+                        return false;
+                    }
+                    kind = RegValueKind.DWord;
+                    value = dwordVal;
+                    return true;
+
+                case "qword":
+                    if (!TryParseQWord(rawValue, out long qwordVal))
+                    {
+                        error = $"Invalid QWORD value: '{rawValue}'.";
+                        errorCode = "reg_add_error";
+                        return false;
+                    }
+                    kind = RegValueKind.QWord;
+                    value = qwordVal;
+                    return true;
+
+                case "binary":
+                    if (rawValue.Length == 0)
+                    {
+                        kind = RegValueKind.Binary;
+                        value = Array.Empty<byte>();
+                        return true;
+                    }
+                    try
+                    {
+                        kind = RegValueKind.Binary;
+                        value = Convert.FromBase64String(rawValue);
+                        return true;
+                    }
+                    catch (FormatException)
+                    {
+                        error = "Invalid base64 binary value.";
+                        errorCode = "reg_add_error";
+                        return false;
+                    }
+
+                case "multi_string":
+                    kind = RegValueKind.MultiString;
+                    value = rawValue.Length == 0 ? Array.Empty<string>() : rawValue.Split(',');
+                    return true;
+
+                default:
+                    error = "Invalid key type selected.";
+                    errorCode = "invalid_key_type";
+                    return false;
             }
-            catch (Exception e)
+        }
+
+        private static bool TryParseDWord(string rawValue, out int result)
+        {
+            ReadOnlySpan<char> span = rawValue.AsSpan().Trim();
+            if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
             {
-                errorMessage = e.Message;
+                if (uint.TryParse(span[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint hexVal))
+                {
+                    result = unchecked((int)hexVal);
+                    return true;
+                }
+
+                result = 0;
                 return false;
             }
-        }
 
-        private static string NormalizeKey(string text)
-        {
-            int separatorIndex = text.IndexOf('\\');
-            string hive = separatorIndex >= 0 ? text[..separatorIndex] : text;
-            if (HiveAliases.TryGetValue(hive, out string? mapped))
+            if (int.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
             {
-                return separatorIndex >= 0 ? mapped + text[separatorIndex..] : mapped;
+                return true;
             }
 
-            return text;
+            if (uint.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint unsignedVal))
+            {
+                result = unchecked((int)unsignedVal);
+                return true;
+            }
+
+            return false;
         }
 
-        private static void SplitHiveAndSubKey(string normalizedPath, out string hive, out string subKeyPath)
+        private static bool TryParseQWord(string rawValue, out long result)
         {
-            string[] regParts = normalizedPath.Split('\\');
-            hive = regParts[0].ToUpperInvariant();
-            subKeyPath = regParts.Length > 1 ? string.Join('\\', regParts, 1, regParts.Length - 1) : string.Empty;
+            ReadOnlySpan<char> span = rawValue.AsSpan().Trim();
+            if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ulong.TryParse(span[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong hexVal))
+                {
+                    result = unchecked((long)hexVal);
+                    return true;
+                }
+
+                result = 0;
+                return false;
+            }
+
+            if (long.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
+            {
+                return true;
+            }
+
+            if (ulong.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong unsignedVal))
+            {
+                result = unchecked((long)unsignedVal);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void ParseKeyPath(string keyPath, out string hive, out string subKeyPath, out string normalizedPath)
+        {
+            string[] parts = keyPath.Trim().Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0)
+            {
+                hive = string.Empty;
+                subKeyPath = string.Empty;
+                normalizedPath = string.Empty;
+                return;
+            }
+
+            string rawHive = parts[0].Trim();
+            hive = HiveAliases.TryGetValue(rawHive, out string? canonicalHive)
+                ? canonicalHive
+                : rawHive.ToUpperInvariant();
+
+            subKeyPath = parts.Length > 1 ? string.Join('\\', parts, 1, parts.Length - 1) : string.Empty;
+            normalizedPath = subKeyPath.Length > 0 ? $"{hive}\\{subKeyPath}" : hive;
         }
 
         [SupportedOSPlatform("windows")]
-        private static bool TryGetRegistryKey(string hostname, string hive, string path, string fullKeyPath, bool writable, bool createIfMissing, out RegistryKey? remoteBaseKey, out RegistryKey? rk, out string err)
+        private static bool TryGetWindowsHive(string hive, out RegistryHive regHive, out bool supportsRemote)
         {
-            remoteBaseKey = null;
-            rk = null;
+            switch (hive)
+            {
+                case "HKLM":
+                    regHive = RegistryHive.LocalMachine;
+                    supportsRemote = true;
+                    return true;
+                case "HKCU":
+                    regHive = RegistryHive.CurrentUser;
+                    supportsRemote = false;
+                    return true;
+                case "HKU":
+                    regHive = RegistryHive.Users;
+                    supportsRemote = true;
+                    return true;
+                case "HKCC":
+                    regHive = RegistryHive.CurrentConfig;
+                    supportsRemote = false;
+                    return true;
+                case "HKCR":
+                    regHive = RegistryHive.ClassesRoot;
+                    supportsRemote = false;
+                    return true;
+                default:
+                    regHive = default;
+                    supportsRemote = false;
+                    return false;
+            }
+        }
+
+        [SupportedOSPlatform("windows")]
+        private static (IRegistryKeyAdapter? Key, string Error) OpenWindowsRegistryKey(
+            string hostname,
+            string hive,
+            string subKeyPath,
+            string fullKeyPath,
+            bool writable,
+            bool createIfMissing)
+        {
+            if (!TryGetWindowsHive(hive, out RegistryHive regHive, out bool supportsRemote))
+            {
+                return (null, "Invalid hive selected.");
+            }
+
+            bool isRemote = !string.IsNullOrEmpty(hostname);
+            if (isRemote && !supportsRemote)
+            {
+                return (null, $"Hive '{hive}' cannot be accessed remotely. Only HKLM and HKU are supported.");
+            }
+
+            RegistryKey? baseKey = null;
             try
             {
-                RegistryKey? root;
-                if (string.IsNullOrEmpty(hostname))
+                baseKey = isRemote
+                    ? RegistryKey.OpenRemoteBaseKey(regHive, hostname)
+                    : RegistryKey.OpenBaseKey(regHive, RegistryView.Default);
+
+                if (string.IsNullOrEmpty(subKeyPath))
                 {
-                    root = hive switch
-                    {
-                        "HKCU" => Registry.CurrentUser,
-                        "HKU" => Registry.Users,
-                        "HKCC" => Registry.CurrentConfig,
-                        "HKLM" => Registry.LocalMachine,
-                        _ => null
-                    };
-                }
-                else
-                {
-                    RegistryHive? regHive = hive switch
-                    {
-                        "HKCU" => RegistryHive.CurrentUser,
-                        "HKU" => RegistryHive.Users,
-                        "HKCC" => RegistryHive.CurrentConfig,
-                        "HKLM" => RegistryHive.LocalMachine,
-                        _ => null
-                    };
-                    if (regHive is null)
-                    {
-                        err = "Invalid hive selected.";
-                        return false;
-                    }
-                    remoteBaseKey = RegistryKey.OpenRemoteBaseKey(regHive.Value, hostname);
-                    root = remoteBaseKey;
+                    return (new WindowsRegistryKeyAdapter(baseKey, baseKey), string.Empty);
                 }
 
-                if (root is null)
+                RegistryKey? subKey = createIfMissing
+                    ? baseKey.CreateSubKey(subKeyPath)
+                    : baseKey.OpenSubKey(subKeyPath, writable);
+
+                if (subKey is null)
                 {
-                    err = "Invalid hive selected.";
-                    return false;
+                    baseKey.Dispose();
+                    return (null, $"Registry key '{fullKeyPath}' not found.");
                 }
 
-                rk = createIfMissing ? root.CreateSubKey(path) : root.OpenSubKey(path, writable);
-                if (rk is null)
-                {
-                    err = $"Registry key '{fullKeyPath}' not found.";
-                    return false;
-                }
-
-                err = string.Empty;
-                return true;
+                return (new WindowsRegistryKeyAdapter(baseKey, subKey), string.Empty);
             }
             catch (Exception e)
             {
-                remoteBaseKey?.Dispose();
-                remoteBaseKey = null;
-                rk = null;
-                err = e.Message;
-                return false;
+                baseKey?.Dispose();
+                return (null, e.Message);
             }
         }
 
@@ -507,7 +666,7 @@ namespace Agent
 
             if (kind == RegValueKind.Binary && rawValue is byte[] bytes)
             {
-                return PrintByteArray(bytes);
+                return BitConverter.ToString(bytes).Replace('-', ' ');
             }
 
             if (rawValue is string[] multiString)
@@ -516,25 +675,6 @@ namespace Agent
             }
 
             return rawValue.ToString() ?? string.Empty;
-        }
-
-        private static string PrintByteArray(byte[] bytes)
-        {
-            if (bytes.Length == 0)
-            {
-                return string.Empty;
-            }
-
-            var sb = new StringBuilder(bytes.Length * 3);
-            for (int i = 0; i < bytes.Length; ++i)
-            {
-                if (i > 0)
-                {
-                    sb.Append(' ');
-                }
-                sb.AppendFormat("{0:X2}", bytes[i]);
-            }
-            return sb.ToString();
         }
     }
 }

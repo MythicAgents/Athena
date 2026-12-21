@@ -238,7 +238,7 @@ namespace Agent.Tests.PluginTests
             Type? pluginType = regAsm.GetTypes().FirstOrDefault(t => !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
             Assert.IsNotNull(pluginType, "Failed to find reg plugin type.");
 
-            Func<string, string, string, string, bool, bool, (IRegistryKeyAdapter? Key, string Error)> opener =
+            RegistryKeyOpener opener =
                 (_, _, _, _, _, _) => (store, string.Empty);
 
             object? instance = Activator.CreateInstance(
@@ -377,6 +377,60 @@ namespace Agent.Tests.PluginTests
             await plugin.Execute(badActionJob);
             using JsonDocument badErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
             Assert.AreEqual("invalid_action", badErr.RootElement.GetProperty("code").GetString());
+
+            // Invalid base64 for binary returns structured error instead of writing 0 bytes
+            using var badBinJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "BadBin",
+                ["keyValue"] = "not-valid-base64!!!",
+                ["keyType"] = "binary",
+            }, taskId: "reg-5");
+            await plugin.Execute(badBinJob);
+            using JsonDocument badBinErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
+            Assert.AreEqual("reg_add_error", badBinErr.RootElement.GetProperty("code").GetString());
+            Assert.IsFalse(fakeStore.Values.ContainsKey("BadBin"));
+
+            // Hex DWORD and invalid DWORD handling
+            using var hexDwordJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "HexDword",
+                ["keyValue"] = "0x2A",
+                ["keyType"] = "dword",
+            }, taskId: "reg-6");
+            await plugin.Execute(hexDwordJob);
+            Assert.AreEqual(42, fakeStore.Values["HexDword"].Value);
+
+            using var badDwordJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "add",
+                ["keyPath"] = fullKeyPath,
+                ["keyName"] = "BadDword",
+                ["keyValue"] = "notanumber",
+                ["keyType"] = "dword",
+            }, taskId: "reg-7");
+            await plugin.Execute(badDwordJob);
+            using JsonDocument badDwordErr = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput()));
+            Assert.AreEqual("reg_add_error", badDwordErr.RootElement.GetProperty("code").GetString());
+            Assert.IsFalse(fakeStore.Values.ContainsKey("BadDword"));
+
+            // Path normalization trims whitespace and redundant backslashes
+            using var messyPathJob = MakeJob("reg", new Dictionary<string, string>
+            {
+                ["action"] = "query",
+                ["keyPath"] = @"  HKEY_CLASSES_ROOT\\CLSID\\  ",
+            }, taskId: "reg-8");
+            await plugin.Execute(messyPathJob);
+            TaskResponse? messyResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(messyResp);
+            using (JsonDocument messyDoc = JsonDocument.Parse(messyResp.user_output))
+            {
+                Assert.AreEqual("HKCR", messyDoc.RootElement.GetProperty("hive").GetString());
+                Assert.AreEqual("CLSID", messyDoc.RootElement.GetProperty("key").GetString());
+            }
         }
 
         [TestMethod]

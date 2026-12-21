@@ -13,9 +13,9 @@ _REG_VALUE_TYPES = [
     "expand_string",
 ]
 _DWORD_MIN = -(2**31)
-_DWORD_MAX = 2**31 - 1
+_DWORD_MAX = 2**32 - 1
 _QWORD_MIN = -(2**63)
-_QWORD_MAX = 2**63 - 1
+_QWORD_MAX = 2**64 - 1
 
 
 class RegAddArguments(TaskArguments):

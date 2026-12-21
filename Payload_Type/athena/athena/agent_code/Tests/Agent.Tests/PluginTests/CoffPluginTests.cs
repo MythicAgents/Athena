@@ -1,0 +1,258 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using Agent.Managers;
+using Agent.Utilities;
+
+namespace Agent.Tests.PluginTests
+{
+    [TestClass]
+    public sealed class CoffPluginTests
+    {
+        private static ServerJob MakeJob(object parameters, string taskId = "coff-1")
+        {
+            return new ServerJob(new ServerTask
+            {
+                id = taskId,
+                command = "coff",
+                parameters = JsonSerializer.Serialize(parameters),
+            });
+        }
+
+        /// <summary>
+        /// Builds a minimal x64 COFF object file exercising:
+        /// - Non-zero symbol value (helper_fn at .text+0x30)
+        /// - External IAT REL32 (__imp_BeaconOutput)
+        /// - Internal REL32 (.rdata) and REL32_4 (.bss with PointerToRawData == 0)
+        /// - Auxiliary symbol record with a poison string-table offset (must be skipped)
+        /// </summary>
+        private static byte[] BuildTestCoffX64()
+        {
+            const ushort MachineAmd64 = 0x8664;
+            const uint ScnText = 0x60000020;  // CODE | EXECUTE | READ
+            const uint ScnRdata = 0x40000040; // INITIALIZED_DATA | READ
+            const uint ScnBss = 0xC0000080;   // UNINITIALIZED_DATA | READ | WRITE
+            const ushort RelAmd64Rel32 = 0x0004;
+            const ushort RelAmd64Rel32_4 = 0x0008;
+
+            // .text:
+            // 0x00: 48 83 EC 28                sub rsp, 0x28
+            // 0x04: E8 00 00 00 00             call helper_fn          (reloc @ 0x05 -> sym 3, REL32)
+            // 0x09: 31 C9                      xor ecx, ecx
+            // 0x0B: 48 8D 15 00 00 00 00       lea rdx, [rip+msg]      (reloc @ 0x0E -> sym 1, REL32)
+            // 0x12: 41 B8 0C 00 00 00          mov r8d, 12
+            // 0x18: FF 15 00 00 00 00          call [rip+BeaconOutput] (reloc @ 0x1A -> sym 5, REL32)
+            // 0x1E: 48 83 C4 28                add rsp, 0x28
+            // 0x22: C3                         ret
+            // 0x23..0x2F: 90 * 13              nop padding
+            // 0x30: C7 05 00 00 00 00 78563412 mov dword ptr [rip+bss], 0x12345678 (reloc @ 0x32 -> sym 4, REL32_4)
+            // 0x3A: C3                         ret
+            byte[] text = new byte[0x3B];
+            byte[] goCode =
+            {
+                0x48, 0x83, 0xEC, 0x28,
+                0xE8, 0x00, 0x00, 0x00, 0x00,
+                0x31, 0xC9,
+                0x48, 0x8D, 0x15, 0x00, 0x00, 0x00, 0x00,
+                0x41, 0xB8, 0x0C, 0x00, 0x00, 0x00,
+                0xFF, 0x15, 0x00, 0x00, 0x00, 0x00,
+                0x48, 0x83, 0xC4, 0x28,
+                0xC3,
+            };
+            Buffer.BlockCopy(goCode, 0, text, 0, goCode.Length);
+            for (int i = goCode.Length; i < 0x30; i++)
+            {
+                text[i] = 0x90;
+            }
+            byte[] helperCode = { 0xC7, 0x05, 0x00, 0x00, 0x00, 0x00, 0x78, 0x56, 0x34, 0x12, 0xC3 };
+            Buffer.BlockCopy(helperCode, 0, text, 0x30, helperCode.Length);
+
+            byte[] rdata = Encoding.ASCII.GetBytes("COFF_TEST_OK\0");
+
+            // String table: 4-byte total size prefix followed by null-terminated strings
+            byte[] strHelper = Encoding.ASCII.GetBytes("helper_fn\0");
+            byte[] strBeaconOutput = Encoding.ASCII.GetBytes("__imp_BeaconOutput\0");
+            uint offHelper = 4;
+            uint offBeaconOutput = 4 + (uint)strHelper.Length;
+            uint stringTableSize = 4 + (uint)strHelper.Length + (uint)strBeaconOutput.Length;
+
+            // Layout offsets
+            const uint fileHeaderSize = 20;
+            const uint sectionHeaderSize = 40;
+            const uint numSections = 3;
+            const uint relocSize = 10;
+            const uint numRelocs = 4;
+            const uint numSymbols = 6;
+
+            uint textRawOffset = fileHeaderSize + numSections * sectionHeaderSize; // 140
+            uint rdataRawOffset = textRawOffset + (uint)text.Length;
+            uint relocsOffset = rdataRawOffset + (uint)rdata.Length;
+            uint symTableOffset = relocsOffset + numRelocs * relocSize;
+
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+
+            // IMAGE_FILE_HEADER (20 bytes)
+            bw.Write(MachineAmd64);
+            bw.Write((ushort)numSections);
+            bw.Write(0u); // TimeDateStamp
+            bw.Write(symTableOffset);
+            bw.Write(numSymbols);
+            bw.Write((ushort)0); // SizeOfOptionalHeader
+            bw.Write((ushort)0); // Characteristics
+
+            // Section 1: .text
+            WriteSectionHeader(bw, ".text", (uint)text.Length, textRawOffset, relocsOffset, (ushort)numRelocs, ScnText);
+            // Section 2: .rdata
+            WriteSectionHeader(bw, ".rdata", (uint)rdata.Length, rdataRawOffset, 0, 0, ScnRdata);
+            // Section 3: .bss (uninitialized: PointerToRawData == 0, SizeOfRawData == 16)
+            WriteSectionHeader(bw, ".bss", 16u, 0u, 0, 0, ScnBss);
+
+            // Raw section data
+            bw.Write(text);
+            bw.Write(rdata);
+
+            // Relocations for .text (4 * 10 bytes)
+            WriteReloc(bw, 0x05u, 3u, RelAmd64Rel32);   // call helper_fn
+            WriteReloc(bw, 0x0Eu, 1u, RelAmd64Rel32);   // lea rdx, [rip+.rdata]
+            WriteReloc(bw, 0x1Au, 5u, RelAmd64Rel32);   // call [rip+__imp_BeaconOutput]
+            WriteReloc(bw, 0x32u, 4u, RelAmd64Rel32_4); // mov dword ptr [rip+.bss], 0x12345678
+
+            // Symbol table (6 * 18 bytes)
+            WriteShortSymbol(bw, "go", 0u, 1, 0x20, 2, 0);
+            WriteShortSymbol(bw, ".rdata", 0u, 2, 0x00, 3, 1);
+            // Index 2: Auxiliary symbol with zeroed first 4 bytes and poison offset 0xDEADBEEF
+            bw.Write(0u);
+            bw.Write(0xDEADBEEFu);
+            bw.Write(new byte[10]);
+            WriteLongSymbol(bw, offHelper, 0x30u, 1, 0x20, 2, 0);
+            WriteShortSymbol(bw, ".bss", 0u, 3, 0x00, 3, 0);
+            WriteLongSymbol(bw, offBeaconOutput, 0u, 0, 0x00, 2, 0);
+
+            // String table
+            bw.Write(stringTableSize);
+            bw.Write(strHelper);
+            bw.Write(strBeaconOutput);
+
+            bw.Flush();
+            return ms.ToArray();
+        }
+
+        private static void WriteSectionHeader(BinaryWriter bw, string name, uint rawSize, uint rawPtr, uint relocPtr, ushort numRelocs, uint characteristics)
+        {
+            byte[] nameBytes = new byte[8];
+            Encoding.ASCII.GetBytes(name, 0, Math.Min(name.Length, 8), nameBytes, 0);
+            bw.Write(nameBytes);
+            bw.Write(0u); // PhysicalAddressVirtualSize
+            bw.Write(0u); // VirtualAddress
+            bw.Write(rawSize);
+            bw.Write(rawPtr);
+            bw.Write(relocPtr);
+            bw.Write(0u); // PointerToLinenumbers
+            bw.Write(numRelocs);
+            bw.Write((ushort)0); // NumberOfLinenumbers
+            bw.Write(characteristics);
+        }
+
+        private static void WriteReloc(BinaryWriter bw, uint va, uint symIndex, ushort type)
+        {
+            bw.Write(va);
+            bw.Write(symIndex);
+            bw.Write(type);
+        }
+
+        private static void WriteShortSymbol(BinaryWriter bw, string name, uint value, short sectionNumber, ushort type, byte storageClass, byte auxCount)
+        {
+            byte[] nameBytes = new byte[8];
+            Encoding.ASCII.GetBytes(name, 0, Math.Min(name.Length, 8), nameBytes, 0);
+            bw.Write(nameBytes);
+            bw.Write(value);
+            bw.Write(sectionNumber);
+            bw.Write(type);
+            bw.Write(storageClass);
+            bw.Write(auxCount);
+        }
+
+        private static void WriteLongSymbol(BinaryWriter bw, uint strOffset, uint value, short sectionNumber, ushort type, byte storageClass, byte auxCount)
+        {
+            bw.Write(0u);
+            bw.Write(strOffset);
+            bw.Write(value);
+            bw.Write(sectionNumber);
+            bw.Write(type);
+            bw.Write(storageClass);
+            bw.Write(auxCount);
+        }
+
+        [TestMethod]
+        public async Task CoffPlugin_ExecutesSyntheticX64CoffAndCapturesOutput()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !Environment.Is64BitProcess)
+            {
+                Assert.Inconclusive("x64 Windows required to execute x64 COFF test.");
+            }
+
+            // Arrange
+            var mm = new MessageManager(new TestLogger());
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("coff");
+            Assert.IsNotNull(plugin, "Failed to load coff plugin.");
+
+            byte[] coffBytes = BuildTestCoffX64();
+            using var job = MakeJob(new Dictionary<string, string>
+            {
+                ["asm"] = Convert.ToBase64String(coffBytes),
+                ["functionName"] = "go",
+                ["arguments"] = string.Empty,
+                ["timeout"] = "10",
+            }, taskId: "coff-ok-1");
+
+            // Act
+            await plugin.Execute(job);
+
+            // Assert
+            GetTasking? payload = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+            Assert.IsNotNull(payload?.responses);
+            Assert.AreEqual(1, payload.responses.Count);
+
+            TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(payload.responses[0]);
+            Assert.IsNotNull(resp);
+            Assert.IsTrue(resp.completed);
+            Assert.AreNotEqual("error", resp.status, $"Unexpected error: {resp.user_output}");
+
+            using JsonDocument doc = JsonDocument.Parse(resp.user_output);
+            Assert.IsTrue(doc.RootElement.GetProperty("success").GetBoolean());
+            Assert.AreEqual(0, doc.RootElement.GetProperty("exit_code").GetInt32());
+            StringAssert.Contains(doc.RootElement.GetProperty("output").GetString(), "COFF_TEST_OK");
+        }
+
+        [TestMethod]
+        public async Task CoffPlugin_RejectsTruncatedCoffCleanly()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !Environment.Is64BitProcess)
+            {
+                Assert.Inconclusive("x64 Windows required.");
+            }
+
+            // Arrange
+            var mm = new MessageManager(new TestLogger());
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("coff");
+            Assert.IsNotNull(plugin);
+
+            using var job = MakeJob(new Dictionary<string, string>
+            {
+                ["asm"] = Convert.ToBase64String(new byte[] { 0x64, 0x86, 0x01, 0x00 }),
+                ["functionName"] = "go",
+            }, taskId: "coff-bad-1");
+
+            // Act
+            await plugin.Execute(job);
+
+            // Assert
+            GetTasking? payload = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+            Assert.IsNotNull(payload?.responses);
+            TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(payload.responses[0]);
+            Assert.IsNotNull(resp);
+            Assert.AreEqual("error", resp.status);
+        }
+    }
+}

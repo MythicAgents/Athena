@@ -78,7 +78,7 @@ class DsConnectArguments(TaskArguments):
                 cli_name="server",
                 display_name="Server",
                 type=ParameterType.String,
-                description="(Optional) Domain controller hostname or IP to bind against",
+                description="(Optional) Domain controller hostname or IP (optionally host:port, e.g. dc01.corp.local:636 for LDAPS)",
                 default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
@@ -145,10 +145,14 @@ class DsConnectCommand(DirectSubcommandBase):
             remove_args = ("credential",)
         else:
             username = (taskData.args.get_arg("username") or "").strip()
+            password = taskData.args.get_arg("password") or ""
+            if bool(username) != bool(password):
+                raise ValueError("Both username and password must be specified when providing credentials.")
 
         target = server or domain or "current domain"
         if username:
-            identity = f"{domain}\\{username}" if domain else username
+            has_explicit_domain = "\\" in username or "@" in username
+            identity = f"{domain}\\{username}" if domain and not has_explicit_domain else username
             display = f"{target} as {identity}"
         else:
             display = f"{target} (current context)"

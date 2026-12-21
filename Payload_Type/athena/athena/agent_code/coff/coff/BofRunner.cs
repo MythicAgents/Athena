@@ -23,9 +23,7 @@ namespace Agent
         private delegate uint WfsoDelegate(IntPtr hThread, int timeout);
         private delegate IntPtr CtDelegate(IntPtr lpThreadAttributes, uint dwStackSize, IntPtr lpStartAddres, IntPtr param, uint dwCreationFlags, IntPtr lpThreadId);
         private delegate bool gecDelegate(IntPtr hThread, out int lpExitcode);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr hObject);
+        private delegate bool ChDelegate(IntPtr hObject);
 
         public BofRunner(Dictionary<string, string> parsed_args)
         {
@@ -63,10 +61,8 @@ namespace Agent
                 beacon_funcs = ms.ToArray();
             }
 
-            this.beacon_helper = new Coff(beacon_funcs, this.iat);
-            if (!this.beacon_helper.IsLoaded)
+            if (!Coff.TryLoad(beacon_funcs, this.iat, out this.beacon_helper, out error))
             {
-                error = this.beacon_helper.LastError ?? "Unable to load beacon helper object file.";
                 return false;
             }
 
@@ -133,10 +129,8 @@ namespace Agent
             }
 
             // create new coff
-            this.bof = new Coff(bofBytes, this.iat);
-            if (!this.bof.IsLoaded)
+            if (!Coff.TryLoad(bofBytes, this.iat, out this.bof, out error))
             {
-                error = this.bof.LastError ?? "Unable to load BOF object file.";
                 return false;
             }
 
@@ -236,7 +230,8 @@ namespace Agent
             {
                 if (hThread != IntPtr.Zero)
                 {
-                    CloseHandle(hThread);
+                    object[] chParams = { hThread };
+                    Generic.InvokeFunc<bool>(Resolver.GetFunc("ch"), typeof(ChDelegate), ref chParams);
                 }
 
                 // Clear the bof from memory
@@ -252,8 +247,8 @@ namespace Agent
                 - all of our input/output buffers
                 - our IAT table
             */
-            this.beacon_helper?.Clear();
-            this.bof?.Clear();
+            this.beacon_helper?.Dispose();
+            this.bof?.Dispose();
             this.iat?.Clear();
         }
 

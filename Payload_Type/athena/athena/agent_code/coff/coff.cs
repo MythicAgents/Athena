@@ -26,6 +26,22 @@ namespace Agent
 
     public class Plugin : IPlugin
     {
+        private static readonly List<string> K32Funcs = new()
+        {
+            "va",
+            "vf",
+            "gph",
+            "ha",
+            "hf",
+            "ll",
+            "gpa",
+            "ct",
+            "gect",
+            "wfso",
+            "vp",
+            "ch",
+        };
+
         public string Name => "coff";
         private IMessageManager messageManager { get; set; }
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
@@ -37,23 +53,8 @@ namespace Agent
             try
             {
                 Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-                List<string> k32funcs = new List<string>()
-                {
-                    "va",
-                    "vf",
-                    "gph",
-                    "ha",
-                    "zm",
-                    "hf",
-                    "ll",
-                    "gpa",
-                    "ct",
-                    "gect",
-                    "wfso",
-                    "vp",
-                };
 
-                if (!Resolver.TryResolveFuncs(k32funcs, "k32", out var err))
+                if (!Resolver.TryResolveFuncs(K32Funcs, "k32", out var err))
                 {
                     messageManager.WriteError(job.task.id, err, "resolve_error");
                     return;
@@ -72,7 +73,7 @@ namespace Agent
                     return;
                 }
 
-                BofRunnerOutput bro = br.RunBof(60);
+                BofRunnerOutput bro = await Task.Run(() => br.RunBof(0));
                 messageManager.WriteJson(
                     job.task.id,
                     new CoffOutput

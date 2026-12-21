@@ -127,7 +127,7 @@ class DsArguments(TaskArguments):
                 cli_name="server",
                 display_name="Server",
                 type=ParameterType.String,
-                description="(Optional) The server to bind against",
+                description="(Optional) The server to bind against (optionally host:port, e.g. dc01.corp.local:636 for LDAPS)",
                 default_value="",
                 parameter_group_info=[
                     ParameterGroupInfo(
@@ -182,6 +182,9 @@ class DsCommand(CommandBase):
         if action == "connect":
             target = (taskData.args.get_arg("server") or taskData.args.get_arg("domain") or "current domain").strip()
             username = (taskData.args.get_arg("username") or "").strip()
+            password = taskData.args.get_arg("password") or ""
+            if bool(username) != bool(password):
+                raise ValueError("Both username and password must be specified when providing credentials.")
             display = f"connect {target} as {username}" if username else f"connect {target}"
         elif action == "query":
             category = taskData.args.get_arg("objectcategory") or "*"

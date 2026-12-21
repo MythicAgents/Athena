@@ -1,9 +1,7 @@
 ﻿using Agent.Interfaces;
 using Agent.Models;
-using System.Collections;
 using System.DirectoryServices.Protocols;
 using System.Net;
-using System.Text;
 using System.Text.Json.Serialization;
 
 namespace Agent
@@ -42,11 +40,14 @@ namespace Agent
     internal interface ILdapSession : IDisposable
     {
         void Bind();
-        object Search(SearchRequest request);
+        IReadOnlyList<SearchResultEntry> Search(SearchRequest request);
     }
 
     internal sealed class LdapConnectionSession : ILdapSession
     {
+        private const int DefaultPageSize = 500;
+        private const int LdapsPort = 636;
+
         private readonly LdapConnection _connection;
 
         public LdapConnectionSession(LdapDirectoryIdentifier identifier, NetworkCredential? credential)
@@ -54,14 +55,60 @@ namespace Agent
             _connection = credential is null
                 ? new LdapConnection(identifier)
                 : new LdapConnection(identifier, credential);
+
+            _connection.SessionOptions.ReferralChasing = ReferralChasingOptions.None;
+
+            if (identifier.PortNumber == LdapsPort)
+            {
+                _connection.SessionOptions.SecureSocketLayer = true;
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                _connection.SessionOptions.Signing = true;
+                _connection.SessionOptions.Sealing = true;
+            }
         }
 
         public void Bind() => _connection.Bind();
 
-        public object Search(SearchRequest request)
+        public IReadOnlyList<SearchResultEntry> Search(SearchRequest request)
         {
-            SearchResponse response = (SearchResponse)_connection.SendRequest(request);
-            return response.Entries;
+            var results = new List<SearchResultEntry>();
+            var pageControl = new PageResultRequestControl(DefaultPageSize);
+            request.Controls.Add(pageControl);
+
+            try
+            {
+                while (true)
+                {
+                    if (_connection.SendRequest(request) is not SearchResponse response)
+                    {
+                        throw new InvalidOperationException("LDAP server returned an unexpected response type.");
+                    }
+
+                    foreach (SearchResultEntry entry in response.Entries)
+                    {
+                        results.Add(entry);
+                    }
+
+                    PageResultResponseControl? pageResponse = response.Controls
+                        .OfType<PageResultResponseControl>()
+                        .FirstOrDefault();
+
+                    if (pageResponse is null || pageResponse.Cookie.Length == 0)
+                    {
+                        break;
+                    }
+
+                    pageControl.Cookie = pageResponse.Cookie;
+                }
+            }
+            finally
+            {
+                request.Controls.Remove(pageControl);
+            }
+
+            return results;
         }
 
         public void Dispose() => _connection.Dispose();
@@ -84,26 +131,24 @@ namespace Agent
         };
 
         private readonly object _sessionLock = new();
+        private readonly IMessageManager _messageManager;
         private readonly Func<LdapDirectoryIdentifier, NetworkCredential?, ILdapSession> _sessionFactory;
-        private ILdapSession? ldapSession;
-        private string domain = string.Empty;
+        private ILdapSession? _ldapSession;
+        private string _domain = string.Empty;
 
         public string Name => "ds";
-        private IMessageManager messageManager { get; }
-        private ITokenManager? tokenManager { get; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
             : this(messageManager, (identifier, credential) => new LdapConnectionSession(identifier, credential))
         {
-            this.tokenManager = tokenManager;
         }
 
         internal Plugin(IMessageManager messageManager, Func<LdapDirectoryIdentifier, NetworkCredential?, ILdapSession> sessionFactory)
         {
             ArgumentNullException.ThrowIfNull(messageManager);
             ArgumentNullException.ThrowIfNull(sessionFactory);
-            this.messageManager = messageManager;
-            this._sessionFactory = sessionFactory;
+            _messageManager = messageManager;
+            _sessionFactory = sessionFactory;
         }
 
         public Task Execute(ServerJob job)
@@ -115,17 +160,17 @@ namespace Agent
             }
             catch (Exception e)
             {
-                messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
+                _messageManager.WriteError(job.task.id, $"Failed to parse arguments: {e.Message}", "invalid_arguments");
                 return Task.CompletedTask;
             }
 
-            if (args is null || string.IsNullOrEmpty(args.action))
+            if (args is null || string.IsNullOrWhiteSpace(args.action))
             {
-                messageManager.WriteError(job.task.id, "Invalid parameters specified.", "invalid_arguments");
+                _messageManager.WriteError(job.task.id, "Invalid parameters specified.", "invalid_arguments");
                 return Task.CompletedTask;
             }
 
-            switch (args.action.ToLowerInvariant())
+            switch (args.action.Trim().ToLowerInvariant())
             {
                 case "query":
                     Query(args, job.task.id);
@@ -136,11 +181,8 @@ namespace Agent
                 case "disconnect":
                     Disconnect(job.task.id);
                     break;
-                case "set":
-                    Set(job.task.id);
-                    break;
                 default:
-                    messageManager.WriteError(job.task.id, "No valid command specified", "invalid_action");
+                    _messageManager.WriteError(job.task.id, "No valid command specified", "invalid_action");
                     break;
             }
 
@@ -149,12 +191,15 @@ namespace Agent
 
         public void Dispose()
         {
+            ILdapSession? sessionToDispose;
             lock (_sessionLock)
             {
-                ldapSession?.Dispose();
-                ldapSession = null;
-                domain = string.Empty;
+                sessionToDispose = _ldapSession;
+                _ldapSession = null;
+                _domain = string.Empty;
             }
+
+            sessionToDispose?.Dispose();
         }
 
         internal static string GetBaseDN(string domain)
@@ -180,79 +225,95 @@ namespace Agent
             return parsed.Length == 0 ? null : parsed;
         }
 
-        internal static string ConstructLdapFilter(DsArgs args)
+        internal static bool TryConstructLdapFilter(DsArgs args, out string filter, out string? error)
         {
             string categoryFilter = string.Empty;
-            if (!string.IsNullOrWhiteSpace(args.objectcategory) &&
-                CategoryFilters.TryGetValue(args.objectcategory.Trim(), out string? mapped))
+            if (!string.IsNullOrWhiteSpace(args.objectcategory))
             {
+                string category = args.objectcategory.Trim();
+                if (!CategoryFilters.TryGetValue(category, out string? mapped))
+                {
+                    filter = string.Empty;
+                    error = $"Invalid object category '{category}'. Valid values: {string.Join(", ", CategoryFilters.Keys)}.";
+                    return false;
+                }
+
                 categoryFilter = mapped;
             }
 
-            string customFilter = args.ldapfilter?.Trim() ?? string.Empty;
+            string customFilter = NormalizeFilterClause(args.ldapfilter);
+            error = null;
+
             if (string.IsNullOrEmpty(customFilter))
             {
-                return string.IsNullOrEmpty(categoryFilter) ? DefaultFilter : categoryFilter;
+                filter = string.IsNullOrEmpty(categoryFilter) ? DefaultFilter : categoryFilter;
+                return true;
             }
 
-            return string.IsNullOrEmpty(categoryFilter) ? customFilter : $"(&{categoryFilter}{customFilter})";
+            filter = string.IsNullOrEmpty(categoryFilter) ? customFilter : $"(&{categoryFilter}{customFilter})";
+            return true;
         }
 
-        private void Set(string taskId)
+        private static string NormalizeFilterClause(string? rawFilter)
         {
-            messageManager.WriteError(taskId, "Not implemented yet!", "not_implemented");
+            if (string.IsNullOrWhiteSpace(rawFilter))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = rawFilter.Trim();
+            return trimmed.StartsWith('(') && trimmed.EndsWith(')') ? trimmed : $"({trimmed})";
         }
 
         private void Connect(DsArgs args, string taskId)
         {
             if (!TryGetDomain(args, out string resolvedDomain))
             {
-                messageManager.WriteError(taskId, "Failed to identify domain, please specify using the domain switch", "missing_domain");
+                _messageManager.WriteError(taskId, "Failed to identify domain, please specify using the domain switch", "missing_domain");
                 return;
             }
 
-            lock (_sessionLock)
+            if (!TryCreateCredential(args, resolvedDomain, out NetworkCredential? credential, out string? credError))
             {
-                ILdapSession? newSession = null;
-                try
-                {
-                    LdapDirectoryIdentifier directoryIdentifier = GetLdapDirectoryIdentifier(args, resolvedDomain);
-                    NetworkCredential? credential = CreateCredential(args, resolvedDomain);
-                    newSession = _sessionFactory(directoryIdentifier, credential);
-                    newSession.Bind();
+                _messageManager.WriteError(taskId, credError!, "invalid_arguments");
+                return;
+            }
 
-                    ldapSession?.Dispose();
-                    ldapSession = newSession;
-                    domain = resolvedDomain;
+            ILdapSession? newSession = null;
+            ILdapSession? previousSession = null;
+            try
+            {
+                LdapDirectoryIdentifier directoryIdentifier = GetLdapDirectoryIdentifier(args, resolvedDomain);
+                newSession = _sessionFactory(directoryIdentifier, credential);
+                newSession.Bind();
 
-                    messageManager.WriteJson(
-                        taskId,
-                        new DsActionOutput
-                        {
-                            Action = "connect",
-                            Domain = domain,
-                            Connected = true,
-                            Message = $"Successfully bound to LDAP at {domain}",
-                        },
-                        DsJsonContext.Default.DsActionOutput);
-                }
-                catch (Exception e)
+                lock (_sessionLock)
                 {
-                    newSession?.Dispose();
-                    messageManager.WriteError(taskId, e.Message, "ldap_bind_error");
+                    previousSession = _ldapSession;
+                    _ldapSession = newSession;
+                    _domain = resolvedDomain;
                 }
             }
+            catch (Exception e)
+            {
+                newSession?.Dispose();
+                _messageManager.WriteError(taskId, e.Message, "ldap_bind_error");
+                return;
+            }
+
+            SafeDispose(previousSession);
+            WriteActionOutput(taskId, "connect", resolvedDomain, connected: true, $"Successfully bound to LDAP at {resolvedDomain}");
         }
 
         private static bool TryGetDomain(DsArgs args, out string resolvedDomain)
         {
-            if (!string.IsNullOrEmpty(args.domain))
+            if (!string.IsNullOrWhiteSpace(args.domain))
             {
-                resolvedDomain = args.domain;
+                resolvedDomain = args.domain.Trim();
                 return true;
             }
 
-            resolvedDomain = ResolveDefaultDomain();
+            resolvedDomain = ResolveDefaultDomain().Trim();
             return !string.IsNullOrEmpty(resolvedDomain);
         }
 
@@ -271,152 +332,216 @@ namespace Agent
             return string.Empty;
         }
 
-        private static NetworkCredential? CreateCredential(DsArgs args, string targetDomain)
+        private static bool TryCreateCredential(DsArgs args, string targetDomain, out NetworkCredential? credential, out string? error)
         {
-            if (!string.IsNullOrEmpty(args.username) && !string.IsNullOrEmpty(args.password))
+            bool hasUsername = !string.IsNullOrWhiteSpace(args.username);
+            bool hasPassword = !string.IsNullOrEmpty(args.password);
+
+            if (hasUsername != hasPassword)
             {
-                return new NetworkCredential(args.username, args.password, targetDomain);
+                credential = null;
+                error = "Both username and password must be specified when providing credentials.";
+                return false;
             }
 
-            return null;
+            error = null;
+            if (!hasUsername)
+            {
+                credential = null;
+                return true;
+            }
+
+            string username = args.username!.Trim();
+            bool hasExplicitDomain = username.Contains('\\') || username.Contains('@');
+            credential = hasExplicitDomain
+                ? new NetworkCredential(username, args.password)
+                : new NetworkCredential(username, args.password, targetDomain);
+            return true;
         }
 
-        private static LdapDirectoryIdentifier GetLdapDirectoryIdentifier(DsArgs args, string targetDomain)
+        internal static LdapDirectoryIdentifier GetLdapDirectoryIdentifier(DsArgs args, string targetDomain)
         {
-            string target = string.IsNullOrEmpty(args.server) ? targetDomain : args.server;
+            string target = string.IsNullOrWhiteSpace(args.server) ? targetDomain : args.server.Trim();
+
+            if (TryParseHostPort(target, out string host, out int port))
+            {
+                return new LdapDirectoryIdentifier(host, port);
+            }
+
             return new LdapDirectoryIdentifier(target);
+        }
+
+        private static bool TryParseHostPort(string target, out string host, out int port)
+        {
+            host = string.Empty;
+            port = 0;
+
+            if (target.StartsWith('['))
+            {
+                int closingBracket = target.IndexOf(']');
+                if (closingBracket <= 1 || closingBracket + 2 >= target.Length || target[closingBracket + 1] != ':')
+                {
+                    return false;
+                }
+
+                if (!int.TryParse(target[(closingBracket + 2)..], out port) || port is < 1 or > 65535)
+                {
+                    return false;
+                }
+
+                host = target[1..closingBracket];
+                return true;
+            }
+
+            int colonIndex = target.LastIndexOf(':');
+            if (colonIndex <= 0 || target.IndexOf(':') != colonIndex)
+            {
+                return false;
+            }
+
+            if (!int.TryParse(target[(colonIndex + 1)..], out port) || port is < 1 or > 65535)
+            {
+                return false;
+            }
+
+            host = target[..colonIndex];
+            return true;
         }
 
         private void Disconnect(string taskId)
         {
+            ILdapSession? sessionToDispose;
+            string previousDomain;
             lock (_sessionLock)
             {
-                if (ldapSession is null)
-                {
-                    messageManager.WriteJson(
-                        taskId,
-                        new DsActionOutput
-                        {
-                            Action = "disconnect",
-                            Domain = string.Empty,
-                            Connected = false,
-                            Message = "No active LDAP connection.",
-                        },
-                        DsJsonContext.Default.DsActionOutput);
-                    return;
-                }
-
-                string previousDomain = domain;
-                ldapSession.Dispose();
-                ldapSession = null;
-                domain = string.Empty;
-                messageManager.WriteJson(
-                    taskId,
-                    new DsActionOutput
-                    {
-                        Action = "disconnect",
-                        Domain = previousDomain,
-                        Connected = false,
-                        Message = "Connection Disposed",
-                    },
-                    DsJsonContext.Default.DsActionOutput);
+                sessionToDispose = _ldapSession;
+                previousDomain = _domain;
+                _ldapSession = null;
+                _domain = string.Empty;
             }
+
+            if (sessionToDispose is null)
+            {
+                WriteActionOutput(taskId, "disconnect", string.Empty, connected: false, "No active LDAP connection.");
+                return;
+            }
+
+            sessionToDispose.Dispose();
+            WriteActionOutput(taskId, "disconnect", previousDomain, connected: false, "Connection Disposed");
         }
 
         private void Query(DsArgs args, string taskId)
         {
+            if (!TryConstructLdapFilter(args, out string ldapFilter, out string? filterError))
+            {
+                _messageManager.WriteError(taskId, filterError!, "invalid_arguments");
+                return;
+            }
+
+            ILdapSession? session;
+            string currentDomain;
             lock (_sessionLock)
             {
-                if (ldapSession is null)
-                {
-                    messageManager.WriteError(taskId, "No active LDAP connection, try running ds connect first.", "not_connected");
-                    return;
-                }
+                session = _ldapSession;
+                currentDomain = _domain;
+            }
 
-                string ldapFilter = ConstructLdapFilter(args);
-                string searchBase = string.IsNullOrEmpty(args.searchbase) ? GetBaseDN(domain) : args.searchbase;
-                string[]? properties = ParseProperties(args.properties);
+            if (session is null)
+            {
+                _messageManager.WriteError(taskId, "No active LDAP connection, try running ds connect first.", "not_connected");
+                return;
+            }
 
-                try
+            string searchBase = string.IsNullOrWhiteSpace(args.searchbase) ? GetBaseDN(currentDomain) : args.searchbase.Trim();
+            string[]? properties = ParseProperties(args.properties);
+
+            try
+            {
+                SearchRequest request = new(searchBase, ldapFilter, SearchScope.Subtree, properties)
                 {
-                    SearchRequest request = new(searchBase, ldapFilter, SearchScope.Subtree, properties)
-                    {
-                        TimeLimit = DefaultSearchTimeLimit,
-                    };
-                    object entries = ldapSession.Search(request);
-                    List<DsEntryOutput> output = ConvertSearchEntries(entries);
-                    messageManager.WriteJson(taskId, output, DsJsonContext.Default.ListDsEntryOutput);
-                }
-                catch (Exception e)
-                {
-                    messageManager.WriteError(taskId, e.Message, "ldap_query_error");
-                }
+                    TimeLimit = DefaultSearchTimeLimit,
+                };
+                IReadOnlyList<SearchResultEntry> entries = session.Search(request);
+                List<DsEntryOutput> output = ConvertSearchEntries(entries);
+                _messageManager.WriteJson(taskId, output, DsJsonContext.Default.ListDsEntryOutput);
+            }
+            catch (Exception e)
+            {
+                _messageManager.WriteError(taskId, e.Message, "ldap_query_error");
             }
         }
 
-        private static List<DsEntryOutput> ConvertSearchEntries(object entries)
+        private void WriteActionOutput(string taskId, string action, string targetDomain, bool connected, string message)
         {
-            if (entries is List<DsEntryOutput> typedList)
+            _messageManager.WriteJson(
+                taskId,
+                new DsActionOutput
+                {
+                    Action = action,
+                    Domain = targetDomain,
+                    Connected = connected,
+                    Message = message,
+                },
+                DsJsonContext.Default.DsActionOutput);
+        }
+
+        private static void SafeDispose(IDisposable? disposable)
+        {
+            try
             {
-                return typedList;
+                disposable?.Dispose();
             }
-
-            var output = new List<DsEntryOutput>();
-            if (entries is not IEnumerable enumerable)
+            catch
             {
-                return output;
+                // Ignore cleanup failures from an already-replaced session.
             }
+        }
 
-            foreach (object? item in enumerable)
+        private static List<DsEntryOutput> ConvertSearchEntries(IReadOnlyList<SearchResultEntry> entries)
+        {
+            var output = new List<DsEntryOutput>(entries.Count);
+            foreach (SearchResultEntry entry in entries)
             {
-                if (item is not SearchResultEntry entry)
-                {
-                    continue;
-                }
-
-                var attrMap = new Dictionary<string, List<string>>();
-                if (entry.Attributes is not null)
-                {
-                    foreach (object? rawName in entry.Attributes.AttributeNames)
-                    {
-                        if (rawName is not string attrName)
-                        {
-                            continue;
-                        }
-
-                        DirectoryAttribute? dirAttr = entry.Attributes[attrName];
-                        var encodedValues = new List<string>();
-                        if (dirAttr is not null)
-                        {
-                            foreach (object? rawVal in dirAttr)
-                            {
-                                encodedValues.Add(EncodeAttributeValue(rawVal));
-                            }
-                        }
-
-                        attrMap[attrName] = encodedValues;
-                    }
-                }
-
-                output.Add(new DsEntryOutput
-                {
-                    DistinguishedName = entry.DistinguishedName ?? string.Empty,
-                    Attributes = attrMap,
-                });
+                output.Add(ConvertEntry(entry));
             }
 
             return output;
         }
 
-        private static string EncodeAttributeValue(object? rawVal)
+        private static DsEntryOutput ConvertEntry(SearchResultEntry entry)
         {
-            return rawVal switch
+            var attrMap = new Dictionary<string, List<string>>();
+            if (entry.Attributes is not null)
             {
-                byte[] bytes => Convert.ToBase64String(bytes),
-                string str => Convert.ToBase64String(Encoding.UTF8.GetBytes(str)),
-                null => string.Empty,
-                _ => Convert.ToBase64String(Encoding.UTF8.GetBytes(rawVal.ToString() ?? string.Empty)),
+                foreach (string attrName in entry.Attributes.AttributeNames)
+                {
+                    DirectoryAttribute? dirAttr = entry.Attributes[attrName];
+                    attrMap[attrName] = EncodeAttributeValues(dirAttr);
+                }
+            }
+
+            return new DsEntryOutput
+            {
+                DistinguishedName = entry.DistinguishedName ?? string.Empty,
+                Attributes = attrMap,
             };
+        }
+
+        private static List<string> EncodeAttributeValues(DirectoryAttribute? dirAttr)
+        {
+            if (dirAttr is null || dirAttr.Count == 0)
+            {
+                return new List<string>();
+            }
+
+            object[] rawValues = dirAttr.GetValues(typeof(byte[]));
+            var encodedValues = new List<string>(rawValues.Length);
+            foreach (byte[] bytes in rawValues)
+            {
+                encodedValues.Add(Convert.ToBase64String(bytes));
+            }
+
+            return encodedValues;
         }
     }
 }

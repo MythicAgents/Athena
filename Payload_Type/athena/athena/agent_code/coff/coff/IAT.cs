@@ -20,9 +20,8 @@ namespace Agent
         private delegate bool VfDelegate(IntPtr pAddress, uint size, uint freeType);
         private delegate IntPtr LlDelegate(string lpFileName);
         private delegate IntPtr GPADelegate(IntPtr hModule, string lpProcName);
-        private delegate void ZMDelegate(IntPtr dest, int size);
-        private delegate bool CTDelegate(IntPtr pAddress, uint size, uint freeType);
 
+        internal IntPtr BaseAddress => this.iat_addr;
         public string? LastError { get; private set; }
         public bool IsInitialized => this.iat_addr != IntPtr.Zero;
 

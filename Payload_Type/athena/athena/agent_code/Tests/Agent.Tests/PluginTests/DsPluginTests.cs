@@ -16,7 +16,7 @@ namespace Agent.Tests.PluginTests
             public Exception? BindException { get; set; }
             public Exception? SearchException { get; set; }
             public List<SearchRequest> Requests { get; } = new();
-            public object SearchResult { get; set; } = Array.Empty<object>();
+            public IReadOnlyList<SearchResultEntry> SearchResult { get; set; } = Array.Empty<SearchResultEntry>();
 
             public void Bind()
             {
@@ -28,7 +28,7 @@ namespace Agent.Tests.PluginTests
                 Bound = true;
             }
 
-            public object Search(SearchRequest request)
+            public IReadOnlyList<SearchResultEntry> Search(SearchRequest request)
             {
                 Requests.Add(request);
                 if (SearchException is not null)
@@ -365,7 +365,7 @@ namespace Agent.Tests.PluginTests
                     ["objectSid"] = new[] { expectedSidBytes },
                 });
 
-            var session = new FakeLdapSession { SearchResult = realEntries };
+            var session = new FakeLdapSession { SearchResult = realEntries.Cast<SearchResultEntry>().ToList() };
             var (plugin, mm) = CreateMockedDsPlugin((_, _) => session);
 
             using var conn = MakeJob(new Dictionary<string, string>
@@ -408,6 +408,104 @@ namespace Agent.Tests.PluginTests
 
             string? sidB64 = attrs.GetProperty("objectsid")[0].GetString();
             CollectionAssert.AreEqual(expectedSidBytes, Convert.FromBase64String(sidB64!));
+        }
+
+        [TestMethod]
+        public async Task DsPlugin_Connect_RejectsPartialCredentialsAndParsesExplicitDomainFormatsAndPorts()
+        {
+            // Arrange
+            var created = new List<(LdapDirectoryIdentifier Id, NetworkCredential? Cred)>();
+            var (plugin, mm) = CreateMockedDsPlugin((id, cred) =>
+            {
+                created.Add((id, cred));
+                return new FakeLdapSession();
+            });
+
+            // 1. Username without password is rejected without creating a session
+            using var userOnly = MakeJob(new Dictionary<string, string>
+            {
+                ["action"] = "connect",
+                ["domain"] = "corp.local",
+                ["username"] = "alice",
+            }, taskId: "ds-partial-1");
+            await plugin.Execute(userOnly);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Both username and password");
+            }
+            Assert.AreEqual(0, created.Count);
+
+            // 2. Password without username is rejected without creating a session
+            using var passOnly = MakeJob(new Dictionary<string, string>
+            {
+                ["action"] = "connect",
+                ["domain"] = "corp.local",
+                ["password"] = "S3cret!",
+            }, taskId: "ds-partial-2");
+            await plugin.Execute(passOnly);
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Both username and password");
+            }
+            Assert.AreEqual(0, created.Count);
+
+            // 3. UPN username with host:port does not overwrite Domain on NetworkCredential and parses port
+            using var upnConn = MakeJob(new Dictionary<string, string>
+            {
+                ["action"] = "connect",
+                ["domain"] = "corp.local",
+                ["server"] = "dc01.corp.local:636",
+                ["username"] = "alice@other.local",
+                ["password"] = "S3cret!",
+            }, taskId: "ds-upn");
+            await plugin.Execute(upnConn);
+            Assert.AreEqual(1, created.Count);
+            CollectionAssert.AreEqual(new[] { "dc01.corp.local" }, created[0].Id.Servers);
+            Assert.AreEqual(636, created[0].Id.PortNumber);
+            Assert.IsNotNull(created[0].Cred);
+            Assert.AreEqual("alice@other.local", created[0].Cred!.UserName);
+            Assert.AreEqual(string.Empty, created[0].Cred!.Domain);
+        }
+
+        [TestMethod]
+        public async Task DsPlugin_Query_WrapsUnparenthesizedFilterAndRejectsUnknownCategory()
+        {
+            // Arrange
+            var session = new FakeLdapSession();
+            var (plugin, mm) = CreateMockedDsPlugin((_, _) => session);
+
+            using var conn = MakeJob(new Dictionary<string, string>
+            {
+                ["action"] = "connect",
+                ["domain"] = "corp.local",
+            }, taskId: "ds-c");
+            await plugin.Execute(conn);
+
+            // 1. Unparenthesized custom filter combined with category is wrapped
+            using var qUnwrapped = MakeJob(new Dictionary<string, string>
+            {
+                ["action"] = "query",
+                ["objectcategory"] = "user",
+                ["ldapfilter"] = "adminCount=1",
+            }, taskId: "ds-q-unwrap");
+            await plugin.Execute(qUnwrapped);
+
+            Assert.AreEqual(1, session.Requests.Count);
+            Assert.AreEqual("(&(samAccountType=805306368)(adminCount=1))", session.Requests[0].Filter);
+
+            // 2. Unknown objectcategory returns error instead of silently falling back to wildcard
+            using var qBadCat = MakeJob(new Dictionary<string, string>
+            {
+                ["action"] = "query",
+                ["objectcategory"] = "users",
+            }, taskId: "ds-q-badcat");
+            await plugin.Execute(qBadCat);
+
+            using (JsonDocument err = ParseError(JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput())))
+            {
+                StringAssert.Contains(err.RootElement.GetProperty("error").GetString(), "Invalid object category");
+            }
+            Assert.AreEqual(1, session.Requests.Count);
         }
     }
 }

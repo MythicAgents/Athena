@@ -159,14 +159,14 @@ class RegCommand(CommandBase):
                 Success=False,
                 Error="keyPath is required.",
             )
-        if action in {"add", "delete"} and not key_name:
+        if action == "delete" and not key_name:
             return PTTaskCreateTaskingMessageResponse(
                 TaskID=taskData.Task.ID,
                 Success=False,
                 Error=f"keyName is required for '{action}'.",
             )
 
-        target = f"{key_path}\\{key_name}" if key_name else key_path
+        target = f"{key_path}\\{key_name}" if key_name else (f"{key_path}\\(Default)" if action == "add" else key_path)
         display = f"{action} {target}" + (f" on {host_name}" if host_name else "")
 
         return PTTaskCreateTaskingMessageResponse(
