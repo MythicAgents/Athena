@@ -23,6 +23,25 @@ namespace Agent
         internal const uint IMAGE_SCN_MEM_READ = 0x40000000;
         internal const uint IMAGE_SCN_MEM_WRITE = 0x80000000;
 
+        internal const uint CREATE_SUSPENDED = 0x00000004;
+        internal const uint TOKEN_IMPERSONATE = 0x0004;
+        internal const int ERROR_NO_TOKEN = 1008;
+
+        [DllImport("kernel32.dll")]
+        internal static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern uint ResumeThread(IntPtr hThread);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool TerminateThread(IntPtr hThread, uint dwExitCode);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        internal static extern bool OpenThreadToken(IntPtr ThreadHandle, uint DesiredAccess, bool OpenAsSelf, out IntPtr TokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        internal static extern bool SetThreadToken(ref IntPtr Thread, IntPtr Token);
+
         public static void ZeroMemory(IntPtr dest, int size)
         {
             if (dest == IntPtr.Zero || size <= 0)

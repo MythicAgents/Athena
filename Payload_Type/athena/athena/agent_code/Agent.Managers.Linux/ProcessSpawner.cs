@@ -3,6 +3,8 @@ using Agent.Models;
 using Microsoft.Win32.SafeHandles;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text;
+using System.Threading;
 
 namespace Agent.Utilities
 {
@@ -22,7 +24,7 @@ namespace Agent.Utilities
         {
             ArgumentNullException.ThrowIfNull(opts);
 
-            string[] parts = Misc.SplitCommandLine(opts.commandline);
+            string[] parts = ParseCommandLine(opts.commandline);
             if (parts.Length == 0)
             {
                 logger?.Debug("Command line cannot be empty.");
@@ -74,24 +76,49 @@ namespace Agent.Utilities
                 };
             }
 
-            proc.Exited += (_, _) =>
+            int exitedHandled = 0;
+
+            void HandleProcessExit()
             {
-                if (captureOutput)
+                if (Interlocked.Exchange(ref exitedHandled, 1) != 0)
+                {
+                    return;
+                }
+
+                try
+                {
+                    if (captureOutput)
+                    {
+                        try
+                        {
+                            proc.WaitForExit();
+                            messageManager.WriteComplete(opts.task_id);
+                        }
+                        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+                        {
+                            messageManager.WriteComplete(opts.task_id);
+                        }
+                        catch (Exception ex)
+                        {
+                            messageManager.WriteNdJsonError(opts.task_id, ex.Message, "process_output_error", completed: true);
+                        }
+                    }
+
+                    this.processes.TryRemove(new KeyValuePair<string, Process>(opts.task_id, proc));
+                }
+                finally
                 {
                     try
                     {
-                        proc.WaitForExit();
-                        messageManager.WriteComplete(opts.task_id);
+                        proc.Dispose();
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
                     {
-                        messageManager.WriteNdJsonError(opts.task_id, ex.Message, "process_output_error", completed: true);
                     }
                 }
+            }
 
-                this.processes.TryRemove(new KeyValuePair<string, Process>(opts.task_id, proc));
-                proc.Dispose();
-            };
+            proc.Exited += (_, _) => HandleProcessExit();
 
             try
             {
@@ -115,6 +142,16 @@ namespace Agent.Utilities
                 }
 
                 proc.EnableRaisingEvents = true;
+                try
+                {
+                    if (Volatile.Read(ref exitedHandled) == 0 && proc.HasExited)
+                    {
+                        _ = Task.Run(HandleProcessExit);
+                    }
+                }
+                catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+                {
+                }
             }
             catch (Exception ex)
             {
@@ -125,6 +162,91 @@ namespace Agent.Utilities
             }
 
             return Task.FromResult(true);
+        }
+
+        internal static string[] ParseCommandLine(string commandLine)
+        {
+            if (string.IsNullOrWhiteSpace(commandLine))
+            {
+                return Array.Empty<string>();
+            }
+
+            var tokens = new List<string>();
+            var current = new StringBuilder();
+            bool inSingleQuote = false;
+            bool inDoubleQuote = false;
+            bool tokenStarted = false;
+
+            for (int i = 0; i < commandLine.Length; i++)
+            {
+                char c = commandLine[i];
+
+                if (inSingleQuote)
+                {
+                    if (c == '\'')
+                    {
+                        inSingleQuote = false;
+                    }
+                    else
+                    {
+                        current.Append(c);
+                    }
+                    continue;
+                }
+
+                if (inDoubleQuote)
+                {
+                    if (c == '"')
+                    {
+                        inDoubleQuote = false;
+                    }
+                    else if (c == '\\' && i + 1 < commandLine.Length && (commandLine[i + 1] == '"' || commandLine[i + 1] == '\\'))
+                    {
+                        current.Append(commandLine[++i]);
+                    }
+                    else
+                    {
+                        current.Append(c);
+                    }
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(c))
+                {
+                    if (tokenStarted)
+                    {
+                        tokens.Add(current.ToString());
+                        current.Clear();
+                        tokenStarted = false;
+                    }
+                    continue;
+                }
+
+                tokenStarted = true;
+                if (c == '\'')
+                {
+                    inSingleQuote = true;
+                }
+                else if (c == '"')
+                {
+                    inDoubleQuote = true;
+                }
+                else if (c == '\\' && i + 1 < commandLine.Length)
+                {
+                    current.Append(commandLine[++i]);
+                }
+                else
+                {
+                    current.Append(c);
+                }
+            }
+
+            if (tokenStarted)
+            {
+                tokens.Add(current.ToString());
+            }
+
+            return tokens.ToArray();
         }
 
         public bool TryGetHandle(string task_id, out SafeProcessHandle? handle)

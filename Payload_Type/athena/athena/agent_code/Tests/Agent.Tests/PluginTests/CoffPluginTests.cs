@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Agent.Managers;
 using Agent.Utilities;
+using Microsoft.Win32.SafeHandles;
 
 namespace Agent.Tests.PluginTests
 {
@@ -253,6 +255,201 @@ namespace Agent.Tests.PluginTests
             TaskResponse? resp = JsonSerializer.Deserialize<TaskResponse>(payload.responses[0]);
             Assert.IsNotNull(resp);
             Assert.AreEqual("error", resp.status);
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out SafeAccessTokenHandle tokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool DuplicateTokenEx(
+            SafeAccessTokenHandle hExistingToken,
+            uint dwDesiredAccess,
+            IntPtr lpTokenAttributes,
+            int impersonationLevel,
+            int tokenType,
+            out SafeAccessTokenHandle phNewToken);
+
+        private static byte[] BuildImpersonationCheckCoffX64()
+        {
+            const ushort MachineAmd64 = 0x8664;
+            const uint ScnText = 0x60000020;
+            const uint ScnRdata = 0x40000040;
+            const ushort RelAmd64Rel32 = 0x0004;
+
+            byte[] text =
+            {
+                0x48, 0x83, 0xEC, 0x38,                         // 0x00: sub rsp, 0x38
+                0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, // 0x04: mov qword ptr [rsp+0x20], 0
+                0x48, 0xC7, 0xC1, 0xFE, 0xFF, 0xFF, 0xFF,       // 0x0D: mov rcx, -2
+                0xBA, 0x08, 0x00, 0x00, 0x00,                   // 0x14: mov edx, 8 (TOKEN_QUERY)
+                0x41, 0xB8, 0x01, 0x00, 0x00, 0x00,             // 0x19: mov r8d, 1 (TRUE)
+                0x4C, 0x8D, 0x4C, 0x24, 0x20,                   // 0x1F: lea r9, [rsp+0x20]
+                0xFF, 0x15, 0x00, 0x00, 0x00, 0x00,             // 0x24: call [rip+__imp_ADVAPI32$OpenThreadToken]
+                0x85, 0xC0,                                     // 0x2A: test eax, eax
+                0x74, 0x22,                                     // 0x2C: jz not_imp (0x50)
+                0x48, 0x8B, 0x4C, 0x24, 0x20,                   // 0x2E: mov rcx, [rsp+0x20]
+                0xFF, 0x15, 0x00, 0x00, 0x00, 0x00,             // 0x33: call [rip+__imp_KERNEL32$CloseHandle]
+                0x31, 0xC9,                                     // 0x39: xor ecx, ecx
+                0x48, 0x8D, 0x15, 0x00, 0x00, 0x00, 0x00,       // 0x3B: lea rdx, [rip+msg_ok]
+                0x41, 0xB8, 0x0F, 0x00, 0x00, 0x00,             // 0x42: mov r8d, 15
+                0xFF, 0x15, 0x00, 0x00, 0x00, 0x00,             // 0x48: call [rip+__imp_BeaconOutput]
+                0xEB, 0x15,                                     // 0x4E: jmp done (0x65)
+                0x31, 0xC9,                                     // 0x50: xor ecx, ecx
+                0x48, 0x8D, 0x15, 0x00, 0x00, 0x00, 0x00,       // 0x52: lea rdx, [rip+msg_no]
+                0x41, 0xB8, 0x10, 0x00, 0x00, 0x00,             // 0x59: mov r8d, 16
+                0xFF, 0x15, 0x00, 0x00, 0x00, 0x00,             // 0x5F: call [rip+__imp_BeaconOutput]
+                0x48, 0x83, 0xC4, 0x38,                         // 0x65: add rsp, 0x38
+                0xC3,                                           // 0x69: ret
+            };
+
+            byte[] msgOk = Encoding.ASCII.GetBytes("IMPERSONATED_OK\0");
+            byte[] msgNo = Encoding.ASCII.GetBytes("NO_IMPERSONATION\0");
+            byte[] rdata = new byte[msgOk.Length + msgNo.Length];
+            Buffer.BlockCopy(msgOk, 0, rdata, 0, msgOk.Length);
+            Buffer.BlockCopy(msgNo, 0, rdata, msgOk.Length, msgNo.Length);
+
+            byte[] strOpenThreadToken = Encoding.ASCII.GetBytes("__imp_ADVAPI32$OpenThreadToken\0");
+            byte[] strCloseHandle = Encoding.ASCII.GetBytes("__imp_KERNEL32$CloseHandle\0");
+            byte[] strBeaconOutput = Encoding.ASCII.GetBytes("__imp_BeaconOutput\0");
+
+            uint offOpenThreadToken = 4;
+            uint offCloseHandle = offOpenThreadToken + (uint)strOpenThreadToken.Length;
+            uint offBeaconOutput = offCloseHandle + (uint)strCloseHandle.Length;
+            uint stringTableSize = offBeaconOutput + (uint)strBeaconOutput.Length;
+
+            const uint fileHeaderSize = 20;
+            const uint sectionHeaderSize = 40;
+            const uint numSections = 2;
+            const uint relocSize = 10;
+            const uint numRelocs = 6;
+            const uint numSymbols = 6;
+
+            uint textRawOffset = fileHeaderSize + numSections * sectionHeaderSize;
+            uint rdataRawOffset = textRawOffset + (uint)text.Length;
+            uint relocsOffset = rdataRawOffset + (uint)rdata.Length;
+            uint symTableOffset = relocsOffset + numRelocs * relocSize;
+
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+
+            bw.Write(MachineAmd64);
+            bw.Write((ushort)numSections);
+            bw.Write(0u);
+            bw.Write(symTableOffset);
+            bw.Write(numSymbols);
+            bw.Write((ushort)0);
+            bw.Write((ushort)0);
+
+            WriteSectionHeader(bw, ".text", (uint)text.Length, textRawOffset, relocsOffset, (ushort)numRelocs, ScnText);
+            WriteSectionHeader(bw, ".rdata", (uint)rdata.Length, rdataRawOffset, 0, 0, ScnRdata);
+
+            bw.Write(text);
+            bw.Write(rdata);
+
+            WriteReloc(bw, 0x26u, 2u, RelAmd64Rel32);
+            WriteReloc(bw, 0x35u, 3u, RelAmd64Rel32);
+            WriteReloc(bw, 0x3Eu, 1u, RelAmd64Rel32);
+            WriteReloc(bw, 0x4Au, 4u, RelAmd64Rel32);
+            WriteReloc(bw, 0x55u, 5u, RelAmd64Rel32);
+            WriteReloc(bw, 0x61u, 4u, RelAmd64Rel32);
+
+            WriteShortSymbol(bw, "go", 0u, 1, 0x20, 2, 0);
+            WriteShortSymbol(bw, ".rdata", 0u, 2, 0x00, 3, 0);
+            WriteLongSymbol(bw, offOpenThreadToken, 0u, 0, 0x00, 2, 0);
+            WriteLongSymbol(bw, offCloseHandle, 0u, 0, 0x00, 2, 0);
+            WriteLongSymbol(bw, offBeaconOutput, 0u, 0, 0x00, 2, 0);
+            WriteShortSymbol(bw, "msg_no", (uint)msgOk.Length, 2, 0x00, 3, 0);
+
+            bw.Write(stringTableSize);
+            bw.Write(strOpenThreadToken);
+            bw.Write(strCloseHandle);
+            bw.Write(strBeaconOutput);
+
+            bw.Flush();
+            return ms.ToArray();
+        }
+
+        [TestMethod]
+        public async Task CoffPlugin_PreservesThreadImpersonationTokenInBofThread()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !Environment.Is64BitProcess)
+            {
+                Assert.Inconclusive("x64 Windows required to execute x64 COFF impersonation test.");
+            }
+
+            const uint TokenDuplicate = 0x0002;
+            const uint TokenQuery = 0x0008;
+            const uint TokenAllDesiredAccess = 0x02000000; // MAXIMUM_ALLOWED
+            const int SecurityImpersonation = 2;
+            const int TokenImpersonation = 2;
+
+            var mm = new MessageManager(new TestLogger());
+            IPlugin? plugin = new PluginLoader(mm).LoadPluginFromDisk("coff");
+            Assert.IsNotNull(plugin, "Failed to load coff plugin.");
+
+            string coffB64 = Convert.ToBase64String(BuildImpersonationCheckCoffX64());
+
+            // Run without impersonation
+            using (var job = MakeJob(new Dictionary<string, string>
+            {
+                ["asm"] = coffB64,
+                ["functionName"] = "go",
+                ["arguments"] = string.Empty,
+                ["timeout"] = "10",
+            }, taskId: "coff-no-imp"))
+            {
+                await plugin.Execute(job);
+            }
+
+            GetTasking? noImpPayload = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+            Assert.IsNotNull(noImpPayload?.responses);
+            Assert.AreEqual(1, noImpPayload.responses.Count);
+            TaskResponse? noImpResp = JsonSerializer.Deserialize<TaskResponse>(noImpPayload.responses[0]);
+            Assert.IsNotNull(noImpResp);
+            Assert.AreNotEqual("error", noImpResp.status, $"Unexpected error: {noImpResp.user_output}");
+            using (JsonDocument doc = JsonDocument.Parse(noImpResp.user_output))
+            {
+                Assert.AreEqual(0, doc.RootElement.GetProperty("exit_code").GetInt32());
+                StringAssert.Contains(doc.RootElement.GetProperty("output").GetString(), "NO_IMPERSONATION");
+            }
+
+            // Duplicate current process token as an impersonation token and run impersonated
+            Assert.IsTrue(
+                OpenProcessToken(GetCurrentProcess(), TokenDuplicate | TokenQuery, out SafeAccessTokenHandle procToken),
+                $"OpenProcessToken failed: {Marshal.GetLastWin32Error()}");
+            using (procToken)
+            {
+                Assert.IsTrue(
+                    DuplicateTokenEx(procToken, TokenAllDesiredAccess, IntPtr.Zero, SecurityImpersonation, TokenImpersonation, out SafeAccessTokenHandle impToken),
+                    $"DuplicateTokenEx failed: {Marshal.GetLastWin32Error()}");
+                using (impToken)
+                {
+                    using var impJob = MakeJob(new Dictionary<string, string>
+                    {
+                        ["asm"] = coffB64,
+                        ["functionName"] = "go",
+                        ["arguments"] = string.Empty,
+                        ["timeout"] = "10",
+                    }, taskId: "coff-imp");
+
+                    await WindowsIdentity.RunImpersonatedAsync(impToken, () => plugin.Execute(impJob));
+                }
+            }
+
+            GetTasking? impPayload = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+            Assert.IsNotNull(impPayload?.responses);
+            Assert.AreEqual(1, impPayload.responses.Count);
+            TaskResponse? impResp = JsonSerializer.Deserialize<TaskResponse>(impPayload.responses[0]);
+            Assert.IsNotNull(impResp);
+            Assert.AreNotEqual("error", impResp.status, $"Unexpected error: {impResp.user_output}");
+            using (JsonDocument doc = JsonDocument.Parse(impResp.user_output))
+            {
+                Assert.AreEqual(0, doc.RootElement.GetProperty("exit_code").GetInt32());
+                StringAssert.Contains(doc.RootElement.GetProperty("output").GetString(), "IMPERSONATED_OK");
+            }
         }
     }
 }

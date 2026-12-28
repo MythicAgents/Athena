@@ -244,5 +244,32 @@ namespace Agent.Tests.AgentTests
             StringAssert.Contains(GetStreamedText(messageManager), "hello from linux spawner");
             Assert.IsFalse(spawner.TryGetHandle("lin-output", out _));
         }
+
+        [TestMethod]
+        public void LinuxSpawner_ParseCommandLine_StripsOuterQuotesAndPreservesNestedQuotesAndEscapes()
+        {
+            CollectionAssert.AreEqual(Array.Empty<string>(), LinuxProcessSpawner.ParseCommandLine(string.Empty));
+            CollectionAssert.AreEqual(Array.Empty<string>(), LinuxProcessSpawner.ParseCommandLine("   \t  "));
+
+            CollectionAssert.AreEqual(
+                new[] { "/bin/sh", "-c", "echo 'hello from linux spawner'" },
+                LinuxProcessSpawner.ParseCommandLine("/bin/sh -c \"echo 'hello from linux spawner'\""));
+
+            CollectionAssert.AreEqual(
+                new[] { "/bin/sh", "-c", "echo \"hello world\"" },
+                LinuxProcessSpawner.ParseCommandLine("/bin/sh -c 'echo \"hello world\"'"));
+
+            CollectionAssert.AreEqual(
+                new[] { "/Applications/My App/bin", "--flag", "value with spaces" },
+                LinuxProcessSpawner.ParseCommandLine("\"/Applications/My App/bin\" --flag \"value with spaces\""));
+
+            CollectionAssert.AreEqual(
+                new[] { "echo", "a\"b\\c", "" },
+                LinuxProcessSpawner.ParseCommandLine("echo \"a\\\"b\\\\c\" \"\""));
+
+            CollectionAssert.AreEqual(
+                new[] { "ls", "/tmp/my dir", "" },
+                LinuxProcessSpawner.ParseCommandLine("ls /tmp/my\\ dir ''"));
+        }
     }
 }

@@ -42,14 +42,16 @@ namespace Agent
         {
             if (OperatingSystem.IsWindows())
             {
-                // Windows
                 return "cmd.exe";
             }
-            else
+
+            string? envShell = Environment.GetEnvironmentVariable("SHELL");
+            if (!string.IsNullOrWhiteSpace(envShell))
             {
-                // Linux or macOS
-                return Environment.GetEnvironmentVariable("SHELL") ?? "/bin/bash"; // You may need to adjust this based on the specific distribution or configuration.
+                return envShell;
             }
+
+            return OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash";
         }
 
         public void Interact(InteractMessage message)
