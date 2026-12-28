@@ -1,1 +1,1 @@
-FROM ghcr.io/mythicagents/athena:dev-45bbffb
+FROM ghcr.io/mythicagents/athena:4.0-b1779ae
