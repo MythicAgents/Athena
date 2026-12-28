@@ -168,7 +168,18 @@ jobs:
           AGENT_IMAGE_NAME: ${{ needs.prepare.outputs.agent_image_name }}
           IMAGE_TAG: ${{ needs.prepare.outputs.image_tag }}
         run: |
-          docker buildx imagetools inspect "${REGISTRY}/${AGENT_IMAGE_NAME}:${IMAGE_TAG}"
+          IMAGE_REF="${REGISTRY}/${AGENT_IMAGE_NAME}:${IMAGE_TAG}"
+          for attempt in 1 2 3 4 5; do
+            if docker buildx imagetools inspect "${IMAGE_REF}"; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 5 ]; then
+              echo "Manifest not yet visible for ${IMAGE_REF} (attempt ${attempt}/5); retrying in 5s..."
+              sleep 5
+            fi
+          done
+          echo "Manifest still not found for ${IMAGE_REF} after 5 attempts." >&2
+          exit 1
 
   update_files:
     needs:
