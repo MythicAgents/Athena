@@ -1,1 +1,1 @@
-FROM ghcr.io/mythicagents/athena:structured-output-37544c1
+FROM ghcr.io/mythicagents/athena:dev-45bbffb
