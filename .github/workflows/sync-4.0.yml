@@ -1,4 +1,4 @@
-name: Sync dev into 4.0
+name: Sync dev into Mythic-v4.0.0
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: sync-4.0
+  group: sync-Mythic-v4.0.0
   cancel-in-progress: false
 
 jobs:
@@ -16,13 +16,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout 4.0 branch
+      - name: Checkout Mythic-v4.0.0 branch
         uses: actions/checkout@v4
         with:
-          ref: "4.0"
+          ref: "Mythic-v4.0.0"
           fetch-depth: 0
 
-      - name: Merge origin/dev into 4.0
+      - name: Merge origin/dev into Mythic-v4.0.0
         run: |
           set -euo pipefail
 
@@ -32,7 +32,7 @@ jobs:
           git fetch origin dev
 
           if git merge-base --is-ancestor origin/dev HEAD; then
-            echo "4.0 is already up to date with origin/dev."
+            echo "Mythic-v4.0.0 is already up to date with origin/dev."
             exit 0
           fi
 
@@ -59,9 +59,9 @@ jobs:
           CONFLICTS="$(git diff --name-only --diff-filter=U)"
           if [ -n "${CONFLICTS}" ]; then
             {
-              echo "### Sync \`dev\` → \`4.0\` failed due to merge conflicts"
+              echo "### Sync \`dev\` → \`Mythic-v4.0.0\` failed due to merge conflicts"
               echo ""
-              echo "Branch-owned files (\`Dockerfile\`, \`config.json\`, and \`requirements.txt\` files) were preserved from \`4.0\`, but the following files have unresolved conflicts:"
+              echo "Branch-owned files (\`Dockerfile\`, \`config.json\`, and \`requirements.txt\` files) were preserved from \`Mythic-v4.0.0\`, but the following files have unresolved conflicts:"
               echo ""
               while IFS= read -r file; do
                 echo "- \`${file}\`"
@@ -69,20 +69,20 @@ jobs:
               echo ""
               echo "To resolve manually:"
               echo "\`\`\`bash"
-              echo "git fetch origin dev 4.0"
-              echo "git checkout 4.0"
+              echo "git fetch origin dev Mythic-v4.0.0"
+              echo "git checkout Mythic-v4.0.0"
               echo "git merge --no-ff origin/dev"
-              echo "# keep 4.0 versions of branch-owned files if conflicted:"
+              echo "# keep Mythic-v4.0.0 versions of branch-owned files if conflicted:"
               echo "git checkout HEAD -- ${BRANCH_OWNED[*]}"
               echo "# resolve remaining conflicts, then commit and push"
-              echo "git push origin 4.0"
+              echo "git push origin Mythic-v4.0.0"
               echo "\`\`\`"
             } >> "${GITHUB_STEP_SUMMARY}"
-            echo "::error::Unresolved merge conflicts while syncing origin/dev into 4.0."
+            echo "::error::Unresolved merge conflicts while syncing origin/dev into Mythic-v4.0.0."
             git merge --abort
             exit 1
           fi
 
           SHORT_SHA="$(git rev-parse --short origin/dev)"
-          git commit -m "Sync dev into 4.0 (${SHORT_SHA})"
-          git push origin HEAD:refs/heads/4.0
+          git commit -m "Sync dev into Mythic-v4.0.0 (${SHORT_SHA})"
+          git push origin HEAD:refs/heads/Mythic-v4.0.0
