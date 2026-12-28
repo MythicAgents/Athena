@@ -1,3 +1,4 @@
+using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
@@ -11,6 +12,8 @@ namespace folder_triage
         private const string PrivateKeyMarker = "PRIVATE KEY";
         private const string BasicConstraintsOid = "2.5.29.19";
         private const string SubjectAltNameOid = "2.5.29.17";
+        private const string Pkcs5PbeOidPrefix = "1.2.840.113549.1.5.";
+        private const string Pkcs12PbeOidPrefix = "1.2.840.113549.1.12.1.";
 
         private static readonly Regex CertBlockRegex = new(
             @"-----BEGIN (?:TRUSTED |X509 )?CERTIFICATE-----[\s\S]+?-----END (?:TRUSTED |X509 )?CERTIFICATE-----",
@@ -45,7 +48,7 @@ namespace folder_triage
             string? pemText = TryReadPemContent(fileInfo);
             using X509Certificate2? cert = pemText is not null
                 ? InspectPem(pemText, displayName, reasons, out noPasswordRequired)
-                : InspectBinary(fileInfo.FullName, displayName, reasons, out noPasswordRequired);
+                : InspectBinary(fileInfo, displayName, reasons, out noPasswordRequired);
 
             if (cert is not null && cert.HasPrivateKey)
             {
@@ -287,15 +290,17 @@ namespace folder_triage
         }
 
         private X509Certificate2? InspectBinary(
-            string certPath,
+            FileInfo fileInfo,
             string displayName,
             List<string> reasons,
             out bool noPasswordRequired)
         {
             noPasswordRequired = false;
+            string certPath = fileInfo.FullName;
             X509ContentType? contentType = TryGetContentType(certPath);
             if (contentType is null || contentType == X509ContentType.Unknown)
             {
+                InspectBinaryPkcs8(fileInfo, displayName, reasons);
                 return null;
             }
 
@@ -305,6 +310,118 @@ namespace folder_triage
             }
 
             return TryLoadPublicCert(certPath);
+        }
+
+        private void InspectBinaryPkcs8(FileInfo fileInfo, string displayName, List<string> reasons)
+        {
+            byte[]? bytes = TryReadBinaryBytes(fileInfo);
+            if (bytes is null)
+            {
+                return;
+            }
+
+            if (TryImportUnencryptedPkcs8(bytes))
+            {
+                reasons.Add("HasPrivateKey");
+                reasons.Add("NoPasswordRequired");
+                return;
+            }
+
+            if (IsEncryptedPkcs8Der(bytes))
+            {
+                reasons.Add("HasPrivateKey");
+                TryCrackEncryptedPkcs8(bytes, displayName, reasons);
+            }
+        }
+
+        private void TryCrackEncryptedPkcs8(byte[] bytes, string displayName, List<string> reasons)
+        {
+            foreach (string password in BuildPasswordCandidates(displayName))
+            {
+                if (TryImportEncryptedPkcs8(bytes, password))
+                {
+                    reasons.Add(password.Length == 0 ? "PasswordBlank" : $"PasswordCracked: {password}");
+                    return;
+                }
+            }
+
+            reasons.Add("HasPassword");
+            reasons.Add("LookNearbyFor.txtFiles");
+        }
+
+        private static byte[]? TryReadBinaryBytes(FileInfo fileInfo)
+        {
+            if (!fileInfo.Exists || fileInfo.Length == 0 || fileInfo.Length > MaxPemInspectBytes)
+            {
+                return null;
+            }
+
+            try
+            {
+                using FileStream stream = File.Open(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var ms = new MemoryStream((int)fileInfo.Length);
+                stream.CopyTo(ms);
+                return ms.ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        private static bool TryImportUnencryptedPkcs8(byte[] bytes)
+        {
+            return TryCryptoImport(() => { using var rsa = RSA.Create(); rsa.ImportPkcs8PrivateKey(bytes, out _); })
+                || TryCryptoImport(() => { using var ecdsa = ECDsa.Create(); ecdsa.ImportPkcs8PrivateKey(bytes, out _); })
+                || TryCryptoImport(() => { using var dsa = DSA.Create(); dsa.ImportPkcs8PrivateKey(bytes, out _); });
+        }
+
+        private static bool TryImportEncryptedPkcs8(byte[] bytes, string password)
+        {
+            return TryCryptoImport(() => { using var rsa = RSA.Create(); rsa.ImportEncryptedPkcs8PrivateKey(password, bytes, out _); })
+                || TryCryptoImport(() => { using var ecdsa = ECDsa.Create(); ecdsa.ImportEncryptedPkcs8PrivateKey(password, bytes, out _); })
+                || TryCryptoImport(() => { using var dsa = DSA.Create(); dsa.ImportEncryptedPkcs8PrivateKey(password, bytes, out _); });
+        }
+
+        private static bool TryCryptoImport(Action import)
+        {
+            try
+            {
+                import();
+                return true;
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
+
+        private static bool IsEncryptedPkcs8Der(byte[] bytes)
+        {
+            try
+            {
+                var reader = new AsnReader(bytes, AsnEncodingRules.DER);
+                AsnReader outer = reader.ReadSequence();
+                if (reader.HasData)
+                {
+                    return false;
+                }
+
+                AsnReader algId = outer.ReadSequence();
+                string oid = algId.ReadObjectIdentifier();
+                if (!oid.StartsWith(Pkcs5PbeOidPrefix, StringComparison.Ordinal)
+                    && !oid.StartsWith(Pkcs12PbeOidPrefix, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                ReadOnlyMemory<byte> encryptedData = outer.ReadOctetString();
+                return !encryptedData.IsEmpty && !outer.HasData;
+            }
+            catch (AsnContentException)
+            {
+                return false;
+            }
         }
 
         private static X509ContentType? TryGetContentType(string certPath)
