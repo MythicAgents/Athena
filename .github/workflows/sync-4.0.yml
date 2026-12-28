@@ -1,0 +1,88 @@
+name: Sync dev into 4.0
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: sync-4.0
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout 4.0 branch
+        uses: actions/checkout@v4
+        with:
+          ref: 4.0
+          fetch-depth: 0
+
+      - name: Merge origin/dev into 4.0
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin dev
+
+          if git merge-base --is-ancestor origin/dev HEAD; then
+            echo "4.0 is already up to date with origin/dev."
+            exit 0
+          fi
+
+          BRANCH_OWNED=(
+            "Payload_Type/athena/Dockerfile"
+            "config.json"
+            "Payload_Type/athena/requirements.txt"
+            "Payload_Type/athena/.docker/requirements.txt"
+          )
+
+          set +e
+          git merge --no-commit --no-ff origin/dev
+          MERGE_STATUS=$?
+          set -e
+
+          if [ "${MERGE_STATUS}" -ne 0 ] && [ ! -f .git/MERGE_HEAD ]; then
+            echo "::error::git merge failed before creating a merge state (exit ${MERGE_STATUS})."
+            exit "${MERGE_STATUS}"
+          fi
+
+          git checkout HEAD -- "${BRANCH_OWNED[@]}"
+          git add -- "${BRANCH_OWNED[@]}"
+
+          CONFLICTS="$(git diff --name-only --diff-filter=U)"
+          if [ -n "${CONFLICTS}" ]; then
+            {
+              echo "### Sync \`dev\` → \`4.0\` failed due to merge conflicts"
+              echo ""
+              echo "Branch-owned files (\`Dockerfile\`, \`config.json\`, and \`requirements.txt\` files) were preserved from \`4.0\`, but the following files have unresolved conflicts:"
+              echo ""
+              while IFS= read -r file; do
+                echo "- \`${file}\`"
+              done <<< "${CONFLICTS}"
+              echo ""
+              echo "To resolve manually:"
+              echo "\`\`\`bash"
+              echo "git fetch origin dev 4.0"
+              echo "git checkout 4.0"
+              echo "git merge --no-ff origin/dev"
+              echo "# keep 4.0 versions of branch-owned files if conflicted:"
+              echo "git checkout HEAD -- ${BRANCH_OWNED[*]}"
+              echo "# resolve remaining conflicts, then commit and push"
+              echo "git push origin 4.0"
+              echo "\`\`\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::Unresolved merge conflicts while syncing origin/dev into 4.0."
+            git merge --abort
+            exit 1
+          fi
+
+          SHORT_SHA="$(git rev-parse --short origin/dev)"
+          git commit -m "Sync dev into 4.0 (${SHORT_SHA})"
+          git push origin HEAD:refs/heads/4.0
