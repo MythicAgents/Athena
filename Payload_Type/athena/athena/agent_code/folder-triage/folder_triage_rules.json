@@ -24,13 +24,28 @@
         "\\.tiff",
         "\\.webp",
         "\\.xcf",
+        "\\.avi",
+        "\\.mkv",
+        "\\.mov",
+        "\\.mp3",
+        "\\.mp4",
+        "\\.wav",
+        "\\.webm",
         "\\.ttf",
         "\\.otf",
+        "\\.eot",
+        "\\.woff",
+        "\\.woff2",
         "\\.lock",
         "\\.css",
         "\\.less",
+        "\\.sass",
+        "\\.scss",
+        "\\.map",
         "\\.admx",
         "\\.adml",
+        "\\.mui",
+        "\\.nls",
         "\\.xsd",
         "\\.nse",
         "\\.xsl"
@@ -60,7 +75,14 @@
         "secret",
         "credential",
         "thycotic",
-        "cyberark"
+        "cyberark",
+        "delinea",
+        "beyondtrust",
+        "bitwarden",
+        "1password",
+        "keepass",
+        "bitlocker",
+        "recovery"
       ],
       "Triage": "Green"
     },
@@ -155,6 +177,7 @@
         "\\.toml",
         "\\.xml",
         "\\.json",
+        "\\.jsonc",
         "\\.config",
         "\\.ini",
         "\\.inf",
@@ -195,7 +218,58 @@
         "KeepGppPasswords",
         "KeepWifiProfileCreds",
         "KeepUriDbConnStrings",
-        "KeepSaasAndAiTokensInCode"
+        "KeepSaasAndAiTokensInCode",
+        "KeepJwtTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayRestClientByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.http",
+        "\\.rest"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode",
+        "KeepJwtTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayMarkdownByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.md",
+        "\\.markdown"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepSlackTokensInCode",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepSaasAndAiTokensInCode",
+        "KeepUriDbConnStrings",
+        "KeepJwtTokensInCode",
+        "KeepGppPasswords"
       ]
     },
     {
@@ -241,13 +315,14 @@
         "\\.js",
         "\\.cjs",
         "\\.mjs",
-        "\\.cs",
+        "\\.coffee",
         "\\.ts",
         "\\.tsx",
         "\\.ls",
         "\\.es6",
         "\\.es",
         "\\.jsx",
+        "\\.svelte",
         "\\.vue"
       ],
       "Triage": "Green",
@@ -273,7 +348,8 @@
       "MatchLocation": "FileExtension",
       "WordListType": "Exact",
       "WordList": [
-        "\\.pl"
+        "\\.pl",
+        "\\.pm"
       ],
       "Triage": "Green",
       "RelayTargets": [
@@ -361,7 +437,8 @@
         "KeepUriDbConnStrings",
         "KeepSaasAndAiTokensInCode",
         "KeepGppPasswords",
-        "KeepWifiProfileCreds"
+        "KeepWifiProfileCreds",
+        "KeepJwtTokensInCode"
       ]
     },
     {
@@ -392,7 +469,8 @@
         "KeepUriDbConnStrings",
         "KeepSaasAndAiTokensInCode",
         "KeepGppPasswords",
-        "KeepWifiProfileCreds"
+        "KeepWifiProfileCreds",
+        "KeepJwtTokensInCode"
       ]
     },
     {
@@ -476,13 +554,16 @@
         "\\.extra",
         "\\.npmrc",
         "\\.env",
+        "\\.envrc",
         "\\.bashrc",
         "\\.profile",
+        "\\.gitconfig",
         "\\.zshrc",
         "\\.bash_history",
         "\\.zsh_history",
         "\\.sh_history",
         "\\.irb_history",
+        "\\.fish",
         "\\.sh",
         "\\.pypirc",
         "\\.zhistory",
@@ -503,7 +584,9 @@
         "KeepCSharpDbConnStringsRed",
         "KeepS3UriPrefixInCode",
         "KeepUriDbConnStrings",
-        "KeepSaasAndAiTokensInCode"
+        "KeepSaasAndAiTokensInCode",
+        "KeepCmdCredentials",
+        "KeepJwtTokensInCode"
       ]
     },
     {
@@ -555,7 +638,8 @@
         "\\.pkcs12",
         "\\.key",
         "\\.crt",
-        "\\.cer"
+        "\\.cer",
+        "\\.p8"
       ],
       "Triage": "Red"
     },
@@ -588,6 +672,21 @@
         "\\.mdb",
         "\\.accdb",
         "\\.bacpac"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepMailArchiveByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.pst",
+        "\\.ost",
+        "\\.mbox",
+        "\\.eml",
+        "\\.msg"
       ],
       "Triage": "Yellow"
     },
@@ -661,11 +760,40 @@
       "WordListType": "Exact",
       "WordList": [
         "unattend\\.xml",
-        "Autounattend\\.xml"
+        "Autounattend\\.xml",
+        "sysprep\\.xml"
       ],
       "Triage": "Green",
       "RelayTargets": [
         "KeepUnattendXmlRegexRed"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPublishSettingsByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.publishsettings"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayVsPublishByName",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "EndsWith",
+      "WordList": [
+        "\\.pubxml\\.user"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepPassOrKeyInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepUriDbConnStrings",
+        "KeepDbConnStringPw"
       ]
     },
     {
@@ -702,7 +830,10 @@
       "MatchLocation": "FileExtension",
       "WordListType": "Exact",
       "WordList": [
-        "\\.dmp"
+        "\\.dmp",
+        "\\.vmem",
+        "\\.vmsn",
+        "\\.vmss"
       ],
       "Triage": "Red"
     },
@@ -759,7 +890,8 @@
       "WordListType": "Exact",
       "WordList": [
         "\\.keytab",
-        "\\.CCACHE"
+        "\\.CCACHE",
+        "\\.kirbi"
       ],
       "Triage": "Yellow"
     },
@@ -867,8 +999,21 @@
       "WordList": [
         "\\.vmdk",
         "\\.vdi",
+        "\\.qcow2",
         "\\.vhd",
         "\\.vhdx"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepVeeamByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.vbk",
+        "\\.bco"
       ],
       "Triage": "Red"
     },
@@ -885,6 +1030,39 @@
         "SECURITY"
       ],
       "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepRegBackByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "[/\\\\]RegBack[/\\\\](?:SOFTWARE|DEFAULT)$"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDpapiByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "[/\\\\]Microsoft[/\\\\](?:Protect|Credentials|Vault)[/\\\\]"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepBitlockerKeyByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^BitLocker[ _]?Recovery[ _]?Key.*\\.txt$"
+      ],
+      "Triage": "Red"
     },
     {
       "EnumerationScope": "FileEnumeration",
@@ -906,14 +1084,46 @@
       "MatchLocation": "FilePath",
       "WordListType": "Regex",
       "WordList": [
-        "\\\\\\.aws\\\\",
-        "doctl\\\\config\\.yaml$",
-        "\\\\\\.kube\\\\",
-        "\\\\\\.azure\\\\(?:msal_token_cache\\.(?:json|bin)|accessTokens\\.json|service_principal_entries\\.(?:json|bin))$",
-        "\\\\Microsoft\\\\Azure PowerShell\\\\TokenCache\\.dat$",
+        "[/\\\\]\\.aws[/\\\\]",
+        "[/\\\\]doctl[/\\\\]config\\.yaml$",
+        "[/\\\\]\\.kube[/\\\\]",
+        "[/\\\\]\\.azure[/\\\\](?:msal_token_cache\\.(?:json|bin)|accessTokens\\.json|service_principal_entries\\.(?:json|bin))$",
+        "[/\\\\]Microsoft[/\\\\]Azure PowerShell[/\\\\]TokenCache\\.dat$",
         "[/\\\\]gcloud[/\\\\](?:credentials\\.db|access_tokens\\.db|application_default_credentials\\.json)$"
       ],
       "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepCliAuthFilesByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.s3cfg",
+        "azureProfile\\.json",
+        "\\.terraformrc",
+        "terraform\\.rc",
+        "credentials\\.tfrc\\.json"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepCliAuthFilesByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "[/\\\\](?:gh|GitHub CLI)[/\\\\]hosts\\.yml$",
+        "[/\\\\]glab-cli[/\\\\]config\\.yml$",
+        "[/\\\\]\\.docker[/\\\\]config\\.json$",
+        "[/\\\\]\\.cargo[/\\\\]credentials(?:\\.toml)?$",
+        "[/\\\\]\\.gem[/\\\\]credentials$",
+        "[/\\\\]\\.oci[/\\\\]config$",
+        "[/\\\\]\\.pulumi[/\\\\]credentials\\.json$"
+      ],
+      "Triage": "Red"
     },
     {
       "EnumerationScope": "FileEnumeration",
@@ -931,6 +1141,22 @@
     },
     {
       "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepBrowserCredStoresByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "key4\\.db",
+        "cookies\\.sqlite",
+        "Login Data",
+        "Cookies",
+        "Web Data",
+        "Local State"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
       "RuleName": "KeepDbMgtConfigByName",
       "MatchAction": "Snaffle",
       "MatchLocation": "FileName",
@@ -940,11 +1166,29 @@
         "\\.mysql_history",
         "\\.psql_history",
         "\\.pgpass",
+        "pgpass\\.conf",
         "\\.dbeaver-data-sources\\.xml",
         "credentials-config\\.json",
         "dbvis\\.xml",
         "robomongo\\.json",
-        "data-sources\\.json"
+        "data-sources\\.json",
+        "cwallet\\.sso",
+        "ewallet\\.p12",
+        "connections\\.xml",
+        "pgadmin4\\.db",
+        "dataSources\\.xml",
+        "dataSources\\.local\\.xml"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDbMgtConfigByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.ncx"
       ],
       "Triage": "Red"
     },
@@ -970,6 +1214,7 @@
         "\\.zsh_history",
         "\\.sh_history",
         "zhistory",
+        "fish_history",
         "\\.irb_history",
         "ConsoleHost_History\\.txt"
       ],
@@ -989,8 +1234,10 @@
         "\\.extra",
         "\\.npmrc",
         "\\.env",
+        "\\.envrc",
         "\\.bashrc",
         "\\.profile",
+        "\\.gitconfig",
         "\\.zshrc"
       ],
       "Triage": "Green"
@@ -1007,8 +1254,24 @@
         "\\.psafe3",
         "\\.kwallet",
         "\\.keychain",
+        "\\.keychain-db",
         "\\.agilekeychain",
+        "\\.opvault",
+        "\\.keyx",
+        "\\.enpassdb",
         "\\.cred"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "DirectoryEnumeration",
+      "RuleName": "KeepPassMgrBundlesByDir",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "EndsWith",
+      "WordList": [
+        "\\.opvault",
+        "\\.agilekeychain"
       ],
       "Triage": "Black"
     },
@@ -1048,9 +1311,13 @@
         "\\.rdg",
         "\\.rtsz",
         "\\.rtsx",
+        "\\.rdm",
+        "\\.rts",
         "\\.ovpn",
+        "\\.pcf",
         "\\.tvopt",
-        "\\.sdtid"
+        "\\.sdtid",
+        "\\.vnc"
       ],
       "Triage": "Yellow"
     },
@@ -1067,6 +1334,28 @@
         "RDCMan\\.settings"
       ],
       "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepMremotengBackupByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^confCons\\.xml\\.(?!backup$|bak$|old$|orig$|bkp$|save$).+"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepAnyDeskConfigByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "[/\\\\]AnyDesk[/\\\\]service\\.conf$"
+      ],
+      "Triage": "Red"
     },
     {
       "EnumerationScope": "FileEnumeration",
@@ -1099,9 +1388,9 @@
       "RuleName": "KeepSSHFilesByPath",
       "MatchAction": "Snaffle",
       "MatchLocation": "FilePath",
-      "WordListType": "Contains",
+      "WordListType": "Regex",
       "WordList": [
-        "\\\\\\.ssh\\\\"
+        "[/\\\\]\\.ssh[/\\\\]"
       ],
       "Triage": "Black"
     },
@@ -1147,7 +1436,15 @@
         "net user ",
         "psexec .{0,100} -p ",
         "net use .{0,300} /user:",
-        "cmdkey "
+        "cmdkey ",
+        "\\bwmic\\b.{0,300}/password:",
+        "\\bsc(?:\\.exe)?\\s+(?:\\\\\\\\[^\\s]+\\s+)?config\\b.{0,200}\\bpassword=",
+        "\\bsqlcmd\\b.{0,300}\\s(?-i:-P)(?:\\s+\\S|\\S)",
+        "\\bcurl\\b.{0,300}(?:-u[ \\t]|-u\\w+:|--user[ \\t=])",
+        "\\bwget\\b.{0,300}(?:--\\w+-password|--password[ \\t=])",
+        "\\bsshpass\\b.{0,100}\\s(?-i:-p)",
+        "\\bplink\\b.{0,100}\\s-pw",
+        "\\b(?:mysql|mysqldump)\\b.{0,200}(?:\\s(?-i:-p)[^\\s-]|--password=[^\\s'\\\"]|--password=['\\\"][^'\\\"\\s])"
       ],
       "Triage": "Red"
     },
@@ -1241,11 +1538,11 @@
       "MatchLocation": "FileContentAsString",
       "WordListType": "Regex",
       "WordList": [
-        "(?:(?<!\\bc)pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key)(?:\\\\?['\"])?[ \\t]*[:=][ \\t]*(?:'(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^'\\r\\n\\s][^'\\r\\n]{3,}'|\"(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^\"\\r\\n\\s][^\"\\r\\n]{3,}\"|\\\\\"(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^\"\\\\\\r\\n\\s][^\"\\\\\\r\\n]{3,}\\\\\")",
-        "(?m)^[ \\t]*(?::[ \\t]*\\d+:\\d+;)?(?:(?:export|env|arg|set)[ \\t]+)?[A-Za-z0-9_.\\-]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key)[ \\t]*=(?!=)[ \\t]*(?!(?:null|none|true|false|nil|undefined)\\b|(?:var|local|data|module|env|self|this)\\.|process\\.env|os\\.environ|\\$[A-Za-z_\\(\\{]|%[A-Za-z_]|\\{\\{|<|[A-Za-z_][A-Za-z0-9_.]*\\s*\\()[^\\s'\"#;\\r\\n][^\\s#;\\r\\n]{3,}",
-        "(?m)^[ \\t]*(?:-[ \\t]+)?['\"]?[A-Za-z0-9_.\\-]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key)['\"]?[ \\t]*:[ \\t]+(?!(?:null|none|true|false|string|str|int|integer|number|float|bool|boolean|any|undefined|nil|void|object|dict|list)\\b|optional\\b|~(?:\\s|$)|(?:var|local|data|module|env|self|this)\\.|process\\.env|os\\.environ|\\$[A-Za-z_\\(\\{]|%[A-Za-z_]|\\{\\{|<|[A-Za-z_][A-Za-z0-9_.]*\\s*\\()[^\\s'\"#\\r\\n][^\\s#;\\r\\n]{3,}",
-        "<(?:(?:[A-Za-z0-9_\\-]+:)?pass|[A-Za-z0-9_:\\-\\.]*pass(?:w(?:or)?d|phrase))(?:\\s+[^<>]{1,200})?>\\s*(?!\\$[\\(\\{]|\\{\\{|\\*SENSITIVE\\*DATA\\*DELETED\\*)[^<\\s][^<]{2,2000}?</(?:(?:[A-Za-z0-9_\\-]+:)?pass|[A-Za-z0-9_:\\-\\.]*pass(?:w(?:or)?d|phrase))\\s*>",
-        "<S\\s+N=['\"][^'\"]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|secret)['\"]\\s*>\\s*(?!\\$[\\(\\{]|\\{\\{)[^<\\s][^<]{3,4000}?</S>",
+        "(?:(?<!\\bc)pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|(?:client|app|signing|jwt|webhook)[_\\-\\.]?secret|secret[_\\-\\.]?key(?:[_\\-\\.]base)?|(?:master|encryption)[_\\-\\.]?key|(?:access|auth|refresh|private)[_\\-\\.]?token|ansible[_\\-\\.]?(?:(?:ssh|become)[_\\-\\.]?)?pass|db[_\\-\\.]?pass)(?:\\\\?['\"])?[ \\t]*[:=][ \\t]*(?:'(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^'\\r\\n\\s][^'\\r\\n]{3,}'|\"(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^\"\\r\\n\\s][^\"\\r\\n]{3,}\"|\\\\\"(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^\"\\\\\\r\\n\\s][^\"\\\\\\r\\n]{3,}\\\\\")",
+        "(?m)^[ \\t]*(?::[ \\t]*\\d+:\\d+;)?(?:(?:export|env|arg|set)[ \\t]+)?[A-Za-z0-9_.\\-]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|(?:client|app|signing|jwt|webhook)[_\\-\\.]?secret|secret[_\\-\\.]?key(?:[_\\-\\.]base)?|(?:master|encryption)[_\\-\\.]?key|(?:access|auth|refresh|private)[_\\-\\.]?token|ansible[_\\-\\.]?(?:(?:ssh|become)[_\\-\\.]?)?pass|db[_\\-\\.]?pass)[ \\t]*=(?!=)[ \\t]*(?!(?:null|none|true|false|nil|undefined)\\b|(?:var|local|data|module|env|self|this)\\.|process\\.env|os\\.environ|\\$[A-Za-z_\\(\\{]|%[A-Za-z_]|\\{\\{|<|[A-Za-z_][A-Za-z0-9_.]*\\s*\\()[^\\s'\"#;\\r\\n][^\\s#;\\r\\n]{3,}",
+        "(?m)^[ \\t]*(?:-[ \\t]+)?['\"]?[A-Za-z0-9_.\\-]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|(?:client|app|signing|jwt|webhook)[_\\-\\.]?secret|secret[_\\-\\.]?key(?:[_\\-\\.]base)?|(?:master|encryption)[_\\-\\.]?key|(?:access|auth|refresh|private)[_\\-\\.]?token|ansible[_\\-\\.]?(?:(?:ssh|become)[_\\-\\.]?)?pass|db[_\\-\\.]?pass)['\"]?[ \\t]*:[ \\t]+(?!(?:null|none|true|false|string|str|int|integer|number|float|bool|boolean|any|undefined|nil|void|object|dict|list)\\b|optional\\b|~(?:\\s|$)|(?:var|local|data|module|env|self|this)\\.|process\\.env|os\\.environ|\\$[A-Za-z_\\(\\{]|%[A-Za-z_]|\\{\\{|<|[A-Za-z_][A-Za-z0-9_.]*\\s*\\()[^\\s'\"#\\r\\n][^\\s#;\\r\\n]{3,}",
+        "<((?:[A-Za-z0-9_\\-]+:)?pass|[A-Za-z0-9_:\\-\\.]*(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|(?:client|app|signing|jwt|webhook)[_\\-\\.]?secret|secret[_\\-\\.]?key(?:[_\\-\\.]base)?|(?:master|encryption)[_\\-\\.]?key|(?:access|auth|refresh|private)[_\\-\\.]?token|db[_\\-\\.]?pass))(?:\\s+[^<>]{1,200})?>\\s*(?!\\$[\\(\\{]|\\{\\{|\\*SENSITIVE\\*DATA\\*DELETED\\*)[^<\\s][^<]{2,2000}?</\\1\\s*>",
+        "<S\\s+N=['\"][^'\"]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|secret|(?:access|auth|refresh|private)[_\\-\\.]?token|(?:master|encryption)[_\\-\\.]?key|ansible[_\\-\\.]?(?:(?:ssh|become)[_\\-\\.]?)?pass|db[_\\-\\.]?pass)['\"]\\s*>\\s*(?!\\$[\\(\\{]|\\{\\{)[^<\\s][^<]{3,4000}?</S>",
         "(?s)Properties\\[(?:Password|Sensitive[^\\]]*)\\][^>]{0,200}>\\s*<ConfiguredValue>\\s*[^<\\s][^<]{2,2000}?</ConfiguredValue>",
         "(?s)\\bmachine\\s+\\S+\\s+login\\s+\\S+\\s+password\\s+[^\\s#]{4,}"
       ],
@@ -1302,7 +1599,7 @@
       "WordList": [
         "(?<![A-Za-z0-9_])(?-i:gh[pousr]_[A-Za-z0-9]{36,255})(?![A-Za-z0-9_])",
         "(?<![A-Za-z0-9_])(?-i:github_pat_(?:[A-Za-z0-9]{16,40}_[A-Za-z0-9]{36,120}|[A-Za-z0-9]{36,120}))(?![A-Za-z0-9_])",
-        "(?<![A-Za-z0-9_])(?-i:glpat-[A-Za-z0-9\\-_]{20,300}(?:\\.[0-9A-Za-z._\\-]{2,20})?)(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:gl(?:pat|rt|dt|cbt|oas|ptt|ft)-[A-Za-z0-9\\-_]{20,300}(?:\\.[0-9A-Za-z._\\-]{2,20})?)(?![A-Za-z0-9_])",
         "(?<![A-Za-z0-9_])(?-i:oy2[a-z0-9]{43})(?![A-Za-z0-9_])",
         "<add\\s+key\\s*=\\s*['\\\"]ClearTextPassword['\\\"]\\s+value\\s*=\\s*['\\\"][^'\\\"%\\$]{4,}['\\\"]",
         "(?<![A-Za-z0-9_])(?-i:npm_[A-Za-z0-9]{36,64})(?![A-Za-z0-9_])",
@@ -1311,7 +1608,19 @@
         "https://(?:[a-z0-9\\-]+\\.)?(?:webhook|outlook)\\.office(?:365)?\\.com/webhook(?:b2)?/[0-9a-f\\-@]+/IncomingWebhook/[^\\s'\\\"<>]+",
         "https://[a-z0-9.\\-]+\\.(?:environment\\.api\\.powerplatform\\.[a-z]{2,6}(?::443)?/powerautomate/automations/direct|logic\\.azure\\.(?:com|us|cn)(?::443)?)/workflows/[0-9a-f\\-]+/triggers/[^\\s'\\\"<>?]+/paths/invoke\\?[^\\s'\\\"<>]*(?:&amp;|[?&])sig=[A-Za-z0-9%+/\\-_=]{16,}",
         "https://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api(?:/v\\d+)?/webhooks/\\d{17,20}/[A-Za-z0-9\\-_]{60,80}",
-        "(?s)\"auths\"\\s*:\\s*\\{.{0,1500}?\"auth\"\\s*:\\s*\"[A-Za-z0-9+/]{12,}={0,2}\""
+        "(?s)\"auths\"\\s*:\\s*\\{.{0,1500}?\"auth\"\\s*:\\s*\"[A-Za-z0-9+/]{12,}={0,2}\"",
+        "(?<![A-Za-z0-9_])(?-i:AIza[0-9A-Za-z\\-_]{35})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:GOCSPX-[A-Za-z0-9\\-_]{24,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:dckr_pat_[A-Za-z0-9_\\-]{27,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:ATATT3[A-Za-z0-9_\\-]{50,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:PMAK-[A-Za-z0-9\\-_]{30,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:gl(?:sa|c)_[A-Za-z0-9_\\-]{30,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:sntry[su]_[A-Za-z0-9_\\-]{30,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:dp\\.(?:pt|st|sa)\\.[A-Za-z0-9_\\-]{30,})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:do[po]_v1_[a-f0-9]{32,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:rubygems_[A-Za-z0-9]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:cio[A-Za-z0-9]{32})(?![A-Za-z0-9_])",
+        "(?-i:\\$ANSIBLE_VAULT;\\d+\\.\\d+;AES256)"
       ],
       "Triage": "Red"
     },
@@ -1322,7 +1631,9 @@
       "MatchLocation": "FileContentAsString",
       "WordListType": "Regex",
       "WordList": [
-        "CREATE (USER|LOGIN) .{0,200} (IDENTIFIED BY|WITH PASSWORD)"
+        "(?:CREATE|ALTER) (?:USER|LOGIN) .{0,200} (?:IDENTIFIED BY|WITH PASSWORD)",
+        "\\bGRANT\\b.{0,300}\\bIDENTIFIED BY\\b",
+        "\\b(?:sp_addlogin|sp_password)\\b"
       ],
       "Triage": "Red"
     },
@@ -1360,6 +1671,7 @@
         "-SecureString",
         "-AsPlainText",
         "\\[Net\\.NetworkCredential\\]::new\\(",
+        "\\bNew-Object\\s+(?:-\\w+\\s+)*(?:\\[|['\\\"])?(?:System\\.)?Net\\.NetworkCredential\\b",
         "<SS(?:\\s+N=['\"][^'\"]+['\"])?\\s*>\\s*[0-9a-f]{32,4000}\\s*</SS>",
         "System\\.Management\\.Automation\\.PSCredential\\b"
       ],
@@ -1372,8 +1684,9 @@
       "MatchLocation": "FileContentAsString",
       "WordListType": "Regex",
       "WordList": [
-        "mysql\\.connector\\.connect\\(",
-        "psycopg2\\.connect\\("
+        "\\b(?:mysql\\.connector|psycopg2?|pymysql|pyodbc|pymssql|asyncpg|oracledb|cx_Oracle)\\.connect\\(",
+        "\\bcreate_engine\\s*\\(",
+        "\\bMongoClient\\s*\\("
       ],
       "Triage": "Red"
     },
@@ -1459,7 +1772,15 @@
         "dotnet\\\\sdk",
         "dotnet\\\\shared",
         "Modules\\\\Microsoft\\.PowerShell\\.Security",
-        "Windows\\\\assembly"
+        "Windows\\\\assembly",
+        "\\.git[\\\\/]objects",
+        "\\.nuget[\\\\/]packages",
+        "\\.gradle[\\\\/]caches",
+        "\\.m2[\\\\/]repository",
+        "\\.cargo[\\\\/]registry",
+        "\\.terraform[\\\\/]providers",
+        "\\.venv(?:[\\\\/]|$)",
+        "ProgramData[\\\\/]Package Cache"
       ],
       "Triage": "Green"
     },
@@ -1482,7 +1803,10 @@
         "\\\\AppData\\\\Roaming\\\\Microsoft\\\\Windows\\\\(?:Recent|Themes|INetCache|INetCookies|IEDownloadHistory|Caches|CloudStore|Notifications|Templates|SendTo|Libraries|Network Shortcuts|Start Menu)(?:\\\\|$)",
         "\\\\AppData\\\\Roaming\\\\Microsoft\\\\Teams(?:\\\\|$)",
         "\\\\wsuscontent(?:\\\\|$)",
-        "\\\\Application Data\\\\Microsoft\\\\CLR Security Config(?:\\\\|$)"
+        "\\\\Application Data\\\\Microsoft\\\\CLR Security Config(?:\\\\|$)",
+        "\\\\AppData\\\\Local\\\\(?:Google\\\\(?:Chrome|Chrome Beta|Chrome SxS)|Chromium|BraveSoftware\\\\[^\\\\]+|Vivaldi)\\\\User Data\\\\(?:[^\\\\]+\\\\)?(?:Cache|Code Cache|GPUCache|Media Cache|ShaderCache|GrShaderCache|DawnCache|DawnGraphiteCache|DawnWebGPUCache|OptimizationGuideHintCache)(?:\\\\|$)",
+        "\\\\AppData\\\\Local\\\\Opera Software\\\\[^\\\\]+\\\\(?:Cache|Code Cache|GPUCache)(?:\\\\|$)",
+        "\\\\AppData\\\\Local\\\\Mozilla\\\\Firefox\\\\Profiles\\\\[^\\\\]+\\\\(?:cache2|startupCache|thumbnails|shader-cache)(?:\\\\|$)"
       ],
       "Triage": "Green"
     },
@@ -1560,9 +1884,22 @@
       "WordList": [
         "\\.jks",
         "\\.keystore",
-        "\\.jceks"
+        "\\.jceks",
+        "\\.bks"
       ],
       "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPgpKeyringByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.gpg",
+        "\\.pgp"
+      ],
+      "Triage": "Yellow"
     },
     {
       "EnumerationScope": "FileEnumeration",
@@ -1590,7 +1927,8 @@
         "KeepCmdCredentials",
         "KeepAzureSecretsInCode",
         "KeepDevOpsTokensInCode",
-        "KeepS3UriPrefixInCode"
+        "KeepS3UriPrefixInCode",
+        "KeepJwtTokensInCode"
       ]
     },
     {
@@ -1603,7 +1941,7 @@
         "^(?:Dockerfile|Containerfile)(?:\\.[A-Za-z0-9_\\-]+)?$",
         "^Jenkinsfile(?:\\.[A-Za-z0-9_\\-]+)?$",
         "^Vagrantfile$",
-        "^(?:zhistory|_netrc)$"
+        "^(?:zhistory|_netrc|fish_history)$"
       ],
       "Triage": "Green",
       "RelayTargets": [
@@ -1622,7 +1960,8 @@
         "KeepCmdCredentials",
         "KeepAzureSecretsInCode",
         "KeepDevOpsTokensInCode",
-        "KeepS3UriPrefixInCode"
+        "KeepS3UriPrefixInCode",
+        "KeepJwtTokensInCode"
       ]
     },
     {
@@ -1649,6 +1988,36 @@
         "KeepAzureSecretsInCode",
         "KeepDevOpsTokensInCode",
         "KeepS3UriPrefixInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayNativeByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.c",
+        "\\.cpp",
+        "\\.h",
+        "\\.swift",
+        "\\.scala",
+        "\\.dart"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
       ]
     },
     {
@@ -1680,7 +2049,8 @@
       "MatchLocation": "FileContentAsString",
       "WordListType": "Regex",
       "WordList": [
-        "\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|mssql)://[^:/?#@\\s'\"<>]{0,128}:(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<|\\*{3,})[^/?#@\\s'\"<>]{3,256}@[A-Za-z0-9.\\-\\[\\]_]{1,255}"
+        "\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|mssql|https?|s?ftp|smtps?|ldaps?)://[^:/?#@\\s'\"<>]{0,128}:(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<|\\*{3,})[^/?#@\\s'\"<>]{3,256}@[A-Za-z0-9.\\-\\[\\]_]{1,255}",
+        "\\bAuthorization(?:\\\\?['\\\"])?[ \\t]*[:=][ \\t]*(?:\\\\?['\\\"])?(?:Bearer|Basic)[ \\t]+[A-Za-z0-9\\-._~+/=]{16,}"
       ],
       "Triage": "Red"
     },
@@ -1697,9 +2067,35 @@
         "(?<![A-Za-z0-9_])(?-i:[sr]k_live_[A-Za-z0-9]{24,128})(?![A-Za-z0-9_])",
         "(?<![A-Za-z0-9_\\-])(?-i:SG\\.[A-Za-z0-9_\\-]{16,32}\\.[A-Za-z0-9_\\-]{32,64})(?![A-Za-z0-9_\\-])",
         "(?<![A-Za-z0-9_\\-])(?-i:hvs\\.[A-Za-z0-9_\\-]{24,256})(?![A-Za-z0-9_\\-])",
-        "(?<![A-Za-z0-9_])(?-i:dapi[0-9a-f]{32}(?:-\\d)?)(?![A-Za-z0-9_])"
+        "(?<![A-Za-z0-9_])(?-i:dapi[0-9a-f]{32}(?:-\\d)?)(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:sk-admin-[A-Za-z0-9_\\-]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:sk-ant-admin\\d+-[A-Za-z0-9_\\-]{24,160})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:hf_[A-Za-z0-9]{34,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:gsk_[A-Za-z0-9]{40,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:xai-[A-Za-z0-9]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:pplx-[A-Za-z0-9]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:r8_[A-Za-z0-9]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:hvb\\.[A-Za-z0-9_\\-]{24,256})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:hvr\\.[A-Za-z0-9_\\-]{24,256})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:shp(?:at|ss)_[A-Za-z0-9]{20,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:lin_api_[A-Za-z0-9]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:ntn_[A-Za-z0-9]{30,})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:\\d{8,10}:AA[A-Za-z0-9_\\-]{33})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:AGE-SECRET-KEY-1(?:[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{50,}|[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}))(?![A-Za-z0-9_])",
+        "PrivateKey\\s*=\\s*[A-Za-z0-9+/]{43}="
       ],
       "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepJwtTokensInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?<![A-Za-z0-9_])(?-i:eyJ[A-Za-z0-9_\\-]{10,}\\.eyJ[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{10,})(?![A-Za-z0-9_\\-])"
+      ],
+      "Triage": "Yellow"
     },
     {
       "EnumerationScope": "FileEnumeration",
@@ -1738,7 +2134,8 @@
         "KeepCmdCredentials",
         "KeepAzureSecretsInCode",
         "KeepDevOpsTokensInCode",
-        "KeepS3UriPrefixInCode"
+        "KeepS3UriPrefixInCode",
+        "KeepJwtTokensInCode"
       ]
     }
   ],
@@ -1759,6 +2156,22 @@
     "@de08nt2128",
     "changeme",
     "changeit",
-    "SolarWinds.R0cks"
+    "SolarWinds.R0cks",
+    "123456",
+    "12345678",
+    "Password1",
+    "Password1!",
+    "Password123",
+    "Passw0rd",
+    "admin",
+    "root",
+    "test",
+    "cert",
+    "export",
+    "pfx",
+    "tomcat",
+    "default",
+    "Welcome1",
+    "letmein"
   ]
 }

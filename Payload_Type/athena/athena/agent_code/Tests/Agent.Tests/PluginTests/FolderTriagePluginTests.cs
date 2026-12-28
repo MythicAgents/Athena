@@ -238,12 +238,12 @@ namespace Agent.Tests.PluginTests
             // Assert
             Assert.IsNull(typeof(RuleCatalog).Assembly.GetType("folder_triage.DefaultRules"));
             Assert.IsNotNull(catalog.CertPasswords);
-            Assert.AreEqual(17, catalog.CertPasswords.Count);
-            Assert.AreEqual(100, ruleSet.AllRules.Count);
+            Assert.AreEqual(33, catalog.CertPasswords.Count);
+            Assert.AreEqual(119, ruleSet.AllRules.Count);
             Assert.AreEqual(3, ruleSet.ShareRules.Count);
-            Assert.AreEqual(2, ruleSet.DirectoryRules.Count);
-            Assert.AreEqual(66, ruleSet.FileRules.Count);
-            Assert.AreEqual(27, ruleSet.ContentRules.Count);
+            Assert.AreEqual(3, ruleSet.DirectoryRules.Count);
+            Assert.AreEqual(83, ruleSet.FileRules.Count);
+            Assert.AreEqual(28, ruleSet.ContentRules.Count);
             Assert.AreEqual(2, ruleSet.PostMatchRules.Count);
             Assert.IsTrue(ruleSet.AllRules.All(r => r.WordList.Count == r.Regexes.Count));
             Assert.IsTrue(ruleSet.AllRules.All(r => r.Regexes.Count > 0));
@@ -495,6 +495,336 @@ namespace Agent.Tests.PluginTests
                 Assert.IsFalse(ContainsBytes(dllBytes, Encoding.ASCII.GetBytes(marker)), $"ASCII marker leaked: {marker}");
                 Assert.IsFalse(ContainsBytes(dllBytes, Encoding.Unicode.GetBytes(marker)), $"UTF-16LE marker leaked: {marker}");
             }
+        }
+
+        [TestMethod]
+        public void RuleCatalog_ExtendedRulesMatchNewPatterns()
+        {
+            // Arrange
+            RuleCatalog catalog = LoadHostCatalog();
+            PreparedRuleSet ruleSet = PreparedRuleSet.Build(catalog.CloneRules(), 0);
+
+            // Cert password list was expanded with common PFX/keystore defaults.
+            Assert.IsTrue(catalog.CertPasswords!.Contains("Password1!"));
+            Assert.IsTrue(catalog.CertPasswords!.Contains("letmein"));
+            Assert.IsTrue(catalog.CertPasswords!.Contains("tomcat"));
+
+            // Generic secret/token key names in assignments, env lines, and YAML.
+            ClassifierRule passOrKeyRule = ruleSet.ByName["KeepPassOrKeyInCode"];
+            string[] secretKeyPositives =
+            [
+                "client_secret = \"SuperSecretValue1!\"",
+                "app_secret: AppSecretValue123",
+                "SECRET_KEY=PySecretValue123",
+                "secret_key_base: RailsSecretBase12",
+                "access_token=ya29.a0SecretToken1",
+                "auth_token = \"TokSecretValue123\"",
+                "private_token: GlSecretValue1234",
+                "signing_secret = \"SlackSignSecret1!\"",
+                "jwt_secret: JwtSecretValue12345",
+                "encryption_key = \"EncSecretValue123\"",
+                "master_key: MastSecretValue1234",
+                "webhook_secret = \"HookSecretValue123\"",
+                "ansible_ssh_pass=AnsSshPass12345",
+                "ansible_become_pass: AnsBecomePass12",
+                "DB_PASS=DbSecretPass12345",
+                "<S N=\"AccessToken\">ClixmlToken12345</S>",
+                "<S N=\"EncryptionKey\">ClixmlCrypto1234</S>",
+            ];
+            foreach (string sample in secretKeyPositives)
+            {
+                Assert.IsNotNull(RuleMatcher.MatchText(passOrKeyRule, sample, 0), $"Expected KeepPassOrKeyInCode match for: {sample}");
+            }
+
+            string[] secretKeyNegatives =
+            [
+                "client_secret: string",
+                "client_secret = ${OAUTH_SECRET}",
+                "auth_token: null",
+                "access_token: <insert-token>",
+            ];
+            foreach (string sample in secretKeyNegatives)
+            {
+                Assert.IsNull(RuleMatcher.MatchText(passOrKeyRule, sample, 0), $"Unexpected KeepPassOrKeyInCode match for: {sample}");
+            }
+
+            // URI credentials for http/ftp/smtp/ldap plus Authorization headers.
+            ClassifierRule uriRule = ruleSet.ByName["KeepUriDbConnStrings"];
+            string[] uriCredPositives =
+            [
+                "https://ghp_user:GithubPatToken1@github.com/org/repo.git",
+                "http://proxyuser:ProxyPass123@proxy.corp.local:8080",
+                "sftp://svc:Secret123!@files.corp.local/upload",
+                "ftp://ftpuser:Pass1234@files.corp.local/pub",
+                "smtps://mailer:MailPass12@smtp.corp.local:587",
+                "ldaps://admin:LdapPass123@dc.corp.local",
+                "-H \"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\"",
+                "curl -H 'Authorization: Basic dXNlcjpwYXNzd29yZA==' https://api.corp.local/",
+                "{\"Authorization\": \"Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\"}",
+                "'Authorization': 'Basic dXNlcjpwYXNzd29yZA=='",
+            ];
+            foreach (string sample in uriCredPositives)
+            {
+                Assert.IsNotNull(RuleMatcher.MatchText(uriRule, sample, 0), $"Expected URI credential match for: {sample}");
+            }
+
+            string[] uriCredNegatives =
+            [
+                "https://github.com/org/repo.git",
+                "http://localhost:8080/api",
+                "Authorization: Bearer ${TOKEN}",
+                "Authorization: Basic <redacted>",
+            ];
+            foreach (string sample in uriCredNegatives)
+            {
+                Assert.IsNull(RuleMatcher.MatchText(uriRule, sample, 0), $"Unexpected URI credential match for: {sample}");
+            }
+
+            // JWTs are a separate Yellow triage rule.
+            ClassifierRule jwtRule = ruleSet.ByName["KeepJwtTokensInCode"];
+            Assert.AreEqual(Triage.Yellow, jwtRule.Triage);
+            Assert.IsNotNull(RuleMatcher.MatchText(jwtRule, "token = \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"", 0));
+            Assert.IsNull(RuleMatcher.MatchText(jwtRule, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc", 0));
+
+            // Modern cloud, DevOps, and SaaS tokens.
+            ClassifierRule devOpsRule = ruleSet.ByName["KeepDevOpsTokensInCode"];
+            string[] devOpsExtPositives =
+            [
+                "AIza" + new string('a', 35),
+                "GOCSPX-" + new string('a', 24),
+                "glrt-" + new string('c', 20),
+                "glcbt-" + new string('c', 22),
+                "dckr_pat_" + new string('d', 27),
+                "dckr_pat_" + new string('d', 30),
+                "ATATT3" + new string('e', 50),
+                "PMAK-" + new string('f', 30),
+                "glsa_" + new string('g', 30),
+                "sntrys_" + new string('h', 30),
+                "dp.pt." + new string('i', 30),
+                "dop_v1_" + string.Concat(Enumerable.Repeat("0123456789abcdef", 3)),
+                "rubygems_" + new string('j', 30),
+                "cio" + new string('k', 32),
+                "$ANSIBLE_VAULT;1.1;AES256",
+            ];
+            foreach (string sample in devOpsExtPositives)
+            {
+                Assert.IsNotNull(RuleMatcher.MatchText(devOpsRule, sample, 0), $"Expected DevOps token match for: {sample}");
+            }
+
+            string[] devOpsExtNegatives =
+            [
+                "GLRT-" + new string('C', 20),
+                "aiza" + new string('a', 35),
+                "gocspx-" + new string('a', 24),
+                "ANSIBLE_VAULT;1.1;AES256",
+                "dop_v1_" + "0123456789",
+                "glrt-" + "short",
+            ];
+            foreach (string sample in devOpsExtNegatives)
+            {
+                Assert.IsNull(RuleMatcher.MatchText(devOpsRule, sample, 0), $"Unexpected DevOps token match for: {sample}");
+            }
+
+            ClassifierRule saasRule = ruleSet.ByName["KeepSaasAndAiTokensInCode"];
+            string[] saasExtPositives =
+            [
+                "sk-admin-" + new string('a', 30),
+                "sk-ant-admin01-" + new string('b', 30),
+                "hf_" + new string('c', 34),
+                "gsk_" + new string('d', 40),
+                "xai-" + new string('e', 30),
+                "pplx-" + new string('f', 30),
+                "r8_" + new string('g', 30),
+                "hvb." + new string('h', 30),
+                "hvr." + new string('i', 30),
+                "shpat_" + new string('j', 20),
+                "lin_api_" + new string('k', 30),
+                "ntn_" + new string('l', 30),
+                "1234567890:AA" + new string('m', 33),
+                "AGE-SECRET-KEY-1" + string.Concat(Enumerable.Repeat("QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 2)),
+                "AGE-SECRET-KEY-1" + string.Concat(Enumerable.Repeat("qpzry9x8gf2tvdw0s3jn54khce6mua7l", 2)),
+                "PrivateKey = " + new string('A', 43) + "=",
+            ];
+            foreach (string sample in saasExtPositives)
+            {
+                Assert.IsNotNull(RuleMatcher.MatchText(saasRule, sample, 0), $"Expected SaaS/AI token match for: {sample}");
+            }
+
+            string[] saasExtNegatives =
+            [
+                "SK-ADMIN-" + new string('a', 30),
+                "sk-ant-admin01-" + new string('b', 10),
+                "HF_" + new string('c', 34),
+                "age-secret-key-1" + string.Concat(Enumerable.Repeat("qpzry9x8gf2tvdw0s3jn54khce6mua7l", 2)),
+                "gsk_" + new string('d', 10),
+                "1234567890:BB" + new string('m', 33),
+            ];
+            foreach (string sample in saasExtNegatives)
+            {
+                Assert.IsNull(RuleMatcher.MatchText(saasRule, sample, 0), $"Unexpected SaaS/AI token match for: {sample}");
+            }
+
+            // CLI, PowerShell, SQL, and Python blind spots.
+            ClassifierRule cmdCredRule = ruleSet.ByName["KeepCmdCredentials"];
+            string[] cmdPositives =
+            [
+                "wmic /node:PC01 process call create /password:Pass1234",
+                "sc config MyService binPath= \"C:\\svc.exe\" password= Pass1234",
+                "sc.exe \\\\srv01 config MyService password= Pass1234",
+                "sqlcmd -S db01 -U sa -P StrongPass123",
+                "curl -u admin:Passw0rd12 https://api.corp.local/v1",
+                "curl --user=admin:Passw0rd12 https://api.corp.local/v1",
+                "wget --http-password=Pass1234 https://internal.corp/file.zip",
+                "sshpass -p MyPass1234 ssh user@host.corp",
+                "plink -pw MyPass1234 user@host.corp",
+                "mysql -pRootPass1234 -h db01",
+                "mysql --password=RootPass1234 -h db01",
+            ];
+            foreach (string sample in cmdPositives)
+            {
+                Assert.IsNotNull(RuleMatcher.MatchText(cmdCredRule, sample, 0), $"Expected KeepCmdCredentials match for: {sample}");
+            }
+
+            Assert.IsNull(RuleMatcher.MatchText(cmdCredRule, "mysql -u root -p", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cmdCredRule, "mysql -h db01 -P3306 -u root", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cmdCredRule, "sqlcmd -S db01 -E -p", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cmdCredRule, "sshpass -P passphrase -f key ssh host", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cmdCredRule, "curl -A Mozilla/5.0 https://example.com", 0));
+
+            ClassifierRule psCredRule = ruleSet.ByName["KeepPsCredentials"];
+            Assert.IsNotNull(RuleMatcher.MatchText(psCredRule, "$cred = New-Object System.Net.NetworkCredential('u', 'p')", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(psCredRule, "New-Object Net.NetworkCredential($user, $pass)", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(psCredRule, "New-Object -TypeName \"System.Net.NetworkCredential\" -ArgumentList $u,$p", 0));
+
+            Assert.IsNotNull(RuleMatcher.MatchText(passOrKeyRule, "<client_secret>SuperSecretValue123</client_secret>", 0));
+            Assert.IsNull(RuleMatcher.MatchText(passOrKeyRule, "<client_secret>SuperSecretValue123</other_tag>", 0));
+
+            ClassifierRule sqlRule = ruleSet.ByName["KeepSqlAccountCreation"];
+            Assert.IsNotNull(RuleMatcher.MatchText(sqlRule, "ALTER LOGIN sa WITH PASSWORD = 'NewPass1!'", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(sqlRule, "GRANT CONNECT TO appuser IDENTIFIED BY 'Pass1234'", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(sqlRule, "EXEC sp_addlogin 'appuser', 'Pass1234'", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(sqlRule, "EXEC sp_password NULL, 'NewPass1!', 'sa'", 0));
+
+            ClassifierRule pyDbRule = ruleSet.ByName["KeepPyDbConnStrings"];
+            Assert.IsNotNull(RuleMatcher.MatchText(pyDbRule, "pymysql.connect(host='db', user='u', password='p')", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(pyDbRule, "engine = create_engine('postgresql://u:p@h/db')", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(pyDbRule, "client = MongoClient('mongodb://u:p@h')", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(pyDbRule, "asyncpg.connect(", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(pyDbRule, "oracledb.connect(", 0));
+
+            // New file, extension, and path rules.
+            ClassifierRule browserCredRule = ruleSet.ByName["KeepBrowserCredStoresByName"];
+            Assert.IsNotNull(RuleMatcher.MatchText(browserCredRule, "key4.db", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(browserCredRule, "Login Data", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(browserCredRule, "Local State", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(browserCredRule, "cookies.sqlite", 0));
+            Assert.IsNull(RuleMatcher.MatchText(browserCredRule, "loginData", 0));
+            Assert.IsNull(RuleMatcher.MatchText(browserCredRule, "key4.dbx", 0));
+
+            ClassifierRule cliAuthPathRule = ruleSet.ByName["KeepCliAuthFilesByPath"];
+            Assert.IsNotNull(RuleMatcher.MatchText(cliAuthPathRule, @"C:\Users\a\.docker\config.json", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cliAuthPathRule, "/home/u/.cargo/credentials.toml", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cliAuthPathRule, @"C:\Users\a\AppData\Roaming\gh\hosts.yml", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cliAuthPathRule, "/root/.aws/sso/cache/abc.json", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cliAuthPathRule, @"C:\Users\a\.docker\other.json", 0));
+
+            // Cross-platform separators in cloud API key and SSH paths.
+            ClassifierRule cloudApiPathRule = ruleSet.ByName["KeepCloudApiKeysByPath"];
+            Assert.IsNotNull(RuleMatcher.MatchText(cloudApiPathRule, "/home/u/.aws/credentials", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cloudApiPathRule, "/root/.aws/sso/cache/abc.json", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cloudApiPathRule, @"C:\Users\a\.aws\credentials", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cloudApiPathRule, "/home/u/.kube/config", 0));
+            Assert.IsNull(RuleMatcher.MatchText(cloudApiPathRule, "/home/u/.awsx/credentials", 0));
+
+            ClassifierRule sshPathRule = ruleSet.ByName["KeepSSHFilesByPath"];
+            Assert.IsNotNull(RuleMatcher.MatchText(sshPathRule, "/home/u/.ssh/id_rsa", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(sshPathRule, @"C:\Users\a\.ssh\id_rsa", 0));
+            Assert.IsNull(RuleMatcher.MatchText(sshPathRule, @"C:\Users\a\ssh\id_rsa", 0));
+
+            ClassifierRule mremoteRule = ruleSet.ByName["KeepMremotengBackupByName"];
+            Assert.IsNotNull(RuleMatcher.MatchText(mremoteRule, "confCons.xml.2019-06-07_14-13-08.backup", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(mremoteRule, "confCons.xml.2019-06-07_14-13-08", 0));
+            Assert.IsNull(RuleMatcher.MatchText(mremoteRule, "confCons.xml.backup", 0));
+            Assert.IsNull(RuleMatcher.MatchText(mremoteRule, "confCons.xml", 0));
+
+            ClassifierRule regBackRule = ruleSet.ByName["KeepRegBackByPath"];
+            Assert.IsNotNull(RuleMatcher.MatchText(regBackRule, @"C:\Windows\System32\config\RegBack\SOFTWARE", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(regBackRule, @"C:\Windows\System32\config\RegBack\DEFAULT", 0));
+            Assert.IsNull(RuleMatcher.MatchText(regBackRule, @"C:\Windows\System32\config\RegBack\SAM", 0));
+
+            ClassifierRule passMgrBundleDirRule = ruleSet.ByName["KeepPassMgrBundlesByDir"];
+            Assert.IsNotNull(RuleMatcher.MatchText(passMgrBundleDirRule, "/Users/alice/1Password.opvault", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(passMgrBundleDirRule, @"C:\Users\alice\1Password.agilekeychain", 0));
+
+            ClassifierRule bitlockerRule = ruleSet.ByName["KeepBitlockerKeyByName"];
+            Assert.IsNotNull(RuleMatcher.MatchText(bitlockerRule, "BitLocker Recovery Key ABCDEF12-2026-12-28.txt", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(bitlockerRule, "BitLockerRecoveryKey.txt", 0));
+            Assert.IsNull(RuleMatcher.MatchText(bitlockerRule, "BitLocker notes.txt", 0));
+
+            ClassifierRule dpapiRule = ruleSet.ByName["KeepDpapiByPath"];
+            Assert.IsNotNull(RuleMatcher.MatchText(dpapiRule, @"C:\Users\a\AppData\Roaming\Microsoft\Protect\S-1-5-21\bk", 0));
+            Assert.IsNull(RuleMatcher.MatchText(dpapiRule, @"C:\Users\a\AppData\Local\Microsoft\Windows\INetCache\x", 0));
+
+            ClassifierRule cliAuthNameRule = ruleSet.ByName["KeepCliAuthFilesByName"];
+            Assert.IsNotNull(RuleMatcher.MatchText(cliAuthNameRule, "credentials.tfrc.json", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cliAuthNameRule, ".terraformrc", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(cliAuthNameRule, "azureProfile.json", 0));
+
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayUnattendXml"], "sysprep.xml", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayConfigByExtension"], ".inf", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepPublishSettingsByExtension"], ".publishsettings", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayVsPublishByName"], "MyProj.pubxml.user", 0));
+            Assert.IsNull(RuleMatcher.MatchText(ruleSet.ByName["RelayVsPublishByName"], "MyProj.pubxml", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayRestClientByExtension"], ".http", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayRestClientByExtension"], ".rest", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayMarkdownByExtension"], ".md", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayNativeByExtension"], ".c", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayNativeByExtension"], ".cpp", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayNativeByExtension"], ".swift", 0));
+            Assert.IsNull(RuleMatcher.MatchText(ruleSet.ByName["RelayJsByExtension"], ".cs", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayPerlByExtension"], ".pm", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayShellScriptByExtension"], ".envrc", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayExtensionlessByName"], "fish_history", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepShellHistoryByName"], "fish_history", 0));
+
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepKerberosCredentialsByExtension"], ".kirbi", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepPassMgrsByExtension"], ".keyx", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepPassMgrsByExtension"], ".keychain-db", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepDbMgtConfigByName"], "pgpass.conf", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepDbMgtConfigByName"], "cwallet.sso", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepDbMgtConfigByExtension"], ".ncx", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepRemoteAccessConfByExtension"], ".vnc", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepRemoteAccessConfByExtension"], ".pcf", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepVeeamByExtension"], ".vbk", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepMailArchiveByExtension"], ".pst", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepMemDumpByExtension"], ".vmem", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepVMDisksByExtension"], ".qcow2", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepJavaKeystoreByExtension"], ".bks", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepPgpKeyringByExtension"], ".gpg", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["RelayCertByExtension"], ".p8", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepNameContainsGreen"], "delinea_secret.txt", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(ruleSet.ByName["KeepNameContainsGreen"], "BitLocker_Recovery.txt", 0));
+
+            // Noise-reduction additions.
+            ClassifierRule discardExtRule = ruleSet.ByName["DiscardByFileExtension"];
+            foreach (string ext in new[] { ".woff2", ".mp4", ".scss", ".map", ".mui", ".eot" })
+            {
+                Assert.IsNotNull(RuleMatcher.MatchText(discardExtRule, ext, 0), $"Expected discard for {ext}");
+            }
+
+            ClassifierRule discardDirsRule = ruleSet.ByName["DiscardLargeFalsePosDirs"];
+            Assert.IsNotNull(RuleMatcher.MatchText(discardDirsRule, @"C:\proj\.git\objects\pack", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(discardDirsRule, "/home/u/.gradle/caches/modules-2", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(discardDirsRule, @"C:\proj\.venv", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(discardDirsRule, @"C:\ProgramData\Package Cache\pkg", 0));
+
+            ClassifierRule winSysDirsRule = ruleSet.ByName["DiscardWinSystemDirs"];
+            Assert.IsNotNull(RuleMatcher.MatchText(winSysDirsRule, @"C:\Users\a\AppData\Local\Google\Chrome\User Data\Default\Cache", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(winSysDirsRule, @"C:\Users\a\AppData\Local\BraveSoftware\Brave-Browser\User Data\Default\Code Cache", 0));
+            Assert.IsNotNull(RuleMatcher.MatchText(winSysDirsRule, @"C:\Users\a\AppData\Local\Mozilla\Firefox\Profiles\xyz.Default\cache2", 0));
+
+            // terraform.tfstate.backup is covered by the backup-suffix unwrapping.
+            Assert.AreEqual(".tfstate", RuleMatcher.ResolveEffectiveExtension("terraform.tfstate.backup", ".backup"));
         }
 
         [TestMethod]
@@ -973,10 +1303,16 @@ namespace Agent.Tests.PluginTests
             string knownPath = temp.Combine("known.pfx");
             string knownOldPath = temp.Combine("known.pfx.old");
             string lockedPath = temp.Combine("locked.pfx");
+            string derP8Path = temp.Combine("plain.p8");
+            string encDerP8KnownPath = temp.Combine("known.p8");
+            string encDerP8LockedPath = temp.Combine("locked.p8");
             File.WriteAllBytes(derPath, cert.Export(X509ContentType.Cert));
             File.WriteAllBytes(knownPath, cert.Export(X509ContentType.Pfx, KnownPfxPassword));
             File.WriteAllBytes(knownOldPath, cert.Export(X509ContentType.Pfx, KnownPfxPassword));
             File.WriteAllBytes(lockedPath, cert.Export(X509ContentType.Pfx, UnknownPfxPassword));
+            File.WriteAllBytes(derP8Path, leafCert.GetRSAPrivateKey()!.ExportPkcs8PrivateKey());
+            File.WriteAllBytes(encDerP8KnownPath, leafCert.GetRSAPrivateKey()!.ExportEncryptedPkcs8PrivateKey(KnownPfxPassword, pbe));
+            File.WriteAllBytes(encDerP8LockedPath, leafCert.GetRSAPrivateKey()!.ExportEncryptedPkcs8PrivateKey(UnknownPfxPassword, pbe));
             var inspector = new CertInspector(LoadHostCatalog().CertPasswords);
             var emptyPwInspector = new CertInspector();
             CollectionAssert.Contains(emptyPwInspector.Inspect(new FileInfo(knownPath)).ToList(), "HasPassword");
@@ -996,6 +1332,9 @@ namespace Agent.Tests.PluginTests
             IReadOnlyList<string> knownReasons = inspector.Inspect(new FileInfo(knownPath));
             IReadOnlyList<string> knownOldReasons = inspector.Inspect(new FileInfo(knownOldPath));
             IReadOnlyList<string> lockedReasons = inspector.Inspect(new FileInfo(lockedPath));
+            IReadOnlyList<string> derP8Reasons = inspector.Inspect(new FileInfo(derP8Path));
+            IReadOnlyList<string> encDerP8KnownReasons = inspector.Inspect(new FileInfo(encDerP8KnownPath));
+            IReadOnlyList<string> encDerP8LockedReasons = inspector.Inspect(new FileInfo(encDerP8LockedPath));
 
             // Assert
             CollectionAssert.Contains(pemReasons.ToList(), "HasPrivateKey");
@@ -1021,6 +1360,9 @@ namespace Agent.Tests.PluginTests
             CollectionAssert.Contains(knownOldReasons.ToList(), $"PasswordCracked: {KnownPfxPassword}");
             CollectionAssert.Contains(knownOldReasons.ToList(), "HasPrivateKey");
             CollectionAssert.Contains(lockedReasons.ToList(), "HasPassword");
+            CollectionAssert.AreEquivalent(new[] { "HasPrivateKey", "NoPasswordRequired" }, derP8Reasons.ToList());
+            CollectionAssert.AreEquivalent(new[] { "HasPrivateKey", $"PasswordCracked: {KnownPfxPassword}" }, encDerP8KnownReasons.ToList());
+            CollectionAssert.AreEquivalent(new[] { "HasPrivateKey", "HasPassword", "LookNearbyFor.txtFiles" }, encDerP8LockedReasons.ToList());
         }
 
         [TestMethod]
