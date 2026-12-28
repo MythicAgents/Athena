@@ -89,7 +89,7 @@ namespace Agent.Tests.PluginTests
             {
                 string candidate = Path.Combine(
                     dir.FullName,
-                    "Payload_Type", "athena", "athena", "mythic", "agent_functions", "folder_triage_rules.json");
+                    "Payload_Type", "athena", "athena", "agent_code", "folder-triage", "folder_triage_rules.json");
                 if (File.Exists(candidate))
                 {
                     return File.ReadAllText(candidate);
