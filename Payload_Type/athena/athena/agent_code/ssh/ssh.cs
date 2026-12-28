@@ -214,7 +214,10 @@ namespace Agent
                 {
                     session.Dispose();
                     SendErrorResponse(task_id, "Session already exists for this task.");
+                    return Task.CompletedTask;
                 }
+
+                messageManager.WriteEvent(task_id, "nc", $"SSH {args.username}@{args.hostname}", host);
             }
             catch (Exception e)
             {

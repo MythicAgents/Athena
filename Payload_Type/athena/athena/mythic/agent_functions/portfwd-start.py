@@ -1,6 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.mythicrpc_utilities import process_artifact_response
 from .athena_utils.param_utilities import load_json_arguments, validate_port
 from .athena_utils.plugin_utilities import DirectSubcommandBase
 
@@ -88,4 +89,4 @@ class PortfwdStartCommand(DirectSubcommandBase):
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

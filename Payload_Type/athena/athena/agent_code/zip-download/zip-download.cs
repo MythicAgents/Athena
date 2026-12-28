@@ -320,6 +320,12 @@ namespace Agent
 
                 state.CancelRegistration = downloadJob.cancellationtokensource.Token.Register(state.CloseStreamAndCleanupIfConfigured);
 
+                Dictionary<string, string> processResponse = args.write
+                    ? MessageManagerExtensions.CreateEventsMap(
+                        ("fo", dirInfo.FullName, null),
+                        ("fw", args.destination, null))
+                    : MessageManagerExtensions.CreateEventMap("fo", dirInfo.FullName);
+
                 _messageManager.AddTaskResponse(new DownloadTaskResponse
                 {
                     user_output = SerializeProgress(downloadJob, "started", skippedFiles),
@@ -335,6 +341,7 @@ namespace Agent
                     status = "processed",
                     task_id = downloadJob.task.id,
                     completed = false,
+                    process_response = processResponse,
                 });
             }
             catch (Exception e)

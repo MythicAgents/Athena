@@ -301,7 +301,12 @@ namespace Agent.Tests.PluginTests
             Assert.IsNotNull(spawner.LastOptions);
             Assert.IsTrue(spawner.LastOptions.output);
             Assert.IsFalse(spawner.LastOptions.suspended);
-            Assert.AreEqual(countBeforeStreaming, mm.taskResponses.Count);
+            Assert.AreEqual(countBeforeStreaming + 1, mm.taskResponses.Count);
+            TaskResponse? streamEvResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(streamEvResp);
+            Assert.IsFalse(streamEvResp.completed);
+            Assert.IsNotNull(streamEvResp.process_response);
+            StringAssert.Contains(streamEvResp.process_response["ev"], "cmd.exe /c echo hi");
 
             // Spawn failure
             spawner.SpawnResult = false;

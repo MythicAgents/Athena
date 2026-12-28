@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 from .athena_utils.param_utilities import load_json_arguments
-from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_bytes, get_mythic_file_name
+from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_bytes, get_mythic_file_name, process_artifact_response
 from .athena_utils.plugin_utilities import SubtaskCommandBase
 import donut
 import tempfile
@@ -194,9 +194,10 @@ class InjectAssemblyCommand(SubtaskCommandBase):
             "output": taskData.args.get_arg("output"),
             "parent": taskData.args.get_arg("parent"),
         }
+        commandline = taskData.args.get_arg("commandline")
         display_params = (
             f"{original_file_name} {taskData.args.get_arg('arguments')} "
-            f"into {taskData.args.get_arg('commandline').split(' ')[0]}"
+            f"into {commandline.split(' ')[0]}"
         )
         return await self.create_subtask(
             taskData,
@@ -207,5 +208,5 @@ class InjectAssemblyCommand(SubtaskCommandBase):
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)
 

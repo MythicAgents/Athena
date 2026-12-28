@@ -110,12 +110,19 @@ namespace Agent
                     TechniqueId = technique.id,
                 };
 
+                Dictionary<string, string> eventMap = string.IsNullOrEmpty(args.commandline)
+                    ? MessageManagerExtensions.CreateEventMap("pi", $"Injected into PID {args.pid} ({output.Technique})")
+                    : MessageManagerExtensions.CreateEventsMap(
+                        ("pc", args.commandline, null),
+                        ("pi", $"Injected into spawned process {args.commandline} ({output.Technique})", null));
+
                 if (args.output)
                 {
                     messageManager.WriteNdJson(
                         job.task.id,
                         output,
                         InjectShellcodeJsonContext.Default.InjectShellcodeOutput,
+                        eventMap,
                         completed: false);
                 }
                 else
@@ -124,6 +131,7 @@ namespace Agent
                         job.task.id,
                         output,
                         InjectShellcodeJsonContext.Default.InjectShellcodeOutput,
+                        eventMap,
                         completed: true);
                 }
             }

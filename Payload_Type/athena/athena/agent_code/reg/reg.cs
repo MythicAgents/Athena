@@ -341,6 +341,7 @@ namespace Agent
                     }
                 }
 
+                string fullKey = string.IsNullOrEmpty(subKeyPath) ? hive : $"{hive}\\{subKeyPath}";
                 _messageManager.WriteJson(
                     taskId,
                     new RegQueryOutput
@@ -351,7 +352,8 @@ namespace Agent
                         Subkeys = subkeys,
                         Values = values,
                     },
-                    RegJsonContext.Default.RegQueryOutput);
+                    RegJsonContext.Default.RegQueryOutput,
+                    MessageManagerExtensions.CreateEventMap("rr", fullKey, host));
             }
             catch (Exception e)
             {
@@ -380,6 +382,8 @@ namespace Agent
                 return;
             }
 
+            string fullKey = string.IsNullOrEmpty(subKeyPath) ? hive : $"{hive}\\{subKeyPath}";
+            string valueLabel = string.IsNullOrEmpty(valueName) ? "(Default)" : valueName;
             _messageManager.WriteJson(
                 taskId,
                 new RegAddOutput
@@ -391,7 +395,11 @@ namespace Agent
                     Type = keyType,
                     Added = true,
                 },
-                RegJsonContext.Default.RegAddOutput);
+                RegJsonContext.Default.RegAddOutput,
+                MessageManagerExtensions.CreateEventMap(
+                    "rw",
+                    $"{fullKey}\\{valueLabel} ({keyType}) = {args.keyValue ?? string.Empty}",
+                    host));
         }
 
         private void ExecuteDelete(string taskId, IRegistryKeyAdapter rk, string host, string hive, string subKeyPath, string keyName)
@@ -399,6 +407,7 @@ namespace Agent
             try
             {
                 rk.DeleteValue(keyName, true);
+                string fullKey = string.IsNullOrEmpty(subKeyPath) ? hive : $"{hive}\\{subKeyPath}";
                 _messageManager.WriteJson(
                     taskId,
                     new RegDeleteOutput
@@ -409,7 +418,8 @@ namespace Agent
                         Name = keyName,
                         Deleted = true,
                     },
-                    RegJsonContext.Default.RegDeleteOutput);
+                    RegJsonContext.Default.RegDeleteOutput,
+                    MessageManagerExtensions.CreateEventMap("rd", $"{fullKey}\\{keyName}", host));
             }
             catch (Exception e)
             {

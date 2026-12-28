@@ -54,8 +54,9 @@ class PyExecCommand(CommandBase):
                 required=True,
             )])
         
-        response.DisplayParams = "{} {}".format(original_file_name, taskData.args.get_arg("args"))
+        args = taskData.args.get_arg("args") or ""
+        response.DisplayParams = "{} {}".format(original_file_name, args)
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

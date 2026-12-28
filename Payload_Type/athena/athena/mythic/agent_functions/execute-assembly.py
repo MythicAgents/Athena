@@ -62,12 +62,11 @@ class ExecuteAssemblyCommand(CommandBase):
 
         if taskData.args.get_arg("arguments") is None:
             taskData.args.add_arg("arguments", "")
-        
-        response.DisplayParams = "{} {}".format(
-            original_file_name, 
-            taskData.args.get_arg("arguments"))
+
+        arguments = taskData.args.get_arg("arguments")
+        response.DisplayParams = "{} {}".format(original_file_name, arguments)
         return response
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

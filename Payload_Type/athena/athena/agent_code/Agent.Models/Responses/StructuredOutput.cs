@@ -96,6 +96,23 @@ namespace Agent.Models
         public long Handle { get; set; }
     }
 
+    /// <summary>
+    /// Lightweight post-execution event record carried in <c>TaskResponse.process_response</c>
+    /// for server-side audit/artifact logging.
+    /// </summary>
+    public sealed class ProcessEvent
+    {
+        [JsonPropertyName("a")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("m")]
+        public string Message { get; set; } = string.Empty;
+
+        [JsonPropertyName("h")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Host { get; set; }
+    }
+
     [JsonSourceGenerationOptions(WriteIndented = false)]
     [JsonSerializable(typeof(ErrorOutput))]
     [JsonSerializable(typeof(StreamOutputChunk))]
@@ -104,6 +121,7 @@ namespace Agent.Models
     [JsonSerializable(typeof(TokenListItemOutput))]
     [JsonSerializable(typeof(List<TokenListItemOutput>))]
     [JsonSerializable(typeof(TokenActionOutput))]
+    [JsonSerializable(typeof(ProcessEvent))]
     [JsonSerializable(typeof(Dictionary<string, string>))]
     public partial class StructuredOutputJsonContext : JsonSerializerContext
     {

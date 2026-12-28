@@ -77,6 +77,16 @@ namespace Agent
 
                 if (await this.spawner.Spawn(so))
                 {
+                    string evMsg = args.commandline;
+                    if (!string.IsNullOrEmpty(args.spoofedcommandline))
+                    {
+                        evMsg += $" (spoofed: {args.spoofedcommandline})";
+                    }
+                    if (args.parent > 0)
+                    {
+                        evMsg += $" (ppid: {args.parent})";
+                    }
+
                     if (!so.output)
                     {
                         var output = new ExecOutput
@@ -89,7 +99,16 @@ namespace Agent
                             Started = true,
                         };
 
-                        messageManager.WriteJson(job.task.id, output, ExecJsonContext.Default.ExecOutput, completed: true);
+                        messageManager.WriteJson(
+                            job.task.id,
+                            output,
+                            ExecJsonContext.Default.ExecOutput,
+                            MessageManagerExtensions.CreateEventMap("pc", evMsg),
+                            completed: true);
+                    }
+                    else
+                    {
+                        messageManager.WriteEvent(job.task.id, "pc", evMsg);
                     }
                     return;
                 }

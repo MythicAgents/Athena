@@ -630,10 +630,14 @@ namespace Agent.Capture
                         newServer = this.CreateListener(job.task.parameters, job.task.id, () => OnServerStopped(newServer!));
                         farm = newServer;
                         running = true;
+                        string listenerDetail = newServer.Tls
+                            ? $"WebDAV listener on port {newServer.ListeningPort} (tls)"
+                            : $"WebDAV listener on port {newServer.ListeningPort}";
                         this.messageManager.WriteNdJson(
                             job.task.id,
                             new FarmerEventOutput { Event = "started", Port = newServer.ListeningPort, Tls = newServer.Tls },
-                            FarmerJsonContext.Default.FarmerEventOutput);
+                            FarmerJsonContext.Default.FarmerEventOutput,
+                            MessageManagerExtensions.CreateEventMap("nl", listenerDetail));
                     }
                     catch (Exception e)
                     {

@@ -73,7 +73,13 @@ namespace Agent
                     Moved = true,
                 };
 
-                _messageManager.WriteJson(job.task.id, output, MvJsonContext.Default.MvOutput);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    MvJsonContext.Default.MvOutput,
+                    MessageManagerExtensions.CreateEventsMap(
+                        ("fw", destination, null),
+                        ("fd", source, null)));
             }
             catch (Exception e)
             {

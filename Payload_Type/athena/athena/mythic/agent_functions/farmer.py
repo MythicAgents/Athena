@@ -3,6 +3,7 @@ from mythic_container.MythicCommandBase import *
 
 import re
 
+from .athena_utils.mythicrpc_utilities import process_artifact_response
 from .athena_utils.param_utilities import load_json_arguments, validate_port
 
 class FarmerArguments(TaskArguments):
@@ -120,4 +121,4 @@ Usage: farmer [port] [-ssl] [-thumbprint <sha1>] [-auth ntlm|basic]
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

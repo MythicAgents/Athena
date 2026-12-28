@@ -94,6 +94,10 @@ namespace Agent
                     task_id = job.task.id,
                     user_output = userOutputJson,
                     completed = true,
+                    process_response = MessageManagerExtensions.CreateEventMap(
+                        "fd",
+                        reportedPath,
+                        isRemote ? resolvedHost : null),
                     removed_files = new List<DeletedFile>
                     {
                         new DeletedFile

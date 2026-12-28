@@ -94,24 +94,19 @@ namespace Agent
             try
             {
                 CancellationToken jobToken = job.cancellationtokensource?.Token ?? CancellationToken.None;
+                string[] cleanedHosts = hosts.Select(h => h.Trim()).Where(h => !string.IsNullOrEmpty(h)).ToArray();
+                string[] cleanedPorts = ports.Select(p => p.Trim()).Where(p => !string.IsNullOrEmpty(p)).ToArray();
 
-                await Parallel.ForEachAsync(hosts, jobToken, async (rawHost, ct) =>
+                await Parallel.ForEachAsync(cleanedHosts, jobToken, async (host, ct) =>
                 {
-                    string host = rawHost.Trim();
-                    if (string.IsNullOrEmpty(host))
+                    foreach (var portStr in cleanedPorts)
                     {
-                        return;
-                    }
-
-                    foreach (var rawPort in ports)
-                    {
-                        string portStr = rawPort.Trim();
                         TestPortResultOutput result = await CheckPortAsync(host, portStr, ct);
                         messageManager.WriteNdJson(job.task.id, result, TestPortJsonContext.Default.TestPortResultOutput);
                     }
                 });
 
-                messageManager.WriteComplete(job.task.id);
+                messageManager.WriteComplete(job.task.id, BuildPortScanEvents(cleanedHosts, cleanedPorts));
             }
             catch (Exception e)
             {
@@ -122,6 +117,27 @@ namespace Agent
                     completed: true,
                     status: "error");
             }
+        }
+
+        private static Dictionary<string, string>? BuildPortScanEvents(string[] hosts, string[] ports)
+        {
+            if (hosts.Length == 0 || ports.Length == 0)
+            {
+                return null;
+            }
+
+            const int MaxInlinePorts = 10;
+            string portSummary = ports.Length <= MaxInlinePorts
+                ? string.Join(",", ports)
+                : $"{ports.Length} ports ({MessageManagerExtensions.FormatItemPreview(ports, separator: ",")})";
+
+            if (hosts.Length == 1)
+            {
+                return MessageManagerExtensions.CreateEventMap("nc", $"TCP port scan {hosts[0]} ({portSummary})", hosts[0]);
+            }
+
+            string hostPreview = MessageManagerExtensions.FormatItemPreview(hosts);
+            return MessageManagerExtensions.CreateEventMap("nc", $"TCP port scan {hosts.Length} hosts ({hostPreview}) ({portSummary})");
         }
 
         private static async Task<TestPortResultOutput> CheckPortAsync(string host, string portStr, CancellationToken ct)

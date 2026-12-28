@@ -61,7 +61,11 @@ namespace Agent
                     Bytes = fileBytes,
                 };
 
-                _messageManager.WriteJson(job.task.id, output, CatJsonContext.Default.CatOutput);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    CatJsonContext.Default.CatOutput,
+                    MessageManagerExtensions.CreateEventMap("fo", cleanPath));
             }
             catch (Exception e)
             {

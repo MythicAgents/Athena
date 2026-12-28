@@ -1,6 +1,8 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
+from .athena_utils.mythicrpc_utilities import process_artifact_response
+
 class GetClipboardArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
         super().__init__(command_line, **kwargs)
@@ -32,5 +34,5 @@ class GetClipboardCommand(CommandBase):
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)
 

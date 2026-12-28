@@ -143,6 +143,7 @@ namespace Agent
             public void AddDatagram(DatagramSource source, ServerDatagram dg) => _inner.AddDatagram(source, dg);
             public void Write(string? output, string task_id, bool completed, string status) => _inner.Write(output, task_id, completed, status);
             public void WriteRawJson(string task_id, string json, bool completed = true, string status = "") => _inner.WriteRawJson(task_id, json, completed, status);
+            public void WriteRawJson(string task_id, string json, Dictionary<string, string>? processResponse, bool completed = true, string status = "") => _inner.WriteRawJson(task_id, json, processResponse, completed, status);
 
             public void WriteRawNdJson(string task_id, string jsonLine, bool completed = false, string status = "")
             {

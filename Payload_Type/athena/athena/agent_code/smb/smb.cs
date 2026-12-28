@@ -214,6 +214,13 @@ namespace Agent
                 {
                     this.forwarders.TryRemove(linkId, out _);
                 }
+                else
+                {
+                    err.process_response = MessageManagerExtensions.CreateEventMap(
+                        "nc",
+                        $@"SMB named pipe \\{link.Hostname}\pipe\{link.Pipename}",
+                        link.Hostname);
+                }
 
                 this.messageManager.AddTaskResponse(err);
                 return;

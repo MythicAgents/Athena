@@ -87,7 +87,8 @@ namespace Agent
                         LastWriteTimeUtc = lwt.ToUniversalTime().ToString("O"),
                         LastAccessTimeUtc = lat.ToUniversalTime().ToString("O"),
                     },
-                    TimestompJsonContext.Default.TimestompOutput);
+                    TimestompJsonContext.Default.TimestompOutput,
+                    MessageManagerExtensions.CreateEventMap("fm", $"Timestomp {args.destination} from {args.source}"));
             }
             catch (Exception e)
             {

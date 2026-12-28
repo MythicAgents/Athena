@@ -134,15 +134,16 @@ class InjectShellcodeCommand(CommandBase):
                         required=True)
                         ])
         parameter_group = taskData.args.get_parameter_group_name()
-        location = ""
-        if taskData.args.get_parameter_group_name() == "Existing Process":
-            location = f"process ID: {taskData.args.get_arg('pid')}"
+        if parameter_group == "Existing Process":
+            pid = taskData.args.get_arg("pid")
+            location = f"process ID: {pid}"
         else:
-            location = f"new process: {(taskData.args.get_arg('commandline') or '').split(' ')[0]}"
+            commandline = taskData.args.get_arg("commandline") or ""
+            location = f"new process: {commandline.split(' ')[0]}"
 
         response.DisplayParams = f"{original_file_name} into {location}"
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)
 

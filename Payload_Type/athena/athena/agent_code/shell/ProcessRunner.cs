@@ -70,6 +70,12 @@ namespace Agent
                     DisposeProcess();
                     return false;
                 }
+                int pid = 0;
+                try { pid = this.process.Id; } catch { }
+                messageManager.WriteEvent(
+                    this.task_id,
+                    "pc",
+                    pid > 0 ? $"{this.command} (PID: {pid})" : this.command);
                 this.process.BeginErrorReadLine();
                 this.process.BeginOutputReadLine();
                 this.process.Exited += Process_Exited;

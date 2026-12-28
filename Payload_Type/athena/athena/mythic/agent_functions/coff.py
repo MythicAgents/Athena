@@ -292,13 +292,14 @@ class CoffCommand(CommandBase):
             taskData.args.remove_arg("argument_array")
 
         # Set display parameters
+        function_name = taskData.args.get_arg("functionName")
         response.DisplayParams = "-coffFile {} -functionName {} -timeout {} -arguments {}".format(
             original_file_name,
-            taskData.args.get_arg("functionName"),
+            function_name,
             taskData.args.get_arg("timeout"),
             taskData.args.get_arg("arguments"),
         )
 
         return response
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

@@ -119,7 +119,10 @@ namespace Agent.Tests.TestClasses
             }.ToJson());
         }
 
-        public void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
+        public void WriteRawJson(string task_id, string json, bool completed = true, string status = "") =>
+            WriteRawJson(task_id, json, null, completed, status);
+
+        public void WriteRawJson(string task_id, string json, Dictionary<string, string>? processResponse, bool completed = true, string status = "")
         {
             if (string.IsNullOrEmpty(task_id))
             {
@@ -137,6 +140,7 @@ namespace Agent.Tests.TestClasses
                 user_output = json ?? string.Empty,
                 completed = completed,
                 status = status,
+                process_response = processResponse!,
             }.ToJson());
         }
 

@@ -118,6 +118,15 @@ namespace Agent
                 tokenOptions.process_id = 0;
                 TokenTaskResponse response = this.tokenManager.AddToken(hToken, tokenOptions, job.task.id);
                 ownershipTransferred = !string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase);
+                if (ownershipTransferred)
+                {
+                    string identity = string.IsNullOrWhiteSpace(tokenOptions.domain)
+                        ? tokenOptions.username
+                        : $"{tokenOptions.domain}\\{tokenOptions.username}";
+                    response.process_response = MessageManagerExtensions.CreateEventMap(
+                        "ac",
+                        $"LogonUser {identity} (netOnly={tokenOptions.netOnly})");
+                }
                 messageManager.AddTaskResponse(response);
                 return;
             }
@@ -190,6 +199,12 @@ namespace Agent
                 };
                 TokenTaskResponse response = this.tokenManager.AddToken(dupHandle, tokenOptions, job.task.id);
                 dupOwnershipTransferred = !string.Equals(response.status, "error", StringComparison.OrdinalIgnoreCase);
+                if (dupOwnershipTransferred)
+                {
+                    response.process_response = MessageManagerExtensions.CreateEventMap(
+                        "ac",
+                        $"OpenProcessToken / DuplicateTokenEx PID {proc.Id}");
+                }
 
                 messageManager.AddTaskResponse(response);
             }

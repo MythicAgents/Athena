@@ -302,7 +302,17 @@ namespace Agent
             }
 
             SafeDispose(previousSession);
-            WriteActionOutput(taskId, "connect", resolvedDomain, connected: true, $"Successfully bound to LDAP at {resolvedDomain}");
+            string targetHost = string.IsNullOrWhiteSpace(args.server) ? resolvedDomain : args.server.Trim();
+            string evMsg = string.IsNullOrWhiteSpace(args.username)
+                ? $"LDAP bind {targetHost}"
+                : $"LDAP bind {targetHost} as {args.username.Trim()}";
+            WriteActionOutput(
+                taskId,
+                "connect",
+                resolvedDomain,
+                connected: true,
+                $"Successfully bound to LDAP at {resolvedDomain}",
+                MessageManagerExtensions.CreateEventMap("nc", evMsg, targetHost));
         }
 
         private static bool TryGetDomain(DsArgs args, out string resolvedDomain)
@@ -463,7 +473,11 @@ namespace Agent
                 };
                 IReadOnlyList<SearchResultEntry> entries = session.Search(request);
                 List<DsEntryOutput> output = ConvertSearchEntries(entries);
-                _messageManager.WriteJson(taskId, output, DsJsonContext.Default.ListDsEntryOutput);
+                _messageManager.WriteJson(
+                    taskId,
+                    output,
+                    DsJsonContext.Default.ListDsEntryOutput,
+                    MessageManagerExtensions.CreateEventMap("nc", $"LDAP query {searchBase} {ldapFilter}", currentDomain));
             }
             catch (Exception e)
             {
@@ -471,7 +485,13 @@ namespace Agent
             }
         }
 
-        private void WriteActionOutput(string taskId, string action, string targetDomain, bool connected, string message)
+        private void WriteActionOutput(
+            string taskId,
+            string action,
+            string targetDomain,
+            bool connected,
+            string message,
+            Dictionary<string, string>? processResponse = null)
         {
             _messageManager.WriteJson(
                 taskId,
@@ -482,7 +502,8 @@ namespace Agent
                     Connected = connected,
                     Message = message,
                 },
-                DsJsonContext.Default.DsActionOutput);
+                DsJsonContext.Default.DsActionOutput,
+                processResponse);
         }
 
         private static void SafeDispose(IDisposable? disposable)

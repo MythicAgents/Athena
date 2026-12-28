@@ -50,7 +50,11 @@ namespace Agent
                     Created = true,
                 };
 
-                _messageManager.WriteJson(job.task.id, output, MkdirJsonContext.Default.MkdirOutput);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    MkdirJsonContext.Default.MkdirOutput,
+                    MessageManagerExtensions.CreateEventMap("fc", dir.FullName));
             }
             catch (Exception e)
             {

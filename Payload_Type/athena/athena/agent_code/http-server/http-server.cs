@@ -243,7 +243,8 @@ namespace Agent
                             Port = port,
                             Timestamp = DateTime.UtcNow.ToString("O"),
                         },
-                        HttpServerJsonContext.Default.HttpServerEventOutput);
+                        HttpServerJsonContext.Default.HttpServerEventOutput,
+                        MessageManagerExtensions.CreateEventMap("nl", $"HTTP server listening on port {port}"));
 
                     while (!cts.IsCancellationRequested)
                     {
@@ -411,17 +412,19 @@ namespace Agent
             {
                 byte[] fileContent = Convert.FromBase64String(fileContents);
                 availableFiles[fileName] = fileContent;
+                string hostedPath = $"/{fileName.TrimStart('/')}";
                 messageManager.WriteJson(
                     task_id,
                     new HttpServerActionOutput
                     {
                         Action = "host",
                         FileName = fileName,
-                        Path = $"/{fileName.TrimStart('/')}",
+                        Path = hostedPath,
                         Size = fileContent.Length,
                         Hosted = true,
                     },
-                    HttpServerJsonContext.Default.HttpServerActionOutput);
+                    HttpServerJsonContext.Default.HttpServerActionOutput,
+                    MessageManagerExtensions.CreateEventMap("ac", $"HTTP server host {hostedPath}"));
             }
             catch (Exception ex)
             {

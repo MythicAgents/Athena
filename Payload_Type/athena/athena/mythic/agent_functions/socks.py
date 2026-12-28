@@ -1,6 +1,7 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
+from .athena_utils.mythicrpc_utilities import create_mythic_artifact
 from .athena_utils.param_utilities import load_json_arguments, validate_port
 
 
@@ -119,6 +120,12 @@ socks <port>"""
                 )
             )
         else:
+            if action == "start":
+                await create_mythic_artifact(
+                    taskData.Task.ID,
+                    f"SOCKS5 proxy on port {port}",
+                    "Network Listen",
+                )
             response.DisplayParams = success_display
             response.TaskStatus = MythicStatus.Success
             response.Completed = True

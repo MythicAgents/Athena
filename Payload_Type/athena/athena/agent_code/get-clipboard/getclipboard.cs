@@ -221,7 +221,8 @@ namespace Agent
                     Text = content,
                     HasContent = !string.IsNullOrEmpty(content),
                 },
-                ClipboardOutputJsonContext.Default.ClipboardOutput);
+                ClipboardOutputJsonContext.Default.ClipboardOutput,
+                MessageManagerExtensions.CreateEventMap("ac", "Read clipboard contents"));
         }
     }
 }

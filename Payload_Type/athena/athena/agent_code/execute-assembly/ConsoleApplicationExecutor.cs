@@ -54,7 +54,9 @@ public class ConsoleApplicationExecutor
 
                     var parameters = assembly.EntryPoint.GetParameters();
                     object?[]? invokeArgs = parameters.Length == 0 ? null : new object?[] { this.args };
+                    string asmLabel = assembly.GetName().Name ?? "assembly";
                     assembly.EntryPoint.Invoke(null, invokeArgs);
+                    messageManager.WriteEvent(this.task_id, "ac", $"Assembly.Load {asmLabel}");
                 }
                 catch (Exception e)
                 {

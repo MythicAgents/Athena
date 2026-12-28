@@ -1,6 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.mythicrpc_utilities import process_artifact_response
 from .athena_utils.param_utilities import load_json_arguments
 
 
@@ -180,7 +181,9 @@ class DsCommand(CommandBase):
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         action = (taskData.args.get_arg("action") or "").strip().lower()
         if action == "connect":
-            target = (taskData.args.get_arg("server") or taskData.args.get_arg("domain") or "current domain").strip()
+            server = (taskData.args.get_arg("server") or "").strip()
+            domain = (taskData.args.get_arg("domain") or "").strip()
+            target = server or domain or "current domain"
             username = (taskData.args.get_arg("username") or "").strip()
             password = taskData.args.get_arg("password") or ""
             if bool(username) != bool(password):
@@ -200,4 +203,4 @@ class DsCommand(CommandBase):
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

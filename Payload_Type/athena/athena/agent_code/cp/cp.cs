@@ -84,7 +84,11 @@ namespace Agent
                     Copied = true,
                 };
 
-                _messageManager.WriteJson(job.task.id, output, CpJsonContext.Default.CpOutput);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    CpJsonContext.Default.CpOutput,
+                    MessageManagerExtensions.CreateEventMap("fw", $"{source} -> {destination}"));
             }
             catch (Exception e)
             {

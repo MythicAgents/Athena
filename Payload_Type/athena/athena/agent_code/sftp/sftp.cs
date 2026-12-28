@@ -361,6 +361,9 @@ namespace sftp
                 },
                 user_output = string.Empty,
                 completed = false,
+                process_response = isCompleted
+                    ? MessageManagerExtensions.CreateEventMap("fo", downloadJob.path, downloadJob.host)
+                    : null!,
             };
 
             messageManager.AddTaskResponse(downloadResponse);
@@ -471,6 +474,7 @@ namespace sftp
                         full_path = uploadJob.path,
                     },
                     completed = false,
+                    process_response = MessageManagerExtensions.CreateEventMap("fw", uploadJob.path, uploadJob.host),
                 };
                 CompleteFileJob(response.task_id, removeDownload: false, removeUpload: true);
                 ReturnOutput($"Successfully uploaded file to {uploadJob.path}", uploadJob.task_id);
@@ -539,6 +543,7 @@ namespace sftp
             try
             {
                 client.CreateDirectory(targetDir);
+                messageManager.WriteEvent(task_id, "fc", targetDir, client.Host);
                 ReturnOutput("Successfully created directory", task_id);
             }
             catch (Exception e)
@@ -578,6 +583,7 @@ namespace sftp
                 if (session.IsConnected && sessions.TryAdd(task_id, session))
                 {
                     string guid = Guid.NewGuid().ToString();
+                    messageManager.WriteEvent(task_id, "nc", $"SFTP {session.Username}@{args.hostname}", session.Host);
                     ReturnOutput($"Successfully initiated session {session.Username}@{session.Host} - {guid}", task_id);
                     return;
                 }
@@ -688,6 +694,7 @@ namespace sftp
             try
             {
                 client.Delete(targetPath);
+                messageManager.WriteEvent(task_id, "fd", targetPath, client.Host);
                 ReturnOutput($"Successfully deleted {targetPath}", task_id);
             }
             catch (Exception e)

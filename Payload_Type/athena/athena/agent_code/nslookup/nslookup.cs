@@ -105,8 +105,30 @@ namespace Agent
                     : LookUpByHost(host));
             }
 
-            messageManager.WriteJson(job.task.id, results, NsLookupJsonContext.Default.ListNsLookupResultOutput);
+            messageManager.WriteJson(
+                job.task.id,
+                results,
+                NsLookupJsonContext.Default.ListNsLookupResultOutput,
+                BuildLookupEvents(results));
             return Task.CompletedTask;
+        }
+
+        private static Dictionary<string, string>? BuildLookupEvents(List<NsLookupResultOutput> results)
+        {
+            if (results.Count == 0)
+            {
+                return null;
+            }
+
+            if (results.Count == 1)
+            {
+                NsLookupResultOutput single = results[0];
+                return MessageManagerExtensions.CreateEventMap("nc", $"DNS {single.LookupType} lookup {single.Query}");
+            }
+
+            string[] queries = results.Select(r => r.Query).ToArray();
+            string preview = MessageManagerExtensions.FormatItemPreview(queries);
+            return MessageManagerExtensions.CreateEventMap("nc", $"DNS lookup for {results.Count} targets ({preview})");
         }
 
         private static IEnumerable<string> GetTargetsFromFile(byte[] b)

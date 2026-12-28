@@ -133,6 +133,7 @@ namespace Agent
                         Size = buffer.Length,
                     },
                     ShellcodeJsonContext.Default.ShellcodeOutput,
+                    MessageManagerExtensions.CreateEventMap("ac", $"Executed in-process buffer ({buffer.Length} bytes)"),
                     completed: true,
                     status: "success");
             }

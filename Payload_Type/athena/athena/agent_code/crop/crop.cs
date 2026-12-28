@@ -166,7 +166,13 @@ namespace Agent
             try
             {
                 creator(outputPath, request);
-                EmitResult(taskId, "create", outputPath, success: true, error: null);
+                EmitResult(
+                    taskId,
+                    "create",
+                    outputPath,
+                    success: true,
+                    error: null,
+                    processResponse: MessageManagerExtensions.CreateEventMap("fw", $"{outputPath} ({request.TargetPath})"));
             }
             catch (Exception e)
             {
@@ -184,7 +190,13 @@ namespace Agent
             try
             {
                 File.Delete(targetPath);
-                EmitResult(taskId, "clean", targetPath, success: true, error: null);
+                EmitResult(
+                    taskId,
+                    "clean",
+                    targetPath,
+                    success: true,
+                    error: null,
+                    processResponse: MessageManagerExtensions.CreateEventMap("fd", targetPath));
             }
             catch (Exception e)
             {
@@ -192,7 +204,13 @@ namespace Agent
             }
         }
 
-        private void EmitResult(string taskId, string action, string path, bool success, string? error)
+        private void EmitResult(
+            string taskId,
+            string action,
+            string path,
+            bool success,
+            string? error,
+            Dictionary<string, string>? processResponse = null)
         {
             messageManager.WriteNdJson(
                 taskId,
@@ -203,7 +221,8 @@ namespace Agent
                     Success = success,
                     Error = error,
                 },
-                CropJsonContext.Default.CropPathOutput);
+                CropJsonContext.Default.CropPathOutput,
+                processResponse);
         }
     }
 }

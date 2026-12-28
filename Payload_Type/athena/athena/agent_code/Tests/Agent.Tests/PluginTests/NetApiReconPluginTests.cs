@@ -122,6 +122,14 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual(JsonValueKind.Null, host2.RootElement.GetProperty("error").ValueKind);
             }
 
+            Assert.IsNotNull(csvResponses[3].process_response);
+            Assert.IsTrue(csvResponses[3].process_response.TryGetValue("ev", out string? sessionsEvJson));
+            using (JsonDocument evDoc = JsonDocument.Parse(sessionsEvJson!))
+            {
+                Assert.AreEqual("ac", evDoc.RootElement.GetProperty("a").GetString());
+                Assert.AreEqual("NetSessionEnum 2 hosts (dc01, fs01)", evDoc.RootElement.GetProperty("m").GetString());
+            }
+
             // Base64 targetlist with mixed line endings and blank lines
             queried.Clear();
             string fileB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("srv-a\r\n\nsrv-b\n"));
@@ -208,6 +216,25 @@ namespace Agent.Tests.PluginTests
                 Assert.AreEqual("broken-host", broken.RootElement.GetProperty("host").GetString());
                 Assert.AreEqual(0, broken.RootElement.GetProperty("shares").GetArrayLength());
                 Assert.AreEqual("rpc-failure", broken.RootElement.GetProperty("error").GetString());
+            }
+
+            Assert.IsNotNull(responses[0].process_response);
+            Assert.IsTrue(responses[0].process_response.TryGetValue("host_shares", out string? hostSharesJson));
+            using (JsonDocument prDoc = JsonDocument.Parse(hostSharesJson!))
+            {
+                Assert.AreEqual("dc01", prDoc.RootElement.GetProperty("host").GetString());
+                Assert.AreEqual(2, prDoc.RootElement.GetProperty("shares").GetArrayLength());
+            }
+
+            Assert.IsNull(responses[1].process_response);
+
+            Assert.IsNotNull(responses[2].process_response);
+            Assert.IsTrue(responses[2].process_response.TryGetValue("ev", out string? shareEvJson));
+            using (JsonDocument evDoc = JsonDocument.Parse(shareEvJson!))
+            {
+                Assert.AreEqual("ac", evDoc.RootElement.GetProperty("a").GetString());
+                Assert.AreEqual("NetShareEnum dc01", evDoc.RootElement.GetProperty("m").GetString());
+                Assert.AreEqual("dc01", evDoc.RootElement.GetProperty("h").GetString());
             }
         }
 

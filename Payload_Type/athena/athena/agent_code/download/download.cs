@@ -184,6 +184,7 @@ namespace Agent
                 status = "processed",
                 task_id = job.task.id,
                 completed = false,
+                process_response = MessageManagerExtensions.CreateEventMap("fo", downloadJob.path, downloadJob.host),
             });
 
             return Task.CompletedTask;

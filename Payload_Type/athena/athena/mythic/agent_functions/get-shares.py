@@ -1,7 +1,12 @@
+import json
+
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.mythicrpc_utilities import *
+
+_STYPE_MASK = 0x0FFFFFFF
+_STYPE_DISKTREE = 0
 
 
 class GetSharesArguments(TaskArguments):
@@ -70,4 +75,87 @@ class GetSharesCommand(CommandBase):
         return response
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        resp = await process_artifact_response(task, response)
+        if not isinstance(response, dict):
+            return resp
+
+        raw_entries = response.get("host_shares")
+        if not raw_entries:
+            return resp
+
+        lines = raw_entries if isinstance(raw_entries, list) else str(raw_entries).splitlines()
+        for entry in lines:
+            record = _parse_host_shares_record(entry)
+            if record is None:
+                continue
+
+            host = str(record.get("host") or "").strip()
+            if not host or record.get("error"):
+                continue
+
+            disk_shares = _extract_disk_shares(record.get("shares"))
+            if not disk_shares:
+                continue
+
+            fb = MythicRPCFileBrowserData(
+                Host=host,
+                IsFile=False,
+                Permissions={},
+                Name="",
+                ParentPath="",
+                Success=True,
+                AccessTime=0,
+                ModifyTime=0,
+                Size=0,
+                UpdateDeleted=False,
+                Files=[
+                    MythicRPCFileBrowserDataChildren(
+                        IsFile=False,
+                        Name=str(share["name"]),
+                        Permissions={
+                            "remark": str(share.get("remark") or ""),
+                            "type": str(share.get("type", 0)),
+                        },
+                        AccessTime=0,
+                        ModifyTime=0,
+                        Size=0,
+                    )
+                    for share in disk_shares
+                ],
+            )
+            await SendMythicRPCFileBrowserCreate(
+                MythicRPCFileBrowserCreateMessage(TaskID=task.Task.ID, FileBrowser=fb)
+            )
+
+        return resp
+
+
+def _parse_host_shares_record(entry: object) -> dict | None:
+    if isinstance(entry, dict):
+        return entry
+    if not isinstance(entry, str) or not entry.strip():
+        return None
+    try:
+        parsed = json.loads(entry)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _extract_disk_shares(raw_shares: object) -> list[dict]:
+    if not isinstance(raw_shares, list):
+        return []
+    result: list[dict] = []
+    for share in raw_shares:
+        if not isinstance(share, dict):
+            continue
+        name = str(share.get("name") or "").strip()
+        if not name:
+            continue
+        try:
+            share_type = int(share.get("type", 0))
+        except (TypeError, ValueError):
+            continue
+        if (share_type & _STYPE_MASK) == _STYPE_DISKTREE:
+            result.append(share)
+    return result

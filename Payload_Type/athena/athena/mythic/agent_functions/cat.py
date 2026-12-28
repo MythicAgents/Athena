@@ -3,6 +3,7 @@ import json
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.mythicrpc_utilities import process_artifact_response
 from .athena_utils.path_utilities import strip_matching_quotes
 
 
@@ -75,4 +76,4 @@ class CatCommand(CommandBase):
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

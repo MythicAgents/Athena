@@ -72,10 +72,14 @@ namespace Agent
                 string[] argv = Misc.SplitCommandLine(pyArgs.args);
 
                 string output = pythonManager.ExecuteScript(scriptContents, argv);
+                string evMsg = string.IsNullOrWhiteSpace(pyArgs.args)
+                    ? "Executed IronPython script"
+                    : $"Executed IronPython script ({pyArgs.args})";
                 messageManager.WriteJson(
                     job.task.id,
                     new PythonExecOutput { Output = output ?? string.Empty },
-                    PythonExecJsonContext.Default.PythonExecOutput);
+                    PythonExecJsonContext.Default.PythonExecOutput,
+                    MessageManagerExtensions.CreateEventMap("ac", evMsg));
             }
             catch (Exception e)
             {

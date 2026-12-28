@@ -75,7 +75,11 @@ namespace Agent
                     Created = true,
                 };
 
-                _messageManager.WriteJson(job.task.id, output, ZipJsonContext.Default.ZipOutput);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    ZipJsonContext.Default.ZipOutput,
+                    MessageManagerExtensions.CreateEventMap("fw", $"{args.destination} (from {args.source})"));
             }
             catch (Exception e)
             {

@@ -5,7 +5,7 @@ from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
 from .athena_utils.param_utilities import load_json_arguments
-from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_name
+from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_name, process_artifact_response
 
 DEFAULT_MAX_GREP_SIZE = 1_000_000
 DEFAULT_CONTEXT_BYTES = 200
@@ -279,4 +279,4 @@ class FolderTriageCommand(CommandBase):
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        return PTTaskProcessResponseMessageResponse(TaskID=task.Task.ID, Success=True)
+        return await process_artifact_response(task, response)

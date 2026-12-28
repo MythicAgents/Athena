@@ -74,6 +74,9 @@ namespace Agent
                 }
 
                 BofRunnerOutput bro = await Task.Run(() => br.RunBof(0));
+                string fnName = args.TryGetValue("functionName", out var rawFn) && !string.IsNullOrEmpty(rawFn)
+                    ? rawFn
+                    : "go";
                 messageManager.WriteJson(
                     job.task.id,
                     new CoffOutput
@@ -82,7 +85,8 @@ namespace Agent
                         ExitCode = bro.ExitCode,
                         Success = bro.ExitCode == 0,
                     },
-                    CoffJsonContext.Default.CoffOutput);
+                    CoffJsonContext.Default.CoffOutput,
+                    MessageManagerExtensions.CreateEventMap("ac", $"Executed COFF ({fnName}, exit={bro.ExitCode})"));
             }
             catch (Exception e)
             {

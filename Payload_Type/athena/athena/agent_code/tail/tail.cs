@@ -85,7 +85,11 @@ namespace Agent
                     Lines = lines.ToList(),
                 };
 
-                _messageManager.WriteJson(job.task.id, output, TailJsonContext.Default.TailOutput);
+                _messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    TailJsonContext.Default.TailOutput,
+                    MessageManagerExtensions.CreateEventMap("fo", args.path));
             }
             catch (Exception e)
             {
@@ -152,9 +156,19 @@ namespace Agent
             using (var streamReader = new StreamReader(fileStream))
             {
                 Queue<string> initialLines = ReadTailLines(streamReader, args.lines);
-                foreach (string initialLine in initialLines)
+                Dictionary<string, string> openEvent = MessageManagerExtensions.CreateEventMap("fo", fullPath);
+                if (initialLines.Count == 0)
                 {
-                    EmitWatchLine(taskId, args.path, initialLine);
+                    _messageManager.WriteEvent(taskId, "fo", fullPath);
+                }
+                else
+                {
+                    bool firstLine = true;
+                    foreach (string initialLine in initialLines)
+                    {
+                        EmitWatchLine(taskId, args.path, initialLine, firstLine ? openEvent : null);
+                        firstLine = false;
+                    }
                 }
 
                 object readLock = new object();
@@ -220,7 +234,7 @@ namespace Agent
             _messageManager.WriteComplete(taskId);
         }
 
-        private void EmitWatchLine(string taskId, string path, string line)
+        private void EmitWatchLine(string taskId, string path, string line, Dictionary<string, string>? processResponse = null)
         {
             var record = new TailLineOutput
             {
@@ -228,7 +242,7 @@ namespace Agent
                 Line = line.Replace("\r", string.Empty).Replace("\n", string.Empty),
             };
 
-            _messageManager.WriteNdJson(taskId, record, TailJsonContext.Default.TailLineOutput);
+            _messageManager.WriteNdJson(taskId, record, TailJsonContext.Default.TailLineOutput, processResponse);
         }
     }
 }

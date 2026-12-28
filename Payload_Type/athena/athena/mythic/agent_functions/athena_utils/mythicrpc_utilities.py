@@ -1,5 +1,11 @@
 import base64
+import json
 
+import mythic_container.MythicRPC as mythic_rpc
+from mythic_container.MythicCommandBase import (
+    PTTaskMessageAllData,
+    PTTaskProcessResponseMessageResponse,
+)
 from mythic_container.MythicRPC import (
     MythicRPCFileCreateMessage,
     MythicRPCFileCreateMessageResponse,
@@ -52,3 +58,79 @@ async def create_mythic_file(
     if not file_create_resp.Success:
         raise Exception(f"Failed to create file: {file_create_resp.Error}")
     return file_create_resp
+
+
+async def create_mythic_artifact(
+    task_id: int,
+    artifact_message: str,
+    base_artifact_type: str,
+    artifact_host: str | None = None,
+) -> None:
+    if not artifact_message:
+        return
+    await mythic_rpc.SendMythicRPCArtifactCreate(
+        mythic_rpc.MythicRPCArtifactCreateMessage(
+            TaskID=task_id,
+            ArtifactMessage=artifact_message,
+            BaseArtifactType=base_artifact_type,
+            ArtifactHost=artifact_host,
+        )
+    )
+
+
+_ARTIFACT_ACTION_MAP: dict[str, str] = {
+    "pc": "Process Create",
+    "pi": "Process Inject",
+    "fw": "File Write",
+    "fc": "File Create",
+    "fd": "File Delete",
+    "fo": "File Open",
+    "fm": "File Modify",
+    "rr": "Registry Read",
+    "rw": "Registry Write",
+    "rd": "Registry Delete",
+    "nc": "Network Connection",
+    "nl": "Network Listen",
+    "ac": "API Called",
+}
+
+
+async def process_artifact_response(
+    task: PTTaskMessageAllData,
+    response: object,
+) -> PTTaskProcessResponseMessageResponse:
+    resp = PTTaskProcessResponseMessageResponse(TaskID=task.Task.ID, Success=True)
+    if not isinstance(response, dict):
+        return resp
+
+    raw_events = response.get("ev")
+    if not raw_events:
+        return resp
+
+    lines = raw_events if isinstance(raw_events, list) else str(raw_events).splitlines()
+    for entry in lines:
+        if isinstance(entry, dict):
+            record = entry
+        elif isinstance(entry, str) and entry.strip():
+            try:
+                record = json.loads(entry)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+        else:
+            continue
+
+        code = str(record.get("a") or "").strip().lower()
+        base_type = _ARTIFACT_ACTION_MAP.get(code)
+        message = str(record.get("m") or "").strip()
+        host = str(record.get("h") or "").strip() or None
+        if base_type and message:
+            await create_mythic_artifact(
+                task.Task.ID,
+                message,
+                base_type,
+                artifact_host=host,
+            )
+
+    return resp

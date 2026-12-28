@@ -145,16 +145,23 @@ namespace Agent
             });
 
             var resultList = results.OrderBy(r => r.Pid).ToList();
+            int killedCount = resultList.Count(r => r.Killed);
+            Dictionary<string, string>? eventMap = killedCount > 0
+                ? MessageManagerExtensions.CreateEventMap(
+                    "ac",
+                    $"Killed process '{name}' ({killedCount} instance(s))" + (tree ? " (tree)" : string.Empty))
+                : null;
             messageManager.WriteJson(
                 task_id,
                 new KillByNameOutput
                 {
                     Name = name,
                     Matched = processes.Length,
-                    Killed = resultList.Count(r => r.Killed),
+                    Killed = killedCount,
                     Results = resultList,
                 },
-                KillJsonContext.Default.KillByNameOutput);
+                KillJsonContext.Default.KillByNameOutput,
+                eventMap);
 
             return Task.CompletedTask;
         }
@@ -175,7 +182,10 @@ namespace Agent
                         Killed = true,
                         Tree = args.tree,
                     },
-                    KillJsonContext.Default.KillProcessResult);
+                    KillJsonContext.Default.KillProcessResult,
+                    MessageManagerExtensions.CreateEventMap(
+                        "ac",
+                        $"Killed PID {proc.Id}" + (args.tree ? " (tree)" : string.Empty)));
             }
             catch (Exception e)
             {

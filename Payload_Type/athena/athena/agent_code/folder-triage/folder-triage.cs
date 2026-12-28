@@ -268,16 +268,43 @@ namespace Agent
                 var sink = new MessageManagerFindingSink(_messageManager, job.task.id);
                 var scanner = new FolderScanner(rules, evaluator, sink, certPasswords);
                 await scanner.ScanAsync(options, effectiveToken).ConfigureAwait(false);
-                _messageManager.WriteComplete(job.task.id);
+                _messageManager.WriteComplete(job.task.id, BuildTriageEvents(options.Targets));
             }
             catch (OperationCanceledException)
             {
-                _messageManager.WriteComplete(job.task.id);
+                _messageManager.WriteComplete(job.task.id, BuildTriageEvents(options.Targets));
             }
             catch (Exception ex)
             {
                 _messageManager.WriteNdJsonError(job.task.id, ex.Message, "folder_triage_error");
             }
+        }
+
+        private static Dictionary<string, string>? BuildTriageEvents(IReadOnlyList<string> targets)
+        {
+            if (targets.Count == 0)
+            {
+                return null;
+            }
+
+            if (targets.Count == 1)
+            {
+                return MessageManagerExtensions.CreateEventMap("fo", targets[0], ExtractUncHost(targets[0]));
+            }
+
+            string preview = MessageManagerExtensions.FormatItemPreview(targets);
+            return MessageManagerExtensions.CreateEventMap("fo", $"Triage scan of {targets.Count} targets ({preview})");
+        }
+
+        private static string? ExtractUncHost(string path)
+        {
+            if (!path.StartsWith(@"\\", StringComparison.Ordinal) || path.Length <= 2)
+            {
+                return null;
+            }
+
+            int end = path.IndexOf('\\', 2);
+            return end > 2 ? path[2..end] : path[2..];
         }
 
         private bool TryPrepareRules(

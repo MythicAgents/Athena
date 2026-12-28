@@ -2,7 +2,7 @@ from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
 from .athena_utils.param_utilities import load_json_arguments
-from .athena_utils.mythicrpc_utilities import get_mythic_file, get_mythic_file_name
+from .athena_utils.mythicrpc_utilities import get_mythic_file, get_mythic_file_name, process_artifact_response
 from .athena_utils.plugin_utilities import DirectSubcommandBase
 
 
@@ -89,4 +89,4 @@ class HttpServerHostCommand(DirectSubcommandBase):
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

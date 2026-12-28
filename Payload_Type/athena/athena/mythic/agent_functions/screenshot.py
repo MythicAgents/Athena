@@ -4,6 +4,7 @@ from datetime import datetime
 import base64
 import zlib
 
+from .athena_utils.mythicrpc_utilities import create_mythic_artifact
 from .athena_utils.param_utilities import load_json_arguments
 
 _MAX_INTERVAL_SECONDS = 4294967
@@ -70,7 +71,7 @@ class ScreenshotCommand(CommandBase):
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        if "message" in response:
+        if isinstance(response, dict) and "message" in response:
             user_output = response["message"]
             screenshot_bytes = await self.decompressGzip(base64.b64decode(user_output))
             date = datetime.today().strftime('%m-%d-%Y')
@@ -78,6 +79,11 @@ class ScreenshotCommand(CommandBase):
             file_name = "{}_{}_screenshot.png".format(task.Callback.Host, datetime.today().strftime('%Y-%m-%d'))
             fileCreate = MythicRPCFileCreateMessage(task.Task.ID, DeleteAfterFetch = False, FileContents = screenshot_bytes, Filename = file_name, IsScreenshot = True, IsDownloadFromAgent = True, Comment = "Screenshot from {} on {} at {}".format(task.Callback.Host, date, time))
             screenshotFile = await SendMythicRPCFileCreate(fileCreate)
+            await create_mythic_artifact(
+                task.Task.ID,
+                f"Captured screenshot {file_name}",
+                "API Called",
+            )
         resp = PTTaskProcessResponseMessageResponse(TaskID=task.Task.ID, Success=True)
         return resp
     

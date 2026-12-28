@@ -1,6 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.mythicrpc_utilities import process_artifact_response
 from .athena_utils.param_utilities import load_json_arguments
 
 
@@ -46,11 +47,13 @@ class MvCommand(CommandBase):
     attributes = CommandAttributes()
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
+        source = taskData.args.get_arg("source")
+        destination = taskData.args.get_arg("destination")
         return PTTaskCreateTaskingMessageResponse(
             TaskID=taskData.Task.ID,
             Success=True,
-            DisplayParams=f"-Path {taskData.args.get_arg('source')} -Destination {taskData.args.get_arg('destination')}",
+            DisplayParams=f"-Path {source} -Destination {destination}",
         )
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

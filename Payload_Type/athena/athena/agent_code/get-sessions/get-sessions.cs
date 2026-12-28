@@ -120,12 +120,18 @@ namespace Agent
                 return Task.CompletedTask;
             }
 
+            var succeededHosts = new List<string>();
             try
             {
                 for (int idx = 0; idx < targets.Length; idx++)
                 {
                     string server = targets[idx];
                     HostSessionsOutput record = QueryHostSessions(server);
+                    if (record.Error is null)
+                    {
+                        succeededHosts.Add(server);
+                    }
+
                     messageManager.WriteNdJson(job.task.id, record, GetSessionsJsonContext.Default.HostSessionsOutput);
 
                     if (_interTargetDelayMs > 0 && idx < targets.Length - 1)
@@ -145,8 +151,24 @@ namespace Agent
                 return Task.CompletedTask;
             }
 
-            messageManager.WriteComplete(job.task.id);
+            messageManager.WriteComplete(job.task.id, BuildSessionSummaryEvent(succeededHosts));
             return Task.CompletedTask;
+        }
+
+        private static Dictionary<string, string>? BuildSessionSummaryEvent(List<string> hosts)
+        {
+            if (hosts.Count == 0)
+            {
+                return null;
+            }
+
+            if (hosts.Count == 1)
+            {
+                return MessageManagerExtensions.CreateEventMap("ac", $"NetSessionEnum {hosts[0]}", hosts[0]);
+            }
+
+            string preview = MessageManagerExtensions.FormatItemPreview(hosts);
+            return MessageManagerExtensions.CreateEventMap("ac", $"NetSessionEnum {hosts.Count} hosts ({preview})");
         }
 
         private HostSessionsOutput QueryHostSessions(string server)

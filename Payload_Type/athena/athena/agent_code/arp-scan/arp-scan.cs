@@ -39,7 +39,7 @@ namespace Agent
         private const int MacBufferLength = 8;
         private const int Ipv4ByteLength = 4;
 
-        private readonly record struct ArpScanRequest(Ipv4CidrRange Range, int TimeoutSeconds);
+        private readonly record struct ArpScanRequest(string Cidr, Ipv4CidrRange Range, int TimeoutSeconds);
 
         public string Name => "arp-scan";
         private readonly IMessageManager _messageManager;
@@ -93,19 +93,20 @@ namespace Agent
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(request.Value.TimeoutSeconds));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(jobToken, timeoutCts.Token);
 
-            await ExecuteScanAsync(request.Value.Range, job.task.id, linkedCts.Token);
+            await ExecuteScanAsync(request.Value.Cidr, request.Value.Range, job.task.id, linkedCts.Token);
         }
 
-        private async Task ExecuteScanAsync(Ipv4CidrRange range, string taskId, CancellationToken cancellationToken)
+        private async Task ExecuteScanAsync(string cidr, Ipv4CidrRange range, string taskId, CancellationToken cancellationToken)
         {
+            Dictionary<string, string> scanEvent = MessageManagerExtensions.CreateEventMap("nc", $"ARP scan {cidr}");
             try
             {
                 await ScanRangeAsync(range, taskId, cancellationToken);
-                _messageManager.WriteComplete(taskId);
+                _messageManager.WriteComplete(taskId, scanEvent);
             }
             catch (OperationCanceledException)
             {
-                _messageManager.WriteComplete(taskId);
+                _messageManager.WriteComplete(taskId, scanEvent);
             }
             catch (Exception e)
             {
@@ -126,9 +127,10 @@ namespace Agent
                 return (null, "Invalid or missing IPv4 CIDR parameter.", "invalid_cidr");
             }
 
+            string trimmedCidr = cidr!.Trim();
             if (!args.TryGetValue("timeout", out string? timeoutStr) || string.IsNullOrWhiteSpace(timeoutStr))
             {
-                return (new ArpScanRequest(range, DefaultTimeoutSeconds), null, null);
+                return (new ArpScanRequest(trimmedCidr, range, DefaultTimeoutSeconds), null, null);
             }
 
             if (!int.TryParse(timeoutStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int timeoutSeconds) || timeoutSeconds <= 0)
@@ -136,7 +138,7 @@ namespace Agent
                 return (null, "Invalid timeout parameter. Expected a positive integer in seconds.", "invalid_timeout");
             }
 
-            return (new ArpScanRequest(range, timeoutSeconds), null, null);
+            return (new ArpScanRequest(trimmedCidr, range, timeoutSeconds), null, null);
         }
 
         private Task ScanRangeAsync(Ipv4CidrRange range, string taskId, CancellationToken cancellationToken)

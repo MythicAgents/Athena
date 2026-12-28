@@ -139,7 +139,11 @@ namespace Agent
                     Truncated = truncated,
                 };
 
-                _messageManager.WriteJson(taskId, output, ZipInspectJsonContext.Default.ZipInspectOutput);
+                _messageManager.WriteJson(
+                    taskId,
+                    output,
+                    ZipInspectJsonContext.Default.ZipInspectOutput,
+                    MessageManagerExtensions.CreateEventMap("fo", path));
             }
             catch (Exception e)
             {

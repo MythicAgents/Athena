@@ -3,6 +3,7 @@ using Agent.Models;
 using Agent.Utilities;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace get_shares
@@ -115,12 +116,38 @@ namespace Agent
                 return Task.CompletedTask;
             }
 
+            var succeededHosts = new List<string>();
             try
             {
                 foreach (string server in targets)
                 {
                     HostSharesOutput record = QueryHostShares(server);
-                    messageManager.WriteNdJson(job.task.id, record, GetSharesJsonContext.Default.HostSharesOutput);
+                    string jsonLine = MessageManagerExtensions.NormalizeNdJsonLine(
+                        JsonSerializer.Serialize(record, GetSharesJsonContext.Default.HostSharesOutput));
+
+                    if (record.Error is null)
+                    {
+                        succeededHosts.Add(server);
+                    }
+
+                    if (record.Error is null && record.Shares.Count > 0)
+                    {
+                        messageManager.AddTaskResponse(new TaskResponse
+                        {
+                            task_id = job.task.id,
+                            user_output = jsonLine + "\n",
+                            completed = false,
+                            status = string.Empty,
+                            process_response = new Dictionary<string, string>
+                            {
+                                ["host_shares"] = jsonLine,
+                            },
+                        });
+                    }
+                    else
+                    {
+                        messageManager.WriteRawNdJson(job.task.id, jsonLine);
+                    }
                 }
             }
             catch (Exception e)
@@ -134,8 +161,24 @@ namespace Agent
                 return Task.CompletedTask;
             }
 
-            messageManager.WriteComplete(job.task.id);
+            messageManager.WriteComplete(job.task.id, BuildShareSummaryEvent(succeededHosts));
             return Task.CompletedTask;
+        }
+
+        private static Dictionary<string, string>? BuildShareSummaryEvent(List<string> hosts)
+        {
+            if (hosts.Count == 0)
+            {
+                return null;
+            }
+
+            if (hosts.Count == 1)
+            {
+                return MessageManagerExtensions.CreateEventMap("ac", $"NetShareEnum {hosts[0]}", hosts[0]);
+            }
+
+            string preview = MessageManagerExtensions.FormatItemPreview(hosts);
+            return MessageManagerExtensions.CreateEventMap("ac", $"NetShareEnum {hosts.Count} hosts ({preview})");
         }
 
         private HostSharesOutput QueryHostShares(string server)

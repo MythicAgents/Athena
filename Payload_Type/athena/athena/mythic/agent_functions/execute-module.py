@@ -99,14 +99,16 @@ class ExecuteModuleCommand(CommandBase):
             TaskID=taskData.Task.ID,
             Success=True,
         )
-        parameter_group = taskData.args.get_parameter_group_name() 
+        parameter_group = taskData.args.get_parameter_group_name()
+        name = taskData.args.get_arg("name")
+        arguments = taskData.args.get_arg("arguments") or ""
         if parameter_group == "Existing Module":
-            response.DisplayParams = "{} {}".format(taskData.args.get_arg("name"), taskData.args.get_arg("arguments"))
+            response.DisplayParams = "{} {}".format(name, arguments)
         else:
             original_file_name = await get_mythic_file_name(taskData.args.get_arg("file"))
-            response.DisplayParams = "{}.{} {}".format(original_file_name, taskData.args.get_arg("name"), taskData.args.get_arg("arguments"))
+            response.DisplayParams = "{}.{} {}".format(original_file_name, name, arguments)
         return response
 
 
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:
-        pass
+        return await process_artifact_response(task, response)

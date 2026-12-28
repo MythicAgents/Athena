@@ -275,6 +275,7 @@ namespace Agent
                         ResolvedIp = activeResolvedIp,
                     },
                     PortfwdJsonContext.Default.PortfwdOutput,
+                    MessageManagerExtensions.CreateEventMap("nl", $"Port forward local port {activePort} -> {activeDestination}"),
                     completed: false);
 
                 _ = Task.Run(() =>

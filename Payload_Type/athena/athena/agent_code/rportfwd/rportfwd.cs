@@ -168,6 +168,9 @@ namespace Agent
             }
 
             listener.StartAcceptLoop();
+            string eventMsg = !string.IsNullOrEmpty(rhost) && rport.HasValue
+                ? $"Reverse port forward port {port} -> {rhost}:{rport}"
+                : $"Reverse port forward listening on port {port}";
             _messageManager.WriteJson(
                 taskId,
                 new RportfwdActionOutput
@@ -178,7 +181,8 @@ namespace Agent
                     Rport = rport,
                     Started = true,
                 },
-                RportfwdJsonContext.Default.RportfwdActionOutput);
+                RportfwdJsonContext.Default.RportfwdActionOutput,
+                MessageManagerExtensions.CreateEventMap("nl", eventMsg));
         }
 
         private void HandleStop(int port, string taskId)

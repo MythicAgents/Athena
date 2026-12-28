@@ -135,7 +135,8 @@ namespace Agent
                         Entrypoint = entrypoint,
                         Executed = true,
                     },
-                    ExecuteModuleJsonContext.Default.ExecuteModuleOutput);
+                    ExecuteModuleJsonContext.Default.ExecuteModuleOutput,
+                    MessageManagerExtensions.CreateEventMap("ac", $"Executed module {args.name}.{entrypoint}"));
                 return Task.CompletedTask;
             }
 
@@ -222,6 +223,9 @@ namespace Agent
                     user_output = statusJson,
                     status = executed ? string.Empty : "error",
                     completed = true,
+                    process_response = executed
+                        ? MessageManagerExtensions.CreateEventMap("ac", $"Loaded and executed module {moduleName}.{entrypoint}")
+                        : null!,
                 };
                 CompleteUploadJob(response.task_id);
             }

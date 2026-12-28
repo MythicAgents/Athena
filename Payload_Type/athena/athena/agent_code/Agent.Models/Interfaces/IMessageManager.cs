@@ -48,6 +48,15 @@ namespace Agent.Interfaces
         /// </summary>
         void WriteRawJson(string task_id, string json, bool completed = true, string status = "")
         {
+            WriteRawJson(task_id, json, null, completed, status);
+        }
+
+        /// <summary>
+        /// Emits a standalone JSON document into <c>user_output</c> with an optional
+        /// <c>process_response</c> payload without coalescing with other responses.
+        /// </summary>
+        void WriteRawJson(string task_id, string json, Dictionary<string, string>? processResponse, bool completed = true, string status = "")
+        {
             if (string.IsNullOrEmpty(task_id))
             {
                 return;
@@ -64,6 +73,7 @@ namespace Agent.Interfaces
                 user_output = json,
                 completed = completed,
                 status = status,
+                process_response = processResponse!,
             }.ToJson());
         }
 
@@ -126,6 +136,80 @@ namespace Agent.Interfaces
             string status = "") =>
             messageManager.WriteRawJson(task_id, JsonSerializer.Serialize(payload, typeInfo), completed, status);
 
+        public static void WriteJson<T>(
+            this IMessageManager messageManager,
+            string task_id,
+            T payload,
+            JsonTypeInfo<T> typeInfo,
+            Dictionary<string, string>? processResponse,
+            bool completed = true,
+            string status = "") =>
+            messageManager.WriteRawJson(task_id, JsonSerializer.Serialize(payload, typeInfo), processResponse, completed, status);
+
+        private const int DefaultPreviewLimit = 5;
+
+        public static string FormatItemPreview(IReadOnlyList<string> items, int maxItems = DefaultPreviewLimit, string separator = ", ")
+        {
+            if (items.Count <= maxItems)
+            {
+                return string.Join(separator, items);
+            }
+
+            return $"{string.Join(separator, items.Take(maxItems))}{separator}...";
+        }
+
+        public static Dictionary<string, string> CreateEventMap(string action, string message, string? host = null)
+        {
+            string line = SerializeProcessEvent(action, message, host);
+            return new Dictionary<string, string> { ["ev"] = line };
+        }
+
+        public static Dictionary<string, string> CreateEventsMap(params (string Action, string Message, string? Host)[] events)
+        {
+            var lines = new List<string>(events.Length);
+            foreach (var ev in events)
+            {
+                if (!string.IsNullOrEmpty(ev.Action) && !string.IsNullOrEmpty(ev.Message))
+                {
+                    lines.Add(SerializeProcessEvent(ev.Action, ev.Message, ev.Host));
+                }
+            }
+
+            return lines.Count == 0
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string> { ["ev"] = string.Join("\n", lines) };
+        }
+
+        public static void WriteEvent(
+            this IMessageManager messageManager,
+            string task_id,
+            string action,
+            string message,
+            string? host = null)
+        {
+            if (string.IsNullOrEmpty(task_id) || string.IsNullOrEmpty(action) || string.IsNullOrEmpty(message))
+            {
+                return;
+            }
+
+            messageManager.AddTaskResponse(new TaskResponse
+            {
+                task_id = task_id,
+                completed = false,
+                process_response = CreateEventMap(action, message, host),
+            });
+        }
+
+        private static string SerializeProcessEvent(string action, string message, string? host) =>
+            NormalizeNdJsonLine(JsonSerializer.Serialize(
+                new ProcessEvent
+                {
+                    Action = action,
+                    Message = message,
+                    Host = string.IsNullOrWhiteSpace(host) ? null : host.Trim(),
+                },
+                StructuredOutputJsonContext.Default.ProcessEvent));
+
         /// <summary>
         /// Serializes <paramref name="record"/> as a single NDJSON line terminated with <c>\n</c>.
         /// </summary>
@@ -138,11 +222,69 @@ namespace Agent.Interfaces
             string status = "") =>
             messageManager.WriteRawNdJson(task_id, JsonSerializer.Serialize(record, typeInfo), completed, status);
 
+        public static void WriteNdJson<T>(
+            this IMessageManager messageManager,
+            string task_id,
+            T record,
+            JsonTypeInfo<T> typeInfo,
+            Dictionary<string, string>? processResponse,
+            bool completed = false,
+            string status = "")
+        {
+            if (string.IsNullOrEmpty(task_id))
+            {
+                return;
+            }
+
+            string line = NormalizeNdJsonLine(JsonSerializer.Serialize(record, typeInfo));
+            if (processResponse is not { Count: > 0 })
+            {
+                messageManager.WriteRawNdJson(task_id, line, completed, status);
+                return;
+            }
+
+            messageManager.AddTaskResponse(new TaskResponse
+            {
+                task_id = task_id,
+                user_output = line + "\n",
+                completed = completed,
+                status = status,
+                process_response = processResponse,
+            });
+        }
+
         /// <summary>
         /// Marks a streaming/NDJSON task completed without appending prose to <c>user_output</c>.
         /// </summary>
         public static void WriteComplete(this IMessageManager messageManager, string task_id, string status = "") =>
             messageManager.Write(string.Empty, task_id, true, status);
+
+        public static void WriteComplete(
+            this IMessageManager messageManager,
+            string task_id,
+            Dictionary<string, string>? processResponse,
+            string status = "")
+        {
+            if (string.IsNullOrEmpty(task_id))
+            {
+                return;
+            }
+
+            if (processResponse is not { Count: > 0 })
+            {
+                messageManager.Write(string.Empty, task_id, true, status);
+                return;
+            }
+
+            messageManager.AddTaskResponse(new TaskResponse
+            {
+                task_id = task_id,
+                user_output = string.Empty,
+                completed = true,
+                status = status,
+                process_response = processResponse,
+            });
+        }
 
         /// <summary>
         /// Emits a structured <see cref="ErrorOutput"/> as a single NDJSON line with <c>status = "error"</c>.

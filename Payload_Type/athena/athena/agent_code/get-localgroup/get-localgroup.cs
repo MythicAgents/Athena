@@ -160,7 +160,14 @@ namespace Agent
                     };
                 }
 
-                messageManager.WriteJson(job.task.id, output, GetLocalGroupJsonContext.Default.GetLocalGroupOutput);
+                string apiMessage = !string.IsNullOrEmpty(args.group)
+                    ? $"NetLocalGroupGetMembers {args.group}"
+                    : "NetLocalGroupEnum";
+                messageManager.WriteJson(
+                    job.task.id,
+                    output,
+                    GetLocalGroupJsonContext.Default.GetLocalGroupOutput,
+                    MessageManagerExtensions.CreateEventMap("ac", apiMessage, targetHost));
             }
             catch (Exception ex)
             {

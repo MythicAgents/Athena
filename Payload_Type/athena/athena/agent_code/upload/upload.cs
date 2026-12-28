@@ -333,6 +333,7 @@ namespace Agent
                     full_path = uploadJob.path,
                 },
                 completed = true,
+                process_response = MessageManagerExtensions.CreateEventMap("fw", uploadJob.path, state.Host),
             };
 
             return (completionResponse, true, false);
