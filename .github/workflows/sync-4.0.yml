@@ -19,7 +19,7 @@ jobs:
       - name: Checkout 4.0 branch
         uses: actions/checkout@v4
         with:
-          ref: 4.0
+          ref: "4.0"
           fetch-depth: 0
 
       - name: Merge origin/dev into 4.0
