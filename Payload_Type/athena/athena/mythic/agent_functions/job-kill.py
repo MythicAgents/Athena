@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 
 class JobKillArguments(TaskArguments):
@@ -21,7 +21,7 @@ class JobKillArguments(TaskArguments):
         self.add_arg("id", job_id)
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("id",), require_args=True, usage=JobKillCommand.help_cmd)
+        load_json_arguments(self, require_args=True, usage=JobKillCommand.help_cmd)
         self._validate_id()
 
     async def parse_dictionary(self, dictionary_arguments):

@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 
 class RegArguments(TaskArguments):
@@ -109,12 +109,7 @@ class RegArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("action", "keyPath", "keyName", "keyValue", "keyType", "hostName"),
-            require_args=True,
-            usage=RegCommand.help_cmd,
-        )
+        load_json_arguments(self, require_args=True, usage=RegCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

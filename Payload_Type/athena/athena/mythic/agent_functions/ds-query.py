@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.plugin_utilities import SubtaskCommandBase, default_ldap_completion_callback
 
 
@@ -80,7 +80,7 @@ class DsQueryArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("ldapfilter", "objectcategory"))
+        load_json_arguments(self)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

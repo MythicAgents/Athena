@@ -3,7 +3,7 @@ from mythic_container.MythicCommandBase import *
 
 import re
 
-from .athena_utils.cli_parser import parse_cli_arguments, validate_port
+from .athena_utils.param_utilities import load_json_arguments, validate_port
 
 class FarmerArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -64,7 +64,7 @@ class FarmerArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("port", "ssl", "thumbprint", "auth"), require_args=False, usage=FarmerCommand.help_cmd)
+        load_json_arguments(self, require_args=False, usage=FarmerCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

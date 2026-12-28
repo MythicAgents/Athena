@@ -3,30 +3,13 @@ import json
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import _tokenize_cli, parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.path_utilities import (
     build_file_path,
     load_file_browser_dictionary,
     parse_file_path,
     strip_matching_quotes,
 )
-
-_DOWNLOAD_FLAGS = frozenset({"-path", "--path", "-host", "--host", "-chunk_size", "--chunk_size"})
-
-
-def _contains_known_flag(command_line: str) -> bool:
-    try:
-        tokens = _tokenize_cli(command_line)
-    except ValueError:
-        tokens = [(part, False) for part in command_line.split()]
-    for token, was_quoted in tokens:
-        if was_quoted:
-            continue
-        flag_name = token.split("=", 1)[0].lower()
-        if flag_name in _DOWNLOAD_FLAGS:
-            return True
-    return False
-
 
 def _parse_chunk_size(raw_value) -> int:
     if raw_value is None:
@@ -116,43 +99,22 @@ class DownloadArguments(TaskArguments):
             self.add_arg("chunk_size", _parse_chunk_size(data["chunk_size"]))
         if not (self.get_arg("host") or "").strip() and not (self.get_arg("file") or "").strip():
             self._normalize_parsed_path()
+        if not (self.get_arg("path") or "").strip() and not (self.get_arg("file") or "").strip():
+            raise ValueError(f"Missing path parameter.\nUsage: {DownloadCommand.help_cmd}")
 
     async def parse_arguments(self):
-        source = (self.command_line or self.raw_command_line or "").strip()
-        if not source:
+        raw = (self.command_line or "").strip()
+        if not raw:
             raise ValueError(f"Missing path parameter.\nUsage: {DownloadCommand.help_cmd}")
-        if source.startswith("{"):
-            try:
-                data = json.loads(source)
-            except json.JSONDecodeError:
-                data = None
-            if isinstance(data, dict):
-                self._load_dictionary_args(data)
-                return
-
-        if _contains_known_flag(source):
-            if not self.command_line:
-                self.command_line = source
-            parse_cli_arguments(
-                self,
-                ("path", "host"),
-                require_args=True,
-                usage=DownloadCommand.help_cmd,
-            )
-            self._normalize_parsed_path()
-            if not (self.get_arg("path") or "").strip():
-                raise ValueError(f"Missing path parameter.\nUsage: {DownloadCommand.help_cmd}")
-            return
-
-        cleaned_source = strip_matching_quotes(source)
-        if not cleaned_source:
-            raise ValueError(f"Missing path parameter.\nUsage: {DownloadCommand.help_cmd}")
-
-        host, folder_path, file_name = parse_file_path(cleaned_source)
-        combined_path = build_file_path(None, folder_path, file_name, is_windows=True if host else None)
-        self.add_arg("path", combined_path)
-        if host:
-            self.add_arg("host", host)
+        if not raw.startswith("{"):
+            raise ValueError(f"Expected JSON object arguments.\nUsage: {DownloadCommand.help_cmd}")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("JSON arguments must be a JSON object.")
+        self._load_dictionary_args(data)
 
     async def parse_dictionary(self, dictionary_arguments):
         self._load_dictionary_args(dictionary_arguments)

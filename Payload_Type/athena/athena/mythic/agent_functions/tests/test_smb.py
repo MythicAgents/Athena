@@ -56,7 +56,7 @@ def _make_task_data(params: str) -> PTTaskMessageAllData:
 
 def test_smb_unlink_with_uuid_parses_and_validates():
     child_uuid = "8528a3ab-08e9-42dc-9d24-41a7c51116ef"
-    task_data = _make_task_data(f"unlink {child_uuid}")
+    task_data = _make_task_data(json.dumps({"action": "unlink", "hostname": child_uuid}))
 
     assert task_data.args.get_arg("action") == "unlink"
     assert task_data.args.get_arg("hostname") == child_uuid
@@ -70,8 +70,8 @@ def test_smb_unlink_with_uuid_parses_and_validates():
 
 def test_smb_unlink_no_target_and_list_do_not_raise():
     for raw, expected_action, expected_display in [
-        ("unlink", "unlink", "unlink"),
-        ("list", "list", "list"),
+        (json.dumps({"action": "unlink"}), "unlink", "unlink"),
+        (json.dumps({"action": "list"}), "list", "list"),
         ("", "list", "list"),
     ]:
         task_data = _make_task_data(raw)
@@ -103,12 +103,14 @@ def test_smb_unlink_json_preserves_link_id():
 def test_smb_link_requires_hostname_and_pipename():
     cmd = smb_mod.SmbCommand(agent_path=pathlib.Path("."), agent_code_path=".", agent_browserscript_path=pathlib.Path("."))
 
-    missing_pipe = _make_task_data("link 127.0.0.1")
+    missing_pipe = _make_task_data(json.dumps({"action": "link", "hostname": "127.0.0.1"}))
     resp_err = asyncio.run(cmd.create_go_tasking(missing_pipe))
     assert resp_err.Success is False
     assert "hostname" in (resp_err.Error or "").lower()
 
-    valid_link = _make_task_data("link 127.0.0.1 athena_pipe")
+    valid_link = _make_task_data(
+        json.dumps({"action": "link", "hostname": "127.0.0.1", "pipename": "athena_pipe"})
+    )
     resp_ok = asyncio.run(cmd.create_go_tasking(valid_link))
     assert resp_ok.Success is True
     assert resp_ok.DisplayParams == "link to 127.0.0.1 with pipe athena_pipe"

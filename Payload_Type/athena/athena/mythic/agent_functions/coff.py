@@ -3,9 +3,9 @@ from mythic_container.MythicRPC import *
 from mythic_container.logging import *
 from .athena_utils.mythicrpc_utilities import *
 from .athena_utils.bof_utilities import *
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.path_utilities import strip_matching_quotes
 import base64
-import json
 
 
 def _split_coff_tokens(raw: str) -> list[str]:
@@ -132,15 +132,7 @@ class CoffArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        if raw.startswith("{"):
-            try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
-            if not isinstance(parsed, dict):
-                raise ValueError("JSON arguments must be a JSON object.")
-            self.load_args_from_dictionary(parsed)
+        load_json_arguments(self)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

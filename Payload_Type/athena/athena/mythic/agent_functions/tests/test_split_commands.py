@@ -193,10 +193,16 @@ class TestDsSplitCommands:
             "server": "dc01.corp.local",
         }
 
-    def test_ds_query_supports_cli_and_trust_category(self):
+    def test_ds_query_supports_json_and_trust_category(self):
         task_data = _make_task_data(
             ds_query_mod.DsQueryArguments,
-            '(name=*) trust -properties cn,trustPartner',
+            json.dumps(
+                {
+                    "ldapfilter": "(name=*)",
+                    "objectcategory": "trust",
+                    "properties": "cn,trustPartner",
+                }
+            ),
         )
         assert task_data.args.get_arg("ldapfilter") == "(name=*)"
         assert task_data.args.get_arg("objectcategory") == "trust"
@@ -210,10 +216,17 @@ class TestDsSplitCommands:
         assert resp.CommandName == "ds"
         assert json.loads(str(task_data.args)) == {"action": "disconnect"}
 
-    def test_ds_parent_parses_cli_and_redacts_password(self):
+    def test_ds_parent_parses_json_and_redacts_password(self):
         task_data = _make_task_data(
             ds_mod.DsArguments,
-            "connect -username admin -password Hunter2 -domain corp.local",
+            json.dumps(
+                {
+                    "action": "connect",
+                    "username": "admin",
+                    "password": "Hunter2",
+                    "domain": "corp.local",
+                }
+            ),
         )
         resp = asyncio.run(_make_cmd(ds_mod.DsCommand).create_go_tasking(task_data))
 
@@ -223,8 +236,11 @@ class TestDsSplitCommands:
 
 
 class TestSmbSplitCommands:
-    def test_smb_link_cli_and_mythic_connection_info(self):
-        cli_td = _make_task_data(smb_link_mod.SmbLinkArguments, "10.0.0.5 athena_pipe")
+    def test_smb_link_json_and_mythic_connection_info(self):
+        cli_td = _make_task_data(
+            smb_link_mod.SmbLinkArguments,
+            json.dumps({"hostname": "10.0.0.5", "pipename": "athena_pipe"}),
+        )
         resp = asyncio.run(_make_cmd(smb_link_mod.SmbLinkCommand).create_go_tasking(cli_td))
         assert resp.Success is True
         assert resp.CommandName == "smb"
@@ -292,10 +308,15 @@ class TestSmbSplitCommands:
 
 
 class TestRegSplitCommands:
-    def test_reg_query_preserves_windows_backslashes_on_cli(self):
+    def test_reg_query_preserves_windows_backslashes_in_json(self):
         td = _make_task_data(
             reg_query_mod.RegQueryArguments,
-            r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run -hostname DC01",
+            json.dumps(
+                {
+                    "keyPath": r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "hostname": "DC01",
+                }
+            ),
         )
         resp = asyncio.run(_make_cmd(reg_query_mod.RegQueryCommand).create_go_tasking(td))
 
@@ -326,7 +347,14 @@ class TestRegSplitCommands:
 
         good_td = _make_task_data(
             reg_add_mod.RegAddArguments,
-            r'-keypath HKCU\Software\Test -keyname App -keyvalue C:\Temp\a.exe -keytype string',
+            json.dumps(
+                {
+                    "keypath": r"HKCU\Software\Test",
+                    "keyname": "App",
+                    "keyvalue": r"C:\Temp\a.exe",
+                    "keytype": "string",
+                }
+            ),
         )
         resp_ok = asyncio.run(_make_cmd(reg_add_mod.RegAddCommand).create_go_tasking(good_td))
         assert resp_ok.Success is True
@@ -334,7 +362,10 @@ class TestRegSplitCommands:
         assert json.loads(str(good_td.args))["action"] == "add"
 
     def test_reg_delete_dispatches_directly(self):
-        td = _make_task_data(reg_delete_mod.RegDeleteArguments, r"HKCU\Software\Test MyVal")
+        td = _make_task_data(
+            reg_delete_mod.RegDeleteArguments,
+            json.dumps({"keyPath": r"HKCU\Software\Test", "keyName": "MyVal"}),
+        )
         resp = asyncio.run(_make_cmd(reg_delete_mod.RegDeleteCommand).create_go_tasking(td))
         assert resp.Success is True
         assert resp.CommandName == "reg"
@@ -345,10 +376,15 @@ class TestRegSplitCommands:
             "hostName": "",
         }
 
-    def test_reg_parent_cli_no_longer_crashes_with_attribute_error(self):
+    def test_reg_parent_json_no_longer_crashes_with_attribute_error(self):
         td = _make_task_data(
             reg_mod.RegArguments,
-            r"query HKLM\Software\Microsoft\Windows\CurrentVersion\Run",
+            json.dumps(
+                {
+                    "action": "query",
+                    "keyPath": r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run",
+                }
+            ),
         )
         resp = asyncio.run(_make_cmd(reg_mod.RegCommand).create_go_tasking(td))
         assert resp.Success is True
@@ -360,7 +396,15 @@ class TestTokenSplitCommands:
     def test_token_make_sets_exact_csharp_netOnly_key_and_redacts_password(self):
         td = _make_task_data(
             token_make_mod.TokenMakeArguments,
-            "-username alice -password Secret! -domain corp.local -netonly true -name mytok",
+            json.dumps(
+                {
+                    "username": "alice",
+                    "password": "Secret!",
+                    "domain": "corp.local",
+                    "netonly": True,
+                    "name": "mytok",
+                }
+            ),
         )
         resp = asyncio.run(_make_cmd(token_make_mod.TokenMakeCommand).create_go_tasking(td))
         assert resp.Success is True
@@ -397,7 +441,7 @@ class TestTokenSplitCommands:
         assert payload["netOnly"] is False
 
     def test_token_steal_and_list(self):
-        steal_td = _make_task_data(token_steal_mod.TokenStealArguments, "1234")
+        steal_td = _make_task_data(token_steal_mod.TokenStealArguments, json.dumps({"pid": 1234}))
         resp_steal = asyncio.run(_make_cmd(token_steal_mod.TokenStealCommand).create_go_tasking(steal_td))
         assert resp_steal.Success is True
         assert resp_steal.CommandName == "token"
@@ -409,19 +453,22 @@ class TestTokenSplitCommands:
         assert resp_list.CommandName == "token"
         assert json.loads(str(list_td.args)) == {"action": "list"}
 
-    def test_token_parent_cli_no_longer_crashes(self):
-        td = _make_task_data(token_mod.TokenArguments, "steal -pid 4242")
+    def test_token_parent_json_no_longer_crashes(self):
+        td = _make_task_data(token_mod.TokenArguments, json.dumps({"action": "steal", "pid": 4242}))
         resp = asyncio.run(_make_cmd(token_mod.TokenCommand).create_go_tasking(td))
         assert resp.Success is True
         assert td.args.get_parameter_group_name() == "Steal"
         assert td.args.get_arg("action") == "steal"
         assert td.args.get_arg("pid") == 4242
 
-        list_td = _make_task_data(token_mod.TokenArguments, "list")
+        list_td = _make_task_data(token_mod.TokenArguments, json.dumps({"action": "list"}))
         assert list_td.args.get_parameter_group_name() == "List"
         assert json.loads(str(list_td.args)) == {"action": "list"}
 
-        make_td = _make_task_data(token_mod.TokenArguments, "make -username alice -password Secret!")
+        make_td = _make_task_data(
+            token_mod.TokenArguments,
+            json.dumps({"action": "make", "username": "alice", "password": "Secret!"}),
+        )
         assert make_td.args.get_parameter_group_name() == "Make"
         assert make_td.args.get_arg("netOnly") is True
         make_resp = asyncio.run(_make_cmd(token_mod.TokenCommand).create_go_tasking(make_td))
@@ -429,18 +476,18 @@ class TestTokenSplitCommands:
         assert "Secret!" not in make_resp.DisplayParams
 
         with pytest.raises(ValueError):
-            _make_task_data(token_mod.TokenArguments, "make")
+            _make_task_data(token_mod.TokenArguments, json.dumps({"action": "make"}))
 
 
 class TestHttpServerSplitCommands:
     def test_http_server_start_host_list_stop(self):
-        start_td = _make_task_data(http_server_start_mod.HttpServerStartArguments, "9090")
+        start_td = _make_task_data(http_server_start_mod.HttpServerStartArguments, json.dumps({"port": 9090}))
         resp_start = asyncio.run(_make_cmd(http_server_start_mod.HttpServerStartCommand).create_go_tasking(start_td))
         assert resp_start.Success is True
         assert resp_start.CommandName == "http-server"
         assert json.loads(str(start_td.args)) == {"action": "start", "port": 9090}
 
-        bad_port_td = _make_task_data(http_server_start_mod.HttpServerStartArguments, "70000")
+        bad_port_td = _make_task_data(http_server_start_mod.HttpServerStartArguments, json.dumps({"port": 70000}))
         resp_bad = asyncio.run(_make_cmd(http_server_start_mod.HttpServerStartCommand).create_go_tasking(bad_port_td))
         assert resp_bad.Success is False
 
@@ -480,7 +527,10 @@ class TestHttpServerSplitCommands:
 
 class TestRportfwdAndKeyloggerSplitCommands:
     def test_rportfwd_start_and_stop(self):
-        start_td = _make_task_data(rportfwd_start_mod.RPortFwdStartArguments, "8080 127.0.0.1 8443")
+        start_td = _make_task_data(
+            rportfwd_start_mod.RPortFwdStartArguments,
+            json.dumps({"lport": 8080, "rhost": "127.0.0.1", "rport": 8443}),
+        )
         with patch.object(
             rportfwd_start_mod,
             "SendMythicRPCProxyStartCommand",
@@ -494,7 +544,7 @@ class TestRportfwdAndKeyloggerSplitCommands:
         # rhost/rport must be stripped before sending to the agent
         assert json.loads(str(start_td.args)) == {"action": "start", "lport": 8080}
 
-        stop_td = _make_task_data(rportfwd_stop_mod.RPortFwdStopArguments, "8080")
+        stop_td = _make_task_data(rportfwd_stop_mod.RPortFwdStopArguments, json.dumps({"lport": 8080}))
         with patch.object(
             rportfwd_stop_mod,
             "SendMythicRPCProxyStopCommand",
@@ -513,8 +563,8 @@ class TestRportfwdAndKeyloggerSplitCommands:
         assert resp_list.CommandName == "rportfwd"
         assert json.loads(str(list_td.args)) == {"action": "list"}
 
-    def test_rportfwd_parent_cli_parses_and_uses_group_name(self):
-        td = _make_task_data(rportfwd_mod.RPortFwdArguments, "stop -lport 9000")
+    def test_rportfwd_parent_json_parses_and_uses_group_name(self):
+        td = _make_task_data(rportfwd_mod.RPortFwdArguments, json.dumps({"action": "stop", "lport": 9000}))
         assert td.args.get_parameter_group_name() == "Default"
         with patch.object(
             rportfwd_mod,
@@ -524,7 +574,7 @@ class TestRportfwdAndKeyloggerSplitCommands:
             resp = asyncio.run(_make_cmd(rportfwd_mod.RPortFwdCommand).create_go_tasking(td))
         assert resp.Success is True
 
-        list_td = _make_task_data(rportfwd_mod.RPortFwdArguments, "list")
+        list_td = _make_task_data(rportfwd_mod.RPortFwdArguments, json.dumps({"action": "list"}))
         with (
             patch.object(rportfwd_mod, "SendMythicRPCProxyStartCommand", new=AsyncMock()) as mock_start,
             patch.object(rportfwd_mod, "SendMythicRPCProxyStopCommand", new=AsyncMock()) as mock_stop,
@@ -536,7 +586,10 @@ class TestRportfwdAndKeyloggerSplitCommands:
         mock_stop.assert_not_awaited()
 
     def test_portfwd_start_stop_and_parent(self):
-        start_td = _make_task_data(portfwd_start_mod.PortfwdStartArguments, "8080 10.0.0.1:80")
+        start_td = _make_task_data(
+            portfwd_start_mod.PortfwdStartArguments,
+            json.dumps({"port": 8080, "destination": "10.0.0.1:80"}),
+        )
         resp_start = asyncio.run(_make_cmd(portfwd_start_mod.PortfwdStartCommand).create_go_tasking(start_td))
         assert resp_start.Success is True
         assert resp_start.CommandName == "portfwd"
@@ -548,18 +601,25 @@ class TestRportfwdAndKeyloggerSplitCommands:
         assert resp_stop.CommandName == "portfwd"
         assert json.loads(str(stop_td.args)) == {"action": "stop"}
 
-        parent_stop_td = _make_task_data(portfwd_mod.PortfwdArguments, "stop")
+        parent_stop_td = _make_task_data(portfwd_mod.PortfwdArguments, json.dumps({"action": "stop"}))
         resp_parent_stop = asyncio.run(_make_cmd(portfwd_mod.PortfwdCommand).create_go_tasking(parent_stop_td))
         assert resp_parent_stop.Success is True
         assert json.loads(str(parent_stop_td.args)) == {"action": "stop"}
 
-        parent_legacy_td = _make_task_data(portfwd_mod.PortfwdArguments, "8080 10.0.0.1:80")
-        resp_legacy = asyncio.run(_make_cmd(portfwd_mod.PortfwdCommand).create_go_tasking(parent_legacy_td))
-        assert resp_legacy.Success is True
-        assert json.loads(str(parent_legacy_td.args)) == {"action": "start", "port": 8080, "destination": "10.0.0.1:80"}
+        parent_default_action_td = _make_task_data(
+            portfwd_mod.PortfwdArguments,
+            json.dumps({"port": 8080, "destination": "10.0.0.1:80"}),
+        )
+        resp_default = asyncio.run(_make_cmd(portfwd_mod.PortfwdCommand).create_go_tasking(parent_default_action_td))
+        assert resp_default.Success is True
+        assert json.loads(str(parent_default_action_td.args)) == {
+            "action": "start",
+            "port": 8080,
+            "destination": "10.0.0.1:80",
+        }
 
     def test_socks_start_stop_and_parent(self):
-        start_td = _make_task_data(socks_start_mod.SocksStartArguments, "7000")
+        start_td = _make_task_data(socks_start_mod.SocksStartArguments, json.dumps({"port": 7000}))
         with patch.object(
             socks_start_mod,
             "SendMythicRPCProxyStartCommand",
@@ -570,7 +630,7 @@ class TestRportfwdAndKeyloggerSplitCommands:
         assert resp_start.Completed is True
         mock_start.assert_awaited_once()
 
-        stop_td = _make_task_data(socks_stop_mod.SocksStopArguments, "7000")
+        stop_td = _make_task_data(socks_stop_mod.SocksStopArguments, json.dumps({"port": 7000}))
         with patch.object(
             socks_stop_mod,
             "SendMythicRPCProxyStopCommand",
@@ -581,7 +641,7 @@ class TestRportfwdAndKeyloggerSplitCommands:
         assert resp_stop.Completed is True
         mock_stop.assert_awaited_once()
 
-        parent_stop_td = _make_task_data(socks_mod.SocksArguments, "stop 7000")
+        parent_stop_td = _make_task_data(socks_mod.SocksArguments, json.dumps({"action": "stop", "port": 7000}))
         with patch.object(
             socks_mod,
             "SendMythicRPCProxyStopCommand",
@@ -633,10 +693,16 @@ class TestSshAndSftpInteractiveUx:
             "keypath": "",
         }
 
-    def test_sftp_cli_with_keypath_sets_interactive_manual_args(self):
+    def test_sftp_json_with_keypath_sets_interactive_manual_args(self):
         td = _make_task_data(
             sftp_mod.SftpArguments,
-            "-hostname 10.0.0.11 -username deploy -keypath /home/deploy/.ssh/id_ed25519",
+            json.dumps(
+                {
+                    "hostname": "10.0.0.11",
+                    "username": "deploy",
+                    "keypath": "/home/deploy/.ssh/id_ed25519",
+                }
+            ),
         )
         resp = asyncio.run(_make_cmd(sftp_mod.SftpCommand).create_go_tasking(td))
         assert resp.Success is True

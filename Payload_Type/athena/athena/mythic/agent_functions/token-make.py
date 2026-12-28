@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import extract_credential_fields, parse_cli_arguments
+from .athena_utils.param_utilities import extract_credential_fields, load_json_arguments
 from .athena_utils.plugin_utilities import DirectSubcommandBase
 
 
@@ -114,12 +114,7 @@ class TokenMakeArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("username", "password", "domain"),
-            require_args=True,
-            usage=TokenMakeCommand.help_cmd,
-        )
+        load_json_arguments(self, require_args=True, usage=TokenMakeCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         if "netonly" in dictionary_arguments and "netOnly" not in dictionary_arguments:

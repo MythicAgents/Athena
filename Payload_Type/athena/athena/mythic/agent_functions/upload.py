@@ -1,6 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.mythicrpc_utilities import get_mythic_file_name
 from .athena_utils.path_utilities import strip_matching_quotes
 
@@ -96,12 +97,7 @@ class UploadArguments(TaskArguments):
             self.add_arg("host", str(host).strip())
 
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        if not raw:
-            raise ValueError("Require arguments.")
-        if not raw.startswith("{"):
-            raise ValueError("Require JSON blob, but got raw command line.")
-        self.load_args_from_json_string(raw)
+        load_json_arguments(self, require_args=True, usage=UploadCommand.help_cmd)
         self._clean_args()
 
     async def parse_dictionary(self, dictionary_arguments):

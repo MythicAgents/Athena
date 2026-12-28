@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.mythicrpc_utilities import get_mythic_file_bytes
 from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class SchTasksCreateArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -71,12 +71,7 @@ class SchTasksCreateArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("taskfile", "taskpath", "usermode", "forcemode", "hostname"),
-            require_args=True,
-            usage="schtasks-create -taskfile <file> -taskpath <path> -usermode <user|system|xml> -forcemode <create|update> [-hostname <host>]",
-        )
+        load_json_arguments(self, require_args=True, usage='schtasks-create -taskfile <file> -taskpath <path> -usermode <user|system|xml> -forcemode <create|update> [-hostname <host>]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 
 class KeyloggerArguments(TaskArguments):
@@ -27,8 +27,7 @@ class KeyloggerArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parsed = parse_cli_arguments(self, ("action",))
-        if not parsed:
+        if not load_json_arguments(self):
             self.add_arg("action", "start")
 
     async def parse_dictionary(self, dictionary_arguments):

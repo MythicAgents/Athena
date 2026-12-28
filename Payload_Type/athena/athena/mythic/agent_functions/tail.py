@@ -1,10 +1,8 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.path_utilities import strip_matching_quotes
-
-_TAIL_FLAGS = ("-lines", "--lines", "-watch", "--watch", "-path", "--path")
 
 
 class TailArguments(TaskArguments):
@@ -64,26 +62,9 @@ class TailArguments(TaskArguments):
         self.add_arg("path", cleaned)
 
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        if not raw:
-            raise ValueError(f"Require file path to retrieve contents for.\n\tUsage: {TailCommand.help_cmd}")
-        if raw.startswith("{"):
-            self.load_args_from_json_string(raw)
-            if self.get_arg("path") is not None:
-                self._set_clean_path(str(self.get_arg("path")))
-            return
-
-        lowered = raw.lower()
-        has_flag = any(
-            flag in lowered.split() or f"{flag}=" in lowered
-            for flag in _TAIL_FLAGS
-        )
-        if has_flag:
-            parse_cli_arguments(self, ("path",), require_args=True, usage=TailCommand.help_cmd)
-            if self.get_arg("path") is not None:
-                self._set_clean_path(str(self.get_arg("path")))
-        else:
-            self._set_clean_path(raw)
+        load_json_arguments(self, require_args=True, usage=TailCommand.help_cmd)
+        if self.get_arg("path") is not None:
+            self._set_clean_path(str(self.get_arg("path")))
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

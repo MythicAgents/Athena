@@ -1,6 +1,6 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 class TestportArguments(TaskArguments):
@@ -46,12 +46,7 @@ class TestportArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("hosts", "ports"),
-            require_args=True,
-            usage=TestportCommand.help_cmd,
-        )
+        load_json_arguments(self, require_args=True, usage=TestportCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

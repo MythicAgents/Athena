@@ -1,14 +1,7 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
-from .athena_utils.cli_parser import parse_cli_arguments, validate_port
-
-
-def _looks_like_port_token(token: str) -> bool:
-    stripped = token.strip()
-    if stripped.startswith("-"):
-        return stripped[1:].isdigit()
-    return stripped.isdigit()
+from .athena_utils.param_utilities import load_json_arguments, validate_port
 
 
 class PortfwdArguments(TaskArguments):
@@ -63,18 +56,7 @@ class PortfwdArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        positional_names = ("action", "port", "destination")
-        if raw and not raw.startswith("{"):
-            first_token = raw.split(None, 1)[0]
-            if _looks_like_port_token(first_token):
-                positional_names = ("port", "destination")
-        parse_cli_arguments(
-            self,
-            positional_names,
-            require_args=True,
-            usage=PortfwdCommand.help_cmd,
-        )
+        load_json_arguments(self, require_args=True, usage=PortfwdCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

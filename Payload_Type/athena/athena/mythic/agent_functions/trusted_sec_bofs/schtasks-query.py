@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class SchtasksQueryArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -31,12 +31,7 @@ class SchtasksQueryArguments(TaskArguments):
 ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("taskpath", "hostname"),
-            require_args=True,
-            usage="schtasks-query -taskpath <taskpath> [-hostname <myHost>]",
-        )
+        load_json_arguments(self, require_args=True, usage='schtasks-query -taskpath <taskpath> [-hostname <myHost>]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

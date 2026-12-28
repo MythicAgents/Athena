@@ -1,8 +1,6 @@
-import json
-
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class AskCredsArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -21,29 +19,7 @@ class AskCredsArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        if not raw:
-            return
-        if raw.startswith("{"):
-            try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
-            if not isinstance(parsed, dict):
-                raise ValueError("JSON arguments must be a JSON object.")
-            self.load_args_from_dictionary(parsed)
-            return
-        lowered = raw.lower()
-        for prefix in ("--reason", "-reason"):
-            if lowered == prefix or (
-                lowered.startswith(prefix) and raw[len(prefix)] in (" ", "\t", "=")
-            ):
-                parse_cli_arguments(self, ("reason",), require_args=False)
-                return
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"') and raw[0] not in raw[1:-1]:
-            self.add_arg("reason", raw[1:-1])
-            return
-        self.add_arg("reason", raw)
+        load_json_arguments(self)
 
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

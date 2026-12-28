@@ -63,6 +63,7 @@
     <ProjectReference Include="..\..\exec\exec.csproj" />
     <ProjectReference Include="..\..\exit\exit.csproj" />
     <ProjectReference Include="..\..\farmer\farmer.csproj" />
+    <ProjectReference Include="..\..\folder-triage\folder-triage.csproj" />
     <ProjectReference Include="..\..\get-clipboard\get-clipboard.csproj" />
     <ProjectReference Include="..\..\get-localgroup\get-localgroup.csproj" />
     <ProjectReference Include="..\..\get-sessions\get-sessions.csproj" />

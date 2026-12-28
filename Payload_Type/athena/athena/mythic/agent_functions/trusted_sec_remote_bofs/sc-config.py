@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generate16bitInt, generateString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 _VALID_ERROR_MODES = frozenset({0, 1, 2, 3})
 _VALID_START_MODES = frozenset({2, 3, 4})
@@ -81,12 +81,7 @@ class ScConfigArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("servicename", "binpath", "errormode", "startmode", "hostname"),
-            require_args=True,
-            usage="sc-config -servicename <name> -binpath <path> -errormode <0-3> -startmode <2-4> [-hostname <host>]",
-        )
+        load_json_arguments(self, require_args=True, usage='sc-config -servicename <name> -binpath <path> -errormode <0-3> -startmode <2-4> [-hostname <host>]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)  

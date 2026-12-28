@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class PatchItArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -16,7 +16,7 @@ class PatchItArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("action",), require_args=False)
+        load_json_arguments(self, require_args=False)
 
             
     

@@ -143,23 +143,29 @@ class TestFileBrowserIntegration:
         fb_resp = asyncio.run(_make_cmd(download_mod.DownloadCommand).create_go_tasking(fb_td))
         assert fb_resp.DisplayParams == "/etc/passwd on linuxbox"
 
-        cli_td = _make_task_data(download_mod.DownloadArguments, "/etc/passwd")
+        cli_td = _make_task_data(download_mod.DownloadArguments, json.dumps({"path": "/etc/passwd"}))
         cli_resp = asyncio.run(_make_cmd(download_mod.DownloadCommand).create_go_tasking(cli_td))
         assert cli_resp.DisplayParams == "/etc/passwd"
 
-        unc_td = _make_task_data(download_mod.DownloadArguments, r"\\fileserver\share\report.docx")
+        unc_td = _make_task_data(
+            download_mod.DownloadArguments,
+            json.dumps({"path": r"\\fileserver\share\report.docx"}),
+        )
         assert unc_td.args.get_arg("host") == "fileserver"
         assert unc_td.args.get_arg("path") == r"share\report.docx"
 
         flag_td = _make_task_data(
             download_mod.DownloadArguments,
-            r"-path \\fileserver\share\report.docx -chunk_size 65536",
+            json.dumps({"path": r"\\fileserver\share\report.docx", "chunk_size": 65536}),
         )
         assert flag_td.args.get_arg("host") == "fileserver"
         assert flag_td.args.get_arg("path") == r"share\report.docx"
         assert flag_td.args.get_arg("chunk_size") == 65536
 
-        flag_local_td = _make_task_data(download_mod.DownloadArguments, "-path /etc/passwd -host box1")
+        flag_local_td = _make_task_data(
+            download_mod.DownloadArguments,
+            json.dumps({"path": "/etc/passwd", "host": "box1"}),
+        )
         assert flag_local_td.args.get_arg("path") == "/etc/passwd"
         assert flag_local_td.args.get_arg("host") == "box1"
 
@@ -212,61 +218,89 @@ class TestFileBrowserIntegration:
 
 
 class TestFixedCliPathParsers:
-    def test_cp_mv_timestomp_handle_quoted_spaces_apostrophes_and_backslashes(self):
+    def test_cp_mv_timestomp_preserve_spaces_apostrophes_and_backslashes(self):
         cp_td = _make_task_data(
             cp_mod.CpArguments,
-            r'''"C:\Program Files\O'Brien\src.txt"   "C:\Temp\My Dir\dst.txt"''',
+            json.dumps({"source": r"C:\Program Files\O'Brien\src.txt", "destination": r"C:\Temp\My Dir\dst.txt"}),
         )
         assert cp_td.args.get_arg("source") == r"C:\Program Files\O'Brien\src.txt"
         assert cp_td.args.get_arg("destination") == r"C:\Temp\My Dir\dst.txt"
 
         mv_td = _make_task_data(
             mv_mod.MvArguments,
-            r'''"/Users/O'Brien/a.txt"   "/Library/Application Support/b.txt"''',
+            json.dumps({"source": "/Users/O'Brien/a.txt", "destination": "/Library/Application Support/b.txt"}),
         )
         assert mv_td.args.get_arg("source") == "/Users/O'Brien/a.txt"
         assert mv_td.args.get_arg("destination") == "/Library/Application Support/b.txt"
 
         ts_td = _make_task_data(
             timestomp_mod.TimestompArguments,
-            r'"C:\Windows\System32\calc.exe" "C:\Program Files\app\evil.exe"',
+            json.dumps({"source": r"C:\Windows\System32\calc.exe", "destination": r"C:\Program Files\app\evil.exe"}),
         )
         assert ts_td.args.get_arg("source") == r"C:\Windows\System32\calc.exe"
         assert ts_td.args.get_arg("destination") == r"C:\Program Files\app\evil.exe"
 
-    def test_tail_supports_flags_and_unquoted_paths_with_spaces(self):
-        flag_td = _make_task_data(tail_mod.TailArguments, '"/var/log/my app.log" -lines 25 -watch true')
+    def test_tail_supports_json_paths_with_spaces_and_defaults(self):
+        flag_td = _make_task_data(
+            tail_mod.TailArguments,
+            json.dumps({"path": "/var/log/my app.log", "lines": 25, "watch": True}),
+        )
         assert flag_td.args.get_arg("path") == "/var/log/my app.log"
         assert flag_td.args.get_arg("lines") == 25
         assert flag_td.args.get_arg("watch") is True
 
-        bare_td = _make_task_data(tail_mod.TailArguments, r"C:\Program Files\App\app.log")
+        bare_td = _make_task_data(
+            tail_mod.TailArguments,
+            json.dumps({"path": r"C:\Program Files\App\app.log"}),
+        )
         assert bare_td.args.get_arg("path") == r"C:\Program Files\App\app.log"
         assert bare_td.args.get_arg("lines") == 5
         assert bare_td.args.get_arg("watch") is False
 
     def test_zip_zip_download_and_zip_inspect(self):
-        zip_td = _make_task_data(zip_mod.ZipArguments, r'"C:\My Folder" "C:\Temp\out.zip"')
+        zip_td = _make_task_data(
+            zip_mod.ZipArguments,
+            json.dumps({"source": r"C:\My Folder", "destination": r"C:\Temp\out.zip"}),
+        )
         assert zip_td.args.get_arg("source") == r"C:\My Folder"
         assert zip_td.args.get_arg("destination") == r"C:\Temp\out.zip"
 
-        single_dl = _make_task_data(zip_download_mod.ZipDlArguments, r"C:\Users\alice\docs")
+        single_dl = _make_task_data(
+            zip_download_mod.ZipDlArguments,
+            json.dumps({"source": r"C:\Users\alice\docs"}),
+        )
         resp_single = asyncio.run(_make_cmd(zip_download_mod.ZipDlCommand).create_go_tasking(single_dl))
         assert resp_single.Success is True
         assert single_dl.args.get_arg("source") == r"C:\Users\alice\docs"
         assert single_dl.args.get_arg("destination") == ""
 
-        force_dl = _make_task_data(zip_download_mod.ZipDlArguments, "/var/data -force true")
+        force_dl = _make_task_data(
+            zip_download_mod.ZipDlArguments,
+            json.dumps({"source": "/var/data", "force": True}),
+        )
         assert force_dl.args.get_arg("source") == "/var/data"
         assert force_dl.args.get_arg("force") is True
 
-        staged_dl = _make_task_data(zip_download_mod.ZipDlArguments, "/var/data /tmp/stage.zip -cleanup true -chunk_size 131072")
+        staged_dl = _make_task_data(
+            zip_download_mod.ZipDlArguments,
+            json.dumps(
+                {
+                    "source": "/var/data",
+                    "destination": "/tmp/stage.zip",
+                    "cleanup": True,
+                    "chunk_size": 131072,
+                }
+            ),
+        )
         asyncio.run(_make_cmd(zip_download_mod.ZipDlCommand).create_go_tasking(staged_dl))
         assert staged_dl.args.get_arg("write") is True
         assert staged_dl.args.get_arg("cleanup") is True
         assert staged_dl.args.get_arg("chunk_size") == 131072
 
-        inspect_td = _make_task_data(zip_inspect_mod.ZipInspectArguments, '"/tmp/my archive.zip"')
+        inspect_td = _make_task_data(
+            zip_inspect_mod.ZipInspectArguments,
+            json.dumps({"path": '"/tmp/my archive.zip"'}),
+        )
         assert inspect_td.args.get_arg("path") == "/tmp/my archive.zip"
 
     def test_mkdir_cat_cd_reject_empty_and_strip_whitespace_around_quotes(self):

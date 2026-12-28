@@ -4,7 +4,7 @@ from datetime import datetime
 import base64
 import zlib
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 _MAX_INTERVAL_SECONDS = 4294967
 
@@ -26,7 +26,7 @@ class ScreenshotArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("interval",), require_args=False)
+        load_json_arguments(self, require_args=False)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

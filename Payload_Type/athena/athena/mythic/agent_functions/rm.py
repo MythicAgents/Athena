@@ -3,21 +3,13 @@ import json
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.path_utilities import (
     build_file_path,
     load_file_browser_dictionary,
     parse_file_path,
     strip_matching_quotes,
 )
-
-_RM_FLAGS = ("-path", "--path", "-host", "--host")
-
-
-def _has_known_flag(command_line: str) -> bool:
-    tokens = command_line.lower().split()
-    return any(token.split("=", 1)[0] in _RM_FLAGS for token in tokens)
-
 
 class RmArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -68,36 +60,27 @@ class RmArguments(TaskArguments):
         if raw_host:
             self.add_arg("host", raw_host)
 
-    async def parse_arguments(self):
-        source = (self.command_line or self.raw_command_line or "").strip()
-        if not source:
-            raise ValueError(f"Missing path parameter.\nUsage: {RmCommand.help_cmd}")
-        if source.startswith("{"):
-            load_file_browser_dictionary(self, json.loads(source))
-            return
-
-        if _has_known_flag(source):
-            if not (self.command_line or "").strip():
-                self.command_line = source
-            parse_cli_arguments(
-                self,
-                ("path", "host"),
-                require_args=True,
-                usage=RmCommand.help_cmd,
-            )
+    def _load_dictionary_args(self, data: dict) -> None:
+        load_file_browser_dictionary(self, data)
+        if not (self.get_arg("file") or "").strip():
             self._normalize_parsed_path()
-            return
 
-        host, folder_path, file_name = parse_file_path(source)
-        combined_path = build_file_path(None, folder_path, file_name, is_windows=True if host else None)
-        if not combined_path:
+    async def parse_arguments(self):
+        raw = (self.command_line or "").strip()
+        if not raw:
             raise ValueError(f"Missing path parameter.\nUsage: {RmCommand.help_cmd}")
-        self.add_arg("path", combined_path)
-        if host:
-            self.add_arg("host", host)
+        if not raw.startswith("{"):
+            raise ValueError(f"Expected JSON object arguments.\nUsage: {RmCommand.help_cmd}")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("JSON arguments must be a JSON object.")
+        self._load_dictionary_args(data)
 
     async def parse_dictionary(self, dictionary_arguments):
-        load_file_browser_dictionary(self, dictionary_arguments)
+        self._load_dictionary_args(dictionary_arguments)
 
 
 class RmCommand(CommandBase):

@@ -1,7 +1,7 @@
 
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class AddUserToGroupArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -54,12 +54,7 @@ class AddUserToGroupArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("username", "groupname", "hostname", "domain"),
-            require_args=True,
-            usage='add-user-to-group -username <username> -groupname "<groupname>" [-hostname <host>] [-domain <domain>]',
-        )
+        load_json_arguments(self, require_args=True, usage='add-user-to-group -username <username> -groupname "<groupname>" [-hostname <host>] [-domain <domain>]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

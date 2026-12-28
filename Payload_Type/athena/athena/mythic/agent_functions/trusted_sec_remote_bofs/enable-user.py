@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class EnableUserArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -32,12 +32,7 @@ class EnableUserArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("username", "domain"),
-            require_args=True,
-            usage="enable-user -username <username> [-domain <domain>]",
-        )
+        load_json_arguments(self, require_args=True, usage='enable-user -username <username> [-domain <domain>]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

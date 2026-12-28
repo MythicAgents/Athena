@@ -3,7 +3,7 @@ import json
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import extract_credential_fields, parse_cli_arguments
+from .athena_utils.param_utilities import extract_credential_fields, load_json_arguments
 
 
 class SftpArguments(TaskArguments):
@@ -107,14 +107,7 @@ class SftpArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("hostname", "username", "password", "keypath"),
-            require_args=True,
-            usage=SftpCommand.help_cmd,
-        )
-        if self.get_arg("keypath"):
-            self.parameter_group_name = "SSH Key"
+        load_json_arguments(self, require_args=True, usage=SftpCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

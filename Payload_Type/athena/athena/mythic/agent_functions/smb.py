@@ -1,7 +1,7 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 class SmbArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -51,11 +51,7 @@ class SmbArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("action", "hostname", "pipename", "link_id"),
-            require_args=False,
-        )
+        load_json_arguments(self, require_args=False)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

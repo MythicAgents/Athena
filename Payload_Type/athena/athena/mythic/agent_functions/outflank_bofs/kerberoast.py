@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class KerberoastArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -34,12 +34,7 @@ class KerberoastArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("action", "user"),
-            require_args=True,
-            usage="kerberoast <list|list-no-aes|roast|roast-no-aes> [username]",
-        )
+        load_json_arguments(self, require_args=True, usage='kerberoast <list|list-no-aes|roast|roast-no-aes> [username]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

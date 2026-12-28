@@ -7,7 +7,7 @@ from mythic_container import *
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.mythicrpc_utilities import *
 
 _AGENT_CODE_BIN_PATH = pathlib.Path(__file__).resolve().parents[2] / "agent_code" / "bin"
@@ -90,17 +90,11 @@ class LoadAssemblyArguments(TaskArguments):
 
         return dll_files
 
-    def _set_parameter_group(self):
-        if self.get_arg("libraryname") and not self.get_arg("library"):
-            self.parameter_group_name = "InternalLib"
-
     async def parse_arguments(self):
-        parse_cli_arguments(self)
-        self._set_parameter_group()
+        load_json_arguments(self)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)
-        self._set_parameter_group()
 
 
 class LoadAssemblyCommand(CommandBase):

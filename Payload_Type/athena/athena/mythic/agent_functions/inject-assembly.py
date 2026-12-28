@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 from .athena_utils.mythicrpc_utilities import create_mythic_file, get_mythic_file_bytes, get_mythic_file_name
 from .athena_utils.plugin_utilities import SubtaskCommandBase
 import donut
@@ -131,7 +131,7 @@ class InjectAssemblyArguments(TaskArguments):
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
     async def parse_arguments(self):
-        parse_cli_arguments(self)
+        load_json_arguments(self)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

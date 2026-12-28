@@ -1,7 +1,7 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 
 class CropArguments(TaskArguments):
@@ -105,7 +105,7 @@ class CropArguments(TaskArguments):
             self.parameter_group_name = "Create"
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, require_args=True, usage=CropCommand.help_cmd)
+        load_json_arguments(self, require_args=True, usage=CropCommand.help_cmd)
         self._set_parameter_group()
 
     async def parse_dictionary(self, dictionary_arguments):

@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generate32bitInt, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 
 class SchTasksDeleteArguments(TaskArguments):
@@ -46,12 +46,7 @@ class SchTasksDeleteArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("taskname", "tasktype", "hostname"),
-            require_args=True,
-            usage="schtasks-delete -taskname <taskname> [-tasktype <task|folder>] [-hostname <host>]",
-        )
+        load_json_arguments(self, require_args=True, usage='schtasks-delete -taskname <taskname> [-tasktype <task|folder>] [-hostname <host>]')
 
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

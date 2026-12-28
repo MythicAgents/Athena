@@ -1,29 +1,7 @@
 from mythic_container.MythicRPC import *
 from mythic_container.MythicCommandBase import *
 
-from .athena_utils.cli_parser import _tokenize_cli, parse_cli_arguments
-
-_EXEC_FLAGS = frozenset({
-    "-commandline", "--commandline",
-    "-spoofedcommandline", "--spoofedcommandline",
-    "-parent", "--parent",
-    "-output", "--output",
-    "-suspended", "--suspended",
-})
-
-
-def _contains_known_flag(command_line: str) -> bool:
-    try:
-        tokens = _tokenize_cli(command_line)
-    except ValueError:
-        tokens = [(part, False) for part in command_line.split()]
-    for token, was_quoted in tokens:
-        if was_quoted:
-            continue
-        flag_name = token.split("=", 1)[0].lower()
-        if flag_name in _EXEC_FLAGS:
-            return True
-    return False
+from .athena_utils.param_utilities import load_json_arguments
 
 class ExecArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -91,20 +69,7 @@ class ExecArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        if not raw:
-            raise ValueError(
-                f"exec requires a path to an executable to run.\n\tUsage: {ExecCommand.help_cmd}"
-            )
-        if raw.startswith("{") or _contains_known_flag(raw):
-            parse_cli_arguments(
-                self,
-                ("commandline",),
-                require_args=True,
-                usage=ExecCommand.help_cmd,
-            )
-            return
-        self.add_arg("commandline", raw)
+        load_json_arguments(self, require_args=True, usage=ExecCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

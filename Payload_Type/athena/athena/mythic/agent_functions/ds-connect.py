@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import extract_credential_fields, parse_cli_arguments
+from .athena_utils.param_utilities import extract_credential_fields, load_json_arguments
 from .athena_utils.plugin_utilities import DirectSubcommandBase
 
 
@@ -96,7 +96,7 @@ class DsConnectArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(self, ("domain", "server"))
+        load_json_arguments(self)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

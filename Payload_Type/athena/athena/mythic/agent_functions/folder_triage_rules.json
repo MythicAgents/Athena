@@ -1,0 +1,1764 @@
+{
+  "rules": [
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "DiscardByFileExtension",
+      "MatchAction": "Discard",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.bmp",
+        "\\.eps",
+        "\\.gif",
+        "\\.ico",
+        "\\.jfi",
+        "\\.jfif",
+        "\\.jif",
+        "\\.jpe",
+        "\\.jpeg",
+        "\\.jpg",
+        "\\.png",
+        "\\.psd",
+        "\\.svg",
+        "\\.tif",
+        "\\.tiff",
+        "\\.webp",
+        "\\.xcf",
+        "\\.ttf",
+        "\\.otf",
+        "\\.lock",
+        "\\.css",
+        "\\.less",
+        "\\.admx",
+        "\\.adml",
+        "\\.xsd",
+        "\\.nse",
+        "\\.xsl"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "DiscardByFileName",
+      "MatchAction": "Discard",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "jmxremote\\.password\\.template",
+        "sceregvl\\.inf"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepNameContainsGreen",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Contains",
+      "WordList": [
+        "passw",
+        "secret",
+        "credential",
+        "thycotic",
+        "cyberark"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayCmdByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.bat",
+        "\\.cmd"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepCmdCredentials",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepPsCredentials",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayCSharpByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.aspx",
+        "\\.ashx",
+        "\\.asmx",
+        "\\.asp",
+        "\\.cshtml",
+        "\\.cs",
+        "\\.ascx",
+        "\\.config",
+        "\\.vb"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepCSharpDbConnStringsYellow",
+        "KeepCSharpDbConnStringsRed",
+        "KeepCSharpViewstateKeys",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepConfigByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.htpasswd",
+        "accounts\\.v4"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayConfigByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.yaml",
+        "\\.yml",
+        "\\.toml",
+        "\\.xml",
+        "\\.json",
+        "\\.config",
+        "\\.ini",
+        "\\.inf",
+        "\\.cnf",
+        "\\.conf",
+        "\\.properties",
+        "\\.env",
+        "\\.dist",
+        "\\.txt",
+        "\\.sql",
+        "\\.log",
+        "\\.tfvars",
+        "\\.tf",
+        "\\.bicep",
+        "\\.cfg",
+        "\\.reg",
+        "\\.csv",
+        "\\.clixml",
+        "\\.dtsconfig",
+        "\\.bicepparam",
+        "\\.hcl",
+        "\\.dockercfg"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepPsCredentials",
+        "KeepCmdCredentials",
+        "KeepS3UriPrefixInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayJavaByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.jsp",
+        "\\.do",
+        "\\.java",
+        "\\.cfm",
+        "\\.kt",
+        "\\.kts",
+        "\\.groovy",
+        "\\.gradle"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepJavaDbConnStrings",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayJsByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.js",
+        "\\.cjs",
+        "\\.mjs",
+        "\\.cs",
+        "\\.ts",
+        "\\.tsx",
+        "\\.ls",
+        "\\.es6",
+        "\\.es",
+        "\\.jsx",
+        "\\.vue"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayPerlByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.pl"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepPerlDbConnStrings",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPhpByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "LocalSettings\\.php"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayPhpByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.php",
+        "\\.phtml",
+        "\\.inc",
+        "\\.php3",
+        "\\.php5",
+        "\\.php7"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepPhpDbConnStrings",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPSHistoryByName",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "ConsoleHost_history\\.txt",
+        "Visual Studio Code Host_history\\.txt"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepPsCredentials",
+        "KeepCmdCredentials",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayPsByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.psd1",
+        "\\.psm1",
+        "\\.ps1"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepPsCredentials",
+        "KeepCmdCredentials",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayPythonByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.py",
+        "\\.ipynb"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepPyDbConnStrings",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepRubyByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "database\\.yml",
+        "\\.secret_token\\.rb",
+        "knife\\.rb",
+        "carrierwave\\.rb",
+        "omniauth\\.rb"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayRubyByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.rb"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepRubyDbConnStrings",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayShellScriptByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.netrc",
+        "\\.exports",
+        "\\.functions",
+        "\\.extra",
+        "\\.npmrc",
+        "\\.env",
+        "\\.bashrc",
+        "\\.profile",
+        "\\.zshrc",
+        "\\.bash_history",
+        "\\.zsh_history",
+        "\\.sh_history",
+        "\\.irb_history",
+        "\\.sh",
+        "\\.pypirc",
+        "\\.zhistory",
+        "\\.bash",
+        "\\.zsh",
+        "\\.ksh"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayVBScriptByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.vbs",
+        "\\.vbe",
+        "\\.wsf",
+        "\\.wsc",
+        "\\.asp",
+        "\\.hta"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepCmdCredentials",
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepSlackTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepCSharpDbConnStringsYellow",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepS3UriPrefixInCode",
+        "KeepUriDbConnStrings",
+        "KeepSaasAndAiTokensInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayCertByExtension",
+      "MatchAction": "CheckForKeys",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.pem",
+        "\\.der",
+        "\\.pfx",
+        "\\.pk12",
+        "\\.p12",
+        "\\.pkcs12",
+        "\\.key",
+        "\\.crt",
+        "\\.cer"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepJenkinsByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "jenkins\\.plugins\\.publish_over_ssh\\.BapSshPublisherPlugin\\.xml",
+        "credentials\\.xml"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDatabaseByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.mdf",
+        "\\.sdf",
+        "\\.sqldump",
+        "\\.bak",
+        "\\.sqlite",
+        "\\.sqlite3",
+        "\\.fdb",
+        "\\.mdb",
+        "\\.accdb",
+        "\\.bacpac"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDefenderConfigByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "SensorConfiguration\\.json",
+        "mdatp_managed\\.json"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDeployImageByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.wim",
+        "\\.ova",
+        "\\.ovf"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDomainJoinCredsByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "customsettings\\.ini",
+        "bootstrap\\.ini"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDomainJoinCredsByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Contains",
+      "WordList": [
+        "control\\\\customsettings\\.ini",
+        "control\\\\bootstrap\\.ini"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepSCCMBootVarCredsByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "REMINST\\\\SMSTemp\\\\.*\\.var",
+        "SMS\\\\data\\\\Variables\\.dat",
+        "SMS\\\\data\\\\Policy\\.xml"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayUnattendXml",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "unattend\\.xml",
+        "Autounattend\\.xml"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepUnattendXmlRegexRed"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepFtpServerConfigByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "proftpdpasswd",
+        "filezilla\\.xml"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepInfraAsCodeByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.cscfg",
+        "\\.ucs",
+        "\\.tfvars",
+        "\\.kubeconfig",
+        "\\.tfstate"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepMemDumpByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.dmp"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepMemDumpByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "MEMORY\\.DMP",
+        "hiberfil\\.sys",
+        "lsass\\.dmp",
+        "lsass\\.exe\\.dmp"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepNetConfigFileByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "running-config\\.cfg",
+        "startup-config\\.cfg",
+        "running-config",
+        "startup-config"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayNetConfigByName",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Contains",
+      "WordList": [
+        "cisco",
+        "router",
+        "firewall",
+        "switch"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepNetConfigCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepKerberosCredentialsByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.keytab",
+        "\\.CCACHE"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepKerberosCredentialsByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "krb5cc_.*"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepNixLocalHashesByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "shadow",
+        "pwd\\.db",
+        "passwd"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPcapByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.pcap",
+        "\\.cap",
+        "\\.pcapng"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepCyberArkConfigsByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "Psmapp\\.cred",
+        "psmgw\\.cred",
+        "backup\\.key",
+        "MasterReplicationUser\\.pass",
+        "RecPrv\\.key",
+        "ReplicationUser\\.pass",
+        "Server\\.key",
+        "VaultEmergency\\.pass",
+        "VaultUser\\.pass",
+        "Vault\\.ini",
+        "PADR\\.ini",
+        "PARAgent\\.ini",
+        "CACPMScanner\\.exe\\.config",
+        "PVConfiguration\\.xml"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepCyberArkByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.cred",
+        "\\.pass"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayInfraConfigByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.xml",
+        "\\.json",
+        "\\.config",
+        "\\.ini",
+        "\\.inf",
+        "\\.cnf",
+        "\\.conf",
+        "\\.txt",
+        "\\.cfg"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepNetConfigCreds"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepVMDisksByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.vmdk",
+        "\\.vdi",
+        "\\.vhd",
+        "\\.vhdx"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepWinHashesByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "NTDS\\.DIT",
+        "SYSTEM",
+        "SAM",
+        "SECURITY"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepCloudApiKeysByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.tugboat",
+        "kubeconfig",
+        "\\.vault-token"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepCloudApiKeysByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\\\\\.aws\\\\",
+        "doctl\\\\config\\.yaml$",
+        "\\\\\\.kube\\\\",
+        "\\\\\\.azure\\\\(?:msal_token_cache\\.(?:json|bin)|accessTokens\\.json|service_principal_entries\\.(?:json|bin))$",
+        "\\\\Microsoft\\\\Azure PowerShell\\\\TokenCache\\.dat$",
+        "[/\\\\]gcloud[/\\\\](?:credentials\\.db|access_tokens\\.db|application_default_credentials\\.json)$"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepFfLoginsJsonRelay",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "logins\\.json"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepFFRegexRed"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepDbMgtConfigByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "SqlStudio\\.bin",
+        "\\.mysql_history",
+        "\\.psql_history",
+        "\\.pgpass",
+        "\\.dbeaver-data-sources\\.xml",
+        "credentials-config\\.json",
+        "dbvis\\.xml",
+        "robomongo\\.json",
+        "data-sources\\.json"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepGitCredsByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.git-credentials"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepShellHistoryByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.bash_history",
+        "\\.zsh_history",
+        "\\.sh_history",
+        "zhistory",
+        "\\.irb_history",
+        "ConsoleHost_History\\.txt"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepShellRcFilesByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.netrc",
+        "_netrc",
+        "\\.exports",
+        "\\.functions",
+        "\\.extra",
+        "\\.npmrc",
+        "\\.env",
+        "\\.bashrc",
+        "\\.profile",
+        "\\.zshrc"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPassMgrsByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.kdbx",
+        "\\.kdb",
+        "\\.psafe3",
+        "\\.kwallet",
+        "\\.keychain",
+        "\\.agilekeychain",
+        "\\.cred"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPasswordFilesByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^(?:.*(?:pass(?:w(?:or)?d|phrase)s?|keepass|lastpass|1password|credentials?)|(?:.*[^A-Za-z])?(?:pass|pwd|creds?|secrets?|laps)(?:[^A-Za-z].*)?|.*(?-i:[a-z0-9](?:Pass|Pwd|Creds?|Secrets?|LAPS)(?:[^a-z].*)?))\\.(?:txt|csv|tsv|doc|docx|xls|xlsx|xlsm|ods|odt|rtf|one|onepkg)$",
+        "^accounts\\.(?:txt|doc|docx|xls|xlsx)$"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepFtpClientConfigConfigByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "recentservers\\.xml",
+        "sftp-config\\.json",
+        "sitemanager\\.xml",
+        "WinSCP\\.ini"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepRemoteAccessConfByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.rdg",
+        "\\.rtsz",
+        "\\.rtsx",
+        "\\.ovpn",
+        "\\.tvopt",
+        "\\.sdtid"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepRemoteAccessConfByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "mobaxterm\\.ini",
+        "mobaxterm backup\\.zip",
+        "confCons\\.xml",
+        "RDCMan\\.settings"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayRdpByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.rdp"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepRdpPasswords"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepSSHKeysByFileName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^id_(?:rsa|dsa|ecdsa|ed25519|xmss)(?:_sk)?$",
+        "^ssh_host_[a-z0-9_]+_key$"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepSSHFilesByPath",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FilePath",
+      "WordListType": "Contains",
+      "WordList": [
+        "\\\\\\.ssh\\\\"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepSSHKeysByFileExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.ppk"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "CertContentByEnding",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "EndsWith",
+      "WordList": [
+        "_rsa",
+        "_dsa",
+        "_ed25519",
+        "_ecdsa",
+        "_ecdsa_sk",
+        "_ed25519_sk"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepInlinePrivateKey"
+      ]
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepCmdCredentials",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?<!\\bc)passwo?r?d\\s*=\\s*['\\\"][^'\\\"]{4}",
+        "schtasks.{1,300}(/rp\\s|/p\\s)",
+        "net user ",
+        "psexec .{0,100} -p ",
+        "net use .{0,300} /user:",
+        "cmdkey "
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepCSharpDbConnStringsYellow",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\b(?:Data\\s+Source|Server)\\s*=\\s*[^;\\r\\n\"<>]{1,256}\\s*;[^\\r\\n\"<>]{0,400}?\\bIntegrated\\s+Security\\s*=\\s*(?:SSPI|true)\\b",
+        "\\bIntegrated\\s+Security\\s*=\\s*(?:SSPI|true)\\b\\s*;[^\\r\\n\"<>]{0,400}?\\b(?:Data\\s+Source|Server)\\s*=\\s*[^;\\r\\n\"<>]{1,256}"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepCSharpDbConnStringsRed",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\b(?:Data\\s+Source|Server|Host|Addr(?:ess)?|Network\\s+Address)\\s*=\\s*[^;\\r\\n\"<>]{1,256}\\s*;[^\\r\\n\"<>]{0,400}?\\b(?:Password|Pwd)\\s*=\\s*(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_])(?:['\"][^'\"\\r\\n]{1,256}['\"]|[^;\\s\\r\\n'\"<>][^;\\r\\n\"<>]{0,255})",
+        "\\b(?:Password|Pwd)\\s*=\\s*(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_])(?:['\"][^'\"\\r\\n]{1,256}['\"]|[^;\\s\\r\\n'\"<>][^;\\r\\n\"<>]{0,255})\\s*;[^\\r\\n\"<>]{0,400}?\\b(?:Data\\s+Source|Server|Host|Addr(?:ess)?|Network\\s+Address)\\s*=\\s*[^;\\r\\n\"<>]{1,256}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepCSharpViewstateKeys",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "validationkey\\s*=\\s*['\\\"][^'\\\"]{4}",
+        "decryptionkey\\s*=\\s*['\\\"][^'\\\"]{4}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepJavaDbConnStrings",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\.getConnection\\(\\\"jdbc:",
+        "(?<!\\bc)passwo?r?d\\s*=\\s*['\\\"][^'\\\"]{4}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepAwsKeysInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?<![A-Za-z0-9])(?-i:(?:A3T[A-Z0-9]|ABIA|ACCA|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|APKA|ASIA)[A-Z0-9]{16})(?![A-Za-z0-9])",
+        "aws[_\\-\\.]?secret[_\\-\\.]?(?:access[_\\-\\.]?)?key(?:\\\\?['\"])?[ \\t]*[:=](?!=)[ \\t]*(?:\\\\?['\"])?(?-i:[A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])",
+        "(?:aws[_\\-\\.]?(?:access[_\\-\\.]?key(?:[_\\-\\.]?id)?|session[_\\-\\.]?token)|(?<![A-Za-z0-9])aws[_\\-\\.]?key)['\"]?[ \\t]*[:=](?!=)[ \\t]*(?:['\"](?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_])[A-Za-z0-9/+=]{16,}['\"]|(?![\\s'\"$%<\\{]|null\\b|none\\b|true\\b|false\\b|var\\.|env\\.|process\\.env|os\\.environ)[A-Za-z0-9/+=]{16,})"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepDbConnStringPw",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?s)connection[_\\-]?strings?.{1,400}?(?:passw|pwd\\s*=)"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepInlinePrivateKey",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "-----BEGIN(?: ENCRYPTED| RSA| OPENSSH| DSA| EC| ECDSA| ED25519| PGP| SSH2 ENCRYPTED)? PRIVATE KEY(?: BLOCK)?-----"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepPassOrKeyInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?:(?<!\\bc)pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key)(?:\\\\?['\"])?[ \\t]*[:=][ \\t]*(?:'(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^'\\r\\n\\s][^'\\r\\n]{3,}'|\"(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^\"\\r\\n\\s][^\"\\r\\n]{3,}\"|\\\\\"(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<)[^\"\\\\\\r\\n\\s][^\"\\\\\\r\\n]{3,}\\\\\")",
+        "(?m)^[ \\t]*(?::[ \\t]*\\d+:\\d+;)?(?:(?:export|env|arg|set)[ \\t]+)?[A-Za-z0-9_.\\-]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key)[ \\t]*=(?!=)[ \\t]*(?!(?:null|none|true|false|nil|undefined)\\b|(?:var|local|data|module|env|self|this)\\.|process\\.env|os\\.environ|\\$[A-Za-z_\\(\\{]|%[A-Za-z_]|\\{\\{|<|[A-Za-z_][A-Za-z0-9_.]*\\s*\\()[^\\s'\"#;\\r\\n][^\\s#;\\r\\n]{3,}",
+        "(?m)^[ \\t]*(?:-[ \\t]+)?['\"]?[A-Za-z0-9_.\\-]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key)['\"]?[ \\t]*:[ \\t]+(?!(?:null|none|true|false|string|str|int|integer|number|float|bool|boolean|any|undefined|nil|void|object|dict|list)\\b|optional\\b|~(?:\\s|$)|(?:var|local|data|module|env|self|this)\\.|process\\.env|os\\.environ|\\$[A-Za-z_\\(\\{]|%[A-Za-z_]|\\{\\{|<|[A-Za-z_][A-Za-z0-9_.]*\\s*\\()[^\\s'\"#\\r\\n][^\\s#;\\r\\n]{3,}",
+        "<(?:(?:[A-Za-z0-9_\\-]+:)?pass|[A-Za-z0-9_:\\-\\.]*pass(?:w(?:or)?d|phrase))(?:\\s+[^<>]{1,200})?>\\s*(?!\\$[\\(\\{]|\\{\\{|\\*SENSITIVE\\*DATA\\*DELETED\\*)[^<\\s][^<]{2,2000}?</(?:(?:[A-Za-z0-9_\\-]+:)?pass|[A-Za-z0-9_:\\-\\.]*pass(?:w(?:or)?d|phrase))\\s*>",
+        "<S\\s+N=['\"][^'\"]*?(?:pass(?:w(?:or)?d|phrase)|api[_\\-\\.]?key|secret)['\"]\\s*>\\s*(?!\\$[\\(\\{]|\\{\\{)[^<\\s][^<]{3,4000}?</S>",
+        "(?s)Properties\\[(?:Password|Sensitive[^\\]]*)\\][^>]{0,200}>\\s*<ConfiguredValue>\\s*[^<\\s][^<]{2,2000}?</ConfiguredValue>",
+        "(?s)\\bmachine\\s+\\S+\\s+login\\s+\\S+\\s+password\\s+[^\\s#]{4,}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepS3UriPrefixInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "s3a?://[a-zA-Z0-9\\-\\.\\+_]{3,63}"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepSlackTokensInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?<![A-Za-z0-9_\\-])(?-i:xox[pboars]-\\d{10,16}-\\d{10,16}-(?:\\d{10,16}-)?[A-Za-z0-9]{24,64})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_\\-])(?-i:xoxe\\.xox[bp]-\\d+-[A-Za-z0-9\\-]{24,256})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_\\-])(?-i:xapp-\\d+-[A-Z0-9]{8,20}-\\d{10,16}-[a-z0-9]{24,96})(?![A-Za-z0-9_\\-])",
+        "https://hooks\\.slack\\.com/services/T[a-zA-Z0-9_]{8,}/B[a-zA-Z0-9_]{8,}/[a-zA-Z0-9_]{24}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepAzureSecretsInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?-i:[A-Za-z0-9+/]{0,76}JQQJ9[9DH][A-Za-z0-9+/]{10,48}={0,2})",
+        "(?-i:[A-Za-z0-9+/]{32,76}\\+(?:ASt|ACDb|ASb|AEh|ARm|ASRs|ABa|AMC|AzCa)[A-Za-z0-9+/]{5,7}={1,2})",
+        "(?<![A-Za-z0-9\\-_.~])(?-i:[78]Q~[A-Za-z0-9\\-_.~]{31,40})(?![A-Za-z0-9\\-_.~])",
+        "(?:AccountKey|SharedAccessKey)\\s*=\\s*[A-Za-z0-9+/]{32,88}={0,2}",
+        "(?:[?&;]|^|[\\s'\\\"=])sv=20\\d{2}-\\d{2}-\\d{2}(?:(?:&amp;|&)[A-Za-z0-9_]+=[^&\\s'\\\"<>]+){0,16}(?:&amp;|&)sig=[A-Za-z0-9%+/\\-]{32,96}(?:=|%3[Dd]){0,2}",
+        "(?:[?&;]|^|[\\s'\\\"=])sig=[A-Za-z0-9%+/\\-]{32,96}(?:=|%3[Dd]){0,2}(?:(?:&amp;|&)[A-Za-z0-9_]+=[^&\\s'\\\"<>]+){0,16}(?:&amp;|&)sv=20\\d{2}-\\d{2}-\\d{2}",
+        "SharedAccessSignature\\s+sr=[^\\s'\\\"<>]{4,300}?(?:&amp;|&)sig=[A-Za-z0-9%+/\\-]{32,96}(?:=|%3[Dd]){0,2}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepDevOpsTokensInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?<![A-Za-z0-9_])(?-i:gh[pousr]_[A-Za-z0-9]{36,255})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:github_pat_(?:[A-Za-z0-9]{16,40}_[A-Za-z0-9]{36,120}|[A-Za-z0-9]{36,120}))(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:glpat-[A-Za-z0-9\\-_]{20,300}(?:\\.[0-9A-Za-z._\\-]{2,20})?)(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?-i:oy2[a-z0-9]{43})(?![A-Za-z0-9_])",
+        "<add\\s+key\\s*=\\s*['\\\"]ClearTextPassword['\\\"]\\s+value\\s*=\\s*['\\\"][^'\\\"%\\$]{4,}['\\\"]",
+        "(?<![A-Za-z0-9_])(?-i:npm_[A-Za-z0-9]{36,64})(?![A-Za-z0-9_])",
+        ":_authToken\\s*=\\s*(?!\\$)[A-Za-z0-9+/=\\-_]{20,}",
+        "(?<![A-Za-z0-9_])(?-i:pypi-AgE(?:IcHlwaS5vcmc|NdGVzdC5weXBpLm9yZw)[A-Za-z0-9\\-_]{50,})(?![A-Za-z0-9_])",
+        "https://(?:[a-z0-9\\-]+\\.)?(?:webhook|outlook)\\.office(?:365)?\\.com/webhook(?:b2)?/[0-9a-f\\-@]+/IncomingWebhook/[^\\s'\\\"<>]+",
+        "https://[a-z0-9.\\-]+\\.(?:environment\\.api\\.powerplatform\\.[a-z]{2,6}(?::443)?/powerautomate/automations/direct|logic\\.azure\\.(?:com|us|cn)(?::443)?)/workflows/[0-9a-f\\-]+/triggers/[^\\s'\\\"<>?]+/paths/invoke\\?[^\\s'\\\"<>]*(?:&amp;|[?&])sig=[A-Za-z0-9%+/\\-_=]{16,}",
+        "https://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api(?:/v\\d+)?/webhooks/\\d{17,20}/[A-Za-z0-9\\-_]{60,80}",
+        "(?s)\"auths\"\\s*:\\s*\\{.{0,1500}?\"auth\"\\s*:\\s*\"[A-Za-z0-9+/]{12,}={0,2}\""
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepSqlAccountCreation",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "CREATE (USER|LOGIN) .{0,200} (IDENTIFIED BY|WITH PASSWORD)"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepPerlDbConnStrings",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "DBI\\-\\>connect\\("
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepPhpDbConnStrings",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?s)\\b(?:mysqli?_p?connect|mysqli_real_connect|pg_p?connect|sqlsrv_connect|oci_p?connect)\\s*\\([^)]{4,500}\\)",
+        "(?s)\\bnew\\s+\\\\?mysqli\\s*\\([^)]{4,500}\\)",
+        "(?s)\\bnew\\s+\\\\?PDO\\s*\\(\\s*['\"](?:mysql|pgsql|sqlsrv|dblib|oci|odbc):[^)]{4,500}\\)"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepPsCredentials",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "-SecureString",
+        "-AsPlainText",
+        "\\[Net\\.NetworkCredential\\]::new\\(",
+        "<SS(?:\\s+N=['\"][^'\"]+['\"])?\\s*>\\s*[0-9a-f]{32,4000}\\s*</SS>",
+        "System\\.Management\\.Automation\\.PSCredential\\b"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepPyDbConnStrings",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "mysql\\.connector\\.connect\\(",
+        "psycopg2\\.connect\\("
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepRubyDbConnStrings",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "DBI\\.connect\\("
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepUnattendXmlRegexRed",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?s)<(?:AdministratorPassword|AutoLogon|LocalAccount|DomainAccount)\\b[^>]*>(?:(?!</(?:AdministratorPassword|AutoLogon|LocalAccount|DomainAccount)>).){0,1000}?<Value>\\s*(?!\\*SENSITIVE\\*DATA\\*DELETED\\*\\s*<)[^<\\s][^<]{0,500}?</Value>",
+        "(?s)<Credentials\\b[^>]*>(?:(?!</Credentials>).){0,500}?<Password>\\s*(?!\\*SENSITIVE\\*DATA\\*DELETED\\*\\s*<)[^<\\s][^<]{0,500}?</Password>"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepNetConfigCreds",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "NVRAM config last updated",
+        "enable password ",
+        "enable secret ",
+        "simple-bind authenticated encrypt",
+        "snmp-server community\\s+\\S+\\s+RW"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepFFRegexRed",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\\"encryptedPassword\\\":\\\"[A-Za-z0-9+/=]+"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepRdpPasswords",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "password 51\\:b"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "DirectoryEnumeration",
+      "RuleName": "DiscardLargeFalsePosDirs",
+      "MatchAction": "Discard",
+      "MatchLocation": "FilePath",
+      "WordListType": "Contains",
+      "WordList": [
+        "\\\\puppet\\\\share\\\\doc",
+        "\\\\lib\\\\ruby",
+        "\\\\lib\\\\site-packages",
+        "\\\\usr\\\\share\\\\doc",
+        "node_modules",
+        "vendor\\\\bundle",
+        "vendor\\\\cache",
+        "\\\\doc\\\\openssl",
+        "Anaconda3\\\\Lib\\\\test",
+        "WindowsPowerShell\\\\Modules",
+        "Python\\d*\\\\Lib",
+        "Reference Assemblies\\\\Microsoft\\\\Framework\\\\\\.NETFramework",
+        "dotnet\\\\sdk",
+        "dotnet\\\\shared",
+        "Modules\\\\Microsoft\\.PowerShell\\.Security",
+        "Windows\\\\assembly"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "DirectoryEnumeration",
+      "RuleName": "DiscardWinSystemDirs",
+      "MatchAction": "Discard",
+      "MatchLocation": "FilePath",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\\\winsxs(?:\\\\|$)",
+        "\\\\syswow64(?:\\\\|$)",
+        "\\\\system32\\\\(?:DriverStore|wbem|spool|catroot2?|winevt|Speech|Speech_OneCore|ime|Migration|oobe|downlevel|DiagSvcs|sru|WDI|SleepStudy|CodeIntegrity|AppLocker|FxsTmp|Com|Dism|AdvancedInstallers|SecureBootUpdates|[a-z]{2}-[a-z]{2})(?:\\\\|$)",
+        "(?:\\\\windows|\\\\admin\\$)\\\\(?:systemapps|servicing|immersivecontrolpanel|diagnostics|debug|rescache|SoftwareDistribution)(?:\\\\|$)",
+        "\\\\Microsoft\\\\?\\.NET\\\\Framework(?:64)?(?:\\\\|$)",
+        "\\\\chocolatey\\\\helpers(?:\\\\|$)",
+        "\\\\sources\\\\sxs(?:\\\\|$)",
+        "(?:\\\\windows|\\\\admin\\$|\\\\usr\\\\share|\\\\lib)\\\\locale(?:s|ization)?(?:\\\\|$)",
+        "\\\\AppData\\\\Local\\\\Microsoft\\\\(?:Windows\\\\(?:INetCache|WebCache|Explorer|Caches|Notifications|CloudStore|Temporary Internet Files|WER)|CLR_v[^\\\\]*|Edge\\\\User Data\\\\[^\\\\]+\\\\(?:Cache|Code Cache|GPUCache)|Teams|Office\\\\[^\\\\]+\\\\OfficeFileCache|OneDrive\\\\(?:logs|setup)|FontCache|Internet Explorer|Media Player|TokenBroker\\\\Cache)(?:\\\\|$)",
+        "\\\\AppData\\\\Roaming\\\\Microsoft\\\\Windows\\\\(?:Recent|Themes|INetCache|INetCookies|IEDownloadHistory|Caches|CloudStore|Notifications|Templates|SendTo|Libraries|Network Shortcuts|Start Menu)(?:\\\\|$)",
+        "\\\\AppData\\\\Roaming\\\\Microsoft\\\\Teams(?:\\\\|$)",
+        "\\\\wsuscontent(?:\\\\|$)",
+        "\\\\Application Data\\\\Microsoft\\\\CLR Security Config(?:\\\\|$)"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "PostMatch",
+      "RuleName": "DiscardPostMatchByName",
+      "MatchAction": "Discard",
+      "MatchLocation": "FileName",
+      "WordListType": "Exact",
+      "WordList": [
+        "credentialprovider\\.idl",
+        "pspasswd64\\.exe",
+        "pspasswd\\.exe",
+        "psexec\\.exe",
+        "psexec64\\.exe"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "PostMatch",
+      "RuleName": "DiscardPostMatchByPath",
+      "MatchAction": "Discard",
+      "MatchLocation": "FilePath",
+      "WordListType": "Contains",
+      "WordList": [
+        "Windows Kits\\\\10",
+        "Git\\\\mingw64",
+        "Git\\\\usr\\\\lib",
+        "ProgramData\\\\Microsoft\\\\NetFramework\\\\BreadcrumbStore",
+        "\\.MSSQLSERVER\\\\MSSQL\\\\Binn\\\\Templates"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "ShareEnumeration",
+      "RuleName": "DiscardNonFileShares",
+      "MatchAction": "Discard",
+      "MatchLocation": "ShareName",
+      "WordListType": "EndsWith",
+      "WordList": [
+        "\\\\print\\$",
+        "\\\\ipc\\$"
+      ],
+      "Triage": "Green"
+    },
+    {
+      "EnumerationScope": "ShareEnumeration",
+      "RuleName": "KeepDollarShares",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "ShareName",
+      "WordListType": "EndsWith",
+      "WordList": [
+        "\\\\[A-Z]\\$",
+        "\\\\ADMIN\\$"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "ShareEnumeration",
+      "RuleName": "KeepSCCMShares",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "ShareName",
+      "WordListType": "EndsWith",
+      "WordList": [
+        "\\\\SCCMContentLib\\$"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepJavaKeystoreByExtension",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.jks",
+        "\\.keystore",
+        "\\.jceks"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayDotEnvByName",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^\\.env\\.(?!.*\\.(?:example|sample|template|dist)$)(?!(?:example|sample|template|dist)$).+"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds",
+        "KeepUriDbConnStrings",
+        "KeepSlackTokensInCode",
+        "KeepSaasAndAiTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepPsCredentials",
+        "KeepCmdCredentials",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepS3UriPrefixInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayExtensionlessByName",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^(?:Dockerfile|Containerfile)(?:\\.[A-Za-z0-9_\\-]+)?$",
+        "^Jenkinsfile(?:\\.[A-Za-z0-9_\\-]+)?$",
+        "^Vagrantfile$",
+        "^(?:zhistory|_netrc)$"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds",
+        "KeepUriDbConnStrings",
+        "KeepSlackTokensInCode",
+        "KeepSaasAndAiTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepPsCredentials",
+        "KeepCmdCredentials",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepS3UriPrefixInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayCodeByExtension",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileExtension",
+      "WordListType": "Exact",
+      "WordList": [
+        "\\.go",
+        "\\.rs"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepUriDbConnStrings",
+        "KeepSlackTokensInCode",
+        "KeepSaasAndAiTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepS3UriPrefixInCode"
+      ]
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepGppPasswords",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\bcpassword\\s*=\\s*(?:\\\\?['\"])[A-Za-z0-9+/]{16,}={0,2}(?:\\\\?['\"])"
+      ],
+      "Triage": "Black"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepWifiProfileCreds",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?s)<protected>\\s*false\\s*</protected>\\s*<keyMaterial>\\s*[^<\\s][^<]{3,256}</keyMaterial>"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepUriDbConnStrings",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|mssql)://[^:/?#@\\s'\"<>]{0,128}:(?!\\$[\\(\\{]|\\{\\{|%[A-Za-z_]|<|\\*{3,})[^/?#@\\s'\"<>]{3,256}@[A-Za-z0-9.\\-\\[\\]_]{1,255}"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "ContentsEnumeration",
+      "RuleName": "KeepSaasAndAiTokensInCode",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileContentAsString",
+      "WordListType": "Regex",
+      "WordList": [
+        "(?<![A-Za-z0-9_\\-])(?-i:sk-(?:proj|svcacct)-[A-Za-z0-9_\\-]{20,250})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_\\-])(?-i:sk-[A-Za-z0-9]{16,32}T3BlbkFJ[A-Za-z0-9]{16,32})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_\\-])(?-i:sk-ant-api0\\d-[A-Za-z0-9_\\-]{24,160})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:[sr]k_live_[A-Za-z0-9]{24,128})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_\\-])(?-i:SG\\.[A-Za-z0-9_\\-]{16,32}\\.[A-Za-z0-9_\\-]{32,64})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_\\-])(?-i:hvs\\.[A-Za-z0-9_\\-]{24,256})(?![A-Za-z0-9_\\-])",
+        "(?<![A-Za-z0-9_])(?-i:dapi[0-9a-f]{32}(?:-\\d)?)(?![A-Za-z0-9_])"
+      ],
+      "Triage": "Red"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "KeepPSTranscriptByName",
+      "MatchAction": "Snaffle",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^PowerShell_transcript\\..+"
+      ],
+      "Triage": "Yellow"
+    },
+    {
+      "EnumerationScope": "FileEnumeration",
+      "RuleName": "RelayPSTranscriptByName",
+      "MatchAction": "Relay",
+      "MatchLocation": "FileName",
+      "WordListType": "Regex",
+      "WordList": [
+        "^PowerShell_transcript\\..+"
+      ],
+      "Triage": "Green",
+      "RelayTargets": [
+        "KeepAwsKeysInCode",
+        "KeepInlinePrivateKey",
+        "KeepPassOrKeyInCode",
+        "KeepGppPasswords",
+        "KeepWifiProfileCreds",
+        "KeepUriDbConnStrings",
+        "KeepSlackTokensInCode",
+        "KeepSaasAndAiTokensInCode",
+        "KeepSqlAccountCreation",
+        "KeepDbConnStringPw",
+        "KeepCSharpDbConnStringsRed",
+        "KeepPsCredentials",
+        "KeepCmdCredentials",
+        "KeepAzureSecretsInCode",
+        "KeepDevOpsTokensInCode",
+        "KeepS3UriPrefixInCode"
+      ]
+    }
+  ],
+  "passwords": [
+    "",
+    "password",
+    "mimikatz",
+    "1234",
+    "abcd",
+    "secret",
+    "MyPassword",
+    "myPassword",
+    "MyClearTextPassword",
+    "ThePasswordToKeyonPFXFile",
+    "P@ssw0rd",
+    "testpassword",
+    "@OurPassword1",
+    "@de08nt2128",
+    "changeme",
+    "changeit",
+    "SolarWinds.R0cks"
+  ]
+}

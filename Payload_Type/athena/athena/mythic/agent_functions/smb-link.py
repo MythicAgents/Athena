@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import extract_connection_info, parse_cli_arguments
+from .athena_utils.param_utilities import extract_connection_info, load_json_arguments
 from .athena_utils.plugin_utilities import DirectSubcommandBase
 
 
@@ -54,12 +54,7 @@ class SmbLinkArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("hostname", "pipename"),
-            require_args=True,
-            usage=SmbLinkCommand.help_cmd,
-        )
+        load_json_arguments(self, require_args=True, usage=SmbLinkCommand.help_cmd)
 
     async def parse_dictionary(self, dictionary_arguments):
         self.load_args_from_dictionary(dictionary_arguments)

@@ -1,7 +1,7 @@
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
-from .athena_utils.cli_parser import parse_cli_arguments
+from .athena_utils.param_utilities import load_json_arguments
 
 
 class TokenArguments(TaskArguments):
@@ -141,15 +141,7 @@ class TokenArguments(TaskArguments):
             self.parameter_group_name = "List"
 
     async def parse_arguments(self):
-        raw = (self.command_line or "").strip()
-        positional_names: tuple[str, ...] = ("action",)
-        if raw and not raw.startswith("{"):
-            first = raw.split(None, 1)[0].lower()
-            if first == "steal":
-                positional_names = ("action", "pid")
-            elif first == "make":
-                positional_names = ("action", "username", "password", "domain")
-        parse_cli_arguments(self, positional_names)
+        load_json_arguments(self)
         self._set_parameter_group()
 
     async def parse_dictionary(self, dictionary_arguments):

@@ -1,6 +1,6 @@
 from mythic_container.MythicCommandBase import *
 from ..athena_utils.bof_utilities import CoffCommandBase, generateWString
-from ..athena_utils.cli_parser import parse_cli_arguments
+from ..athena_utils.param_utilities import load_json_arguments
 
 class WmiQueryArguments(TaskArguments):
     def __init__(self, command_line, **kwargs):
@@ -42,12 +42,7 @@ class WmiQueryArguments(TaskArguments):
         ]
 
     async def parse_arguments(self):
-        parse_cli_arguments(
-            self,
-            ("query", "hostname", "namespace"),
-            require_args=True,
-            usage="wmi-query -query <query> [-hostname <host>] [-namespace <namespace>]",
-        )
+        load_json_arguments(self, require_args=True, usage='wmi-query -query <query> [-hostname <host>] [-namespace <namespace>]')
     
     async def parse_dictionary(self, dictionary):
         self.load_args_from_dictionary(dictionary)

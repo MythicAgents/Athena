@@ -98,7 +98,7 @@ def _make_cmd(cmd_cls):
     )
 
 
-cli_parser = _load_mod("athena_utils/cli_parser.py", "athena_utils.cli_parser")
+param_utilities = _load_mod("athena_utils/param_utilities.py", "athena_utils.param_utilities")
 path_utilities = _load_mod("athena_utils/path_utilities.py", "athena_utils.path_utilities")
 bof_utilities = _load_mod("athena_utils/bof_utilities.py", "athena_utils.bof_utilities")
 
@@ -159,39 +159,44 @@ schtasks_run_mod = _load_mod("trusted_sec_remote_bofs/schtasks-run.py", "trusted
 
 class TestSharedUtilities:
     def test_validate_port_rejects_booleans_and_out_of_range(self):
-        assert cli_parser.validate_port(443) == 443
+        assert param_utilities.validate_port(443) == 443
         for bad in (None, True, False, 0, -1, 65536, "80"):
             with pytest.raises(ValueError):
-                cli_parser.validate_port(bad)  # type: ignore[arg-type]
+                param_utilities.validate_port(bad)  # type: ignore[arg-type]
 
-    def test_cli_parser_inline_quotes_mixed_flags_and_strict_checks(self):
-        # Inline quoted value with spaces + backslashes
+    def test_load_json_arguments_strict_checks(self):
+        # Valid JSON object populates arguments
         reg_td = _make_task_data(
             reg_add_mod.RegAddArguments,
-            r'-keypath=HKCU\Software\Test -keyname=App -keyvalue="hello world" -keytype=string',
+            json.dumps(
+                {
+                    "keypath": r"HKCU\Software\Test",
+                    "keyname": "App",
+                    "keyvalue": "hello world",
+                    "keytype": "string",
+                }
+            ),
         )
         assert reg_td.args.get_arg("keyPath") == r"HKCU\Software\Test"
         assert reg_td.args.get_arg("keyValue") == "hello world"
 
-        # Mixed flag + positional does not overwrite flag-assigned slot
-        zip_td = _make_task_data(zip_mod.ZipArguments, r"-source C:\Dir C:\out.zip")
-        assert zip_td.args.get_arg("source") == r"C:\Dir"
-        assert zip_td.args.get_arg("destination") == r"C:\out.zip"
+        # Empty optional returns False; empty required raises ValueError
+        optional_args = config_mod.ConfigArguments("")
+        assert param_utilities.load_json_arguments(optional_args) is False
+        with pytest.raises(ValueError, match="Missing required arguments"):
+            _make_task_data(zip_mod.ZipArguments, "")
 
-        # Quoted token matching a flag name is treated as positional, not flag
-        cp_td = _make_task_data(cp_mod.CpArguments, '"-source" dst.txt')
-        assert cp_td.args.get_arg("source") == "-source"
-        assert cp_td.args.get_arg("destination") == "dst.txt"
-
-        # Malformed JSON, unknown flags, excess positionals, and invalid ChooseOne choices raise
+        # Non-JSON raw text, malformed JSON, and non-object JSON raise ValueError
+        with pytest.raises(ValueError, match="Expected JSON object"):
+            _make_task_data(zip_mod.ZipArguments, r"C:\a C:\b")
         with pytest.raises(ValueError, match="Invalid JSON"):
             _make_task_data(zip_mod.ZipArguments, '{"source": ')
-        with pytest.raises(ValueError, match="Unknown flag"):
-            _make_task_data(zip_mod.ZipArguments, r"-src C:\a C:\b")
-        with pytest.raises(ValueError, match="Unexpected positional"):
-            _make_task_data(zip_mod.ZipArguments, r"C:\a C:\b C:\extra")
-        with pytest.raises(ValueError, match="Allowed choices"):
-            _make_task_data(ds_query_mod.DsQueryArguments, "-objectcategory bogus")
+        with pytest.raises(ValueError, match="Invalid JSON|JSON object"):
+            _make_task_data(zip_mod.ZipArguments, '["not", "an", "object"]')
+
+        # Required args still enforced via Mythic verify_required_args_have_values
+        with pytest.raises(ValueError, match="Required arg"):
+            _make_task_data(zip_mod.ZipArguments, json.dumps({"source": r"C:\a"}))
 
     def test_unc_path_trailing_slash_and_dotdot(self):
         assert path_utilities.parse_file_path(r"\\server\share\dir/") == ("server", r"share\dir", None)
@@ -248,13 +253,19 @@ class TestCoreCommandParsingFixes:
         assert bad_resp.Success is False
 
     def test_config_crop_exec_execute_module_and_farmer(self):
-        cfg_td = _make_task_data(config_mod.ConfigArguments, "-sleep 10 -jitter 20")
+        cfg_td = _make_task_data(config_mod.ConfigArguments, json.dumps({"sleep": 10, "jitter": 20}))
         assert cfg_td.args.get_arg("sleep") == 10
         assert cfg_td.args.get_arg("jitter") == 20
 
         crop_td = _make_task_data(
             crop_mod.CropArguments,
-            r"-targetLocation \\srv\share -targetFilename a.lnk -targetPath \\host\share",
+            json.dumps(
+                {
+                    "targetLocation": r"\\srv\share",
+                    "targetFilename": "a.lnk",
+                    "targetPath": r"\\host\share",
+                }
+            ),
         )
         assert crop_td.args.get_parameter_group_name() == "Create"
         assert crop_td.args.get_arg("targetLocation") == r"\\srv\share"
@@ -262,7 +273,13 @@ class TestCoreCommandParsingFixes:
 
         crop_clean_td = _make_task_data(
             crop_mod.CropArguments,
-            r"-targetLocation \\srv\share -targetFilename a.lnk -clean",
+            json.dumps(
+                {
+                    "targetLocation": r"\\srv\share",
+                    "targetFilename": "a.lnk",
+                    "clean": True,
+                }
+            ),
         )
         assert crop_clean_td.args.get_parameter_group_name() == "Clean"
         crop_clean_resp = asyncio.run(_make_cmd(crop_mod.CropCommand).create_go_tasking(crop_clean_td))
@@ -273,10 +290,13 @@ class TestCoreCommandParsingFixes:
             "clean": True,
         }
 
-        exec_bare = _make_task_data(exec_mod.ExecArguments, "cmd.exe /c whoami")
+        exec_bare = _make_task_data(exec_mod.ExecArguments, json.dumps({"commandline": "cmd.exe /c whoami"}))
         assert exec_bare.args.get_arg("commandline") == "cmd.exe /c whoami"
         assert exec_bare.args.get_arg("output") is True
-        exec_flags = _make_task_data(exec_mod.ExecArguments, '-commandline "whoami /all" -parent 1234 -output false')
+        exec_flags = _make_task_data(
+            exec_mod.ExecArguments,
+            json.dumps({"commandline": "whoami /all", "parent": 1234, "output": False}),
+        )
         assert exec_flags.args.get_arg("commandline") == "whoami /all"
         assert exec_flags.args.get_arg("parent") == 1234
         assert exec_flags.args.get_arg("output") is False
@@ -288,28 +308,41 @@ class TestCoreCommandParsingFixes:
         # farmer allows bare invocation (default 7777) and rejects out-of-range ports
         farmer_td = _make_task_data(farmer_mod.FarmerArguments, "")
         assert farmer_td.args.get_arg("port") == 7777
-        farmer_bad = _make_task_data(farmer_mod.FarmerArguments, "70000")
+        farmer_bad = _make_task_data(farmer_mod.FarmerArguments, json.dumps({"port": 70000}))
         with pytest.raises(ValueError):
             asyncio.run(_make_cmd(farmer_mod.FarmerCommand).create_go_tasking(farmer_bad))
 
     def test_farmer_flags_and_validation(self):
-        farmer_td = _make_task_data(farmer_mod.FarmerArguments, "-port 8443 -ssl -auth basic")
+        farmer_td = _make_task_data(
+            farmer_mod.FarmerArguments,
+            json.dumps({"port": 8443, "ssl": True, "auth": "basic"}),
+        )
         assert farmer_td.args.get_arg("port") == 8443
         assert farmer_td.args.get_arg("ssl") is True
         assert farmer_td.args.get_arg("auth") == "basic"
         farmer_resp = asyncio.run(_make_cmd(farmer_mod.FarmerCommand).create_go_tasking(farmer_td))
         assert farmer_resp.Success is True
         with pytest.raises(ValueError):
-            _make_task_data(farmer_mod.FarmerArguments, "-auth kerberos")
+            asyncio.run(
+                _make_cmd(farmer_mod.FarmerCommand).create_go_tasking(
+                    _make_task_data(farmer_mod.FarmerArguments, json.dumps({"auth": "kerberos"}))
+                )
+            )
         with pytest.raises(ValueError):
             asyncio.run(
                 _make_cmd(farmer_mod.FarmerCommand).create_go_tasking(
-                    _make_task_data(farmer_mod.FarmerArguments, "-ssl -thumbprint nothex")
+                    _make_task_data(
+                        farmer_mod.FarmerArguments,
+                        json.dumps({"ssl": True, "thumbprint": "nothex"}),
+                    )
                 )
             )
 
-    def test_download_flags_after_positional_and_unc_dict_normalization(self):
-        td = _make_task_data(download_mod.DownloadArguments, "/etc/passwd -chunk_size 65536")
+    def test_download_json_and_unc_dict_normalization(self):
+        td = _make_task_data(
+            download_mod.DownloadArguments,
+            json.dumps({"path": "/etc/passwd", "chunk_size": 65536}),
+        )
         assert td.args.get_arg("path") == "/etc/passwd"
         assert td.args.get_arg("chunk_size") == 65536
 
@@ -319,31 +352,39 @@ class TestCoreCommandParsingFixes:
         assert unc_dict.args.get_arg("chunk_size") == 0
 
         with pytest.raises(ValueError):
-            _make_task_data(download_mod.DownloadArguments, '""')
+            _make_task_data(download_mod.DownloadArguments, json.dumps({"path": '""'}))
+        with pytest.raises(ValueError):
+            _make_task_data(download_mod.DownloadArguments, "/etc/passwd")
 
     def test_kill_inject_shellcode_get_localgroup_load_portfwd_and_load_assembly(self):
-        kill_pid = _make_task_data(kill_mod.KillArguments, "1234 -tree true")
+        kill_pid = _make_task_data(kill_mod.KillArguments, json.dumps({"id": 1234, "tree": True}))
         assert kill_pid.args.get_arg("id") == 1234
         assert kill_pid.args.get_arg("tree") is True
 
-        kill_name = _make_task_data(kill_mod.KillArguments, "notepad.exe")
+        kill_name = _make_task_data(kill_mod.KillArguments, json.dumps({"name": "notepad.exe"}))
         assert kill_name.args.get_arg("name") == "notepad.exe"
 
-        lg_one = _make_task_data(get_localgroup_mod.GetLocalGroupArguments, "DC01")
+        lg_one = _make_task_data(get_localgroup_mod.GetLocalGroupArguments, json.dumps({"hostname": "DC01"}))
         assert lg_one.args.get_arg("hostname") == "DC01"
-        lg_two = _make_task_data(get_localgroup_mod.GetLocalGroupArguments, 'DC01 "Remote Desktop Users"')
+        lg_two = _make_task_data(
+            get_localgroup_mod.GetLocalGroupArguments,
+            json.dumps({"hostname": "DC01", "group": "Remote Desktop Users"}),
+        )
         assert lg_two.args.get_arg("group") == "Remote Desktop Users"
 
-        load_cli = _make_task_data(load_mod.LoadArguments, "whoami")
+        load_cli = _make_task_data(load_mod.LoadArguments, json.dumps({"command": "whoami"}))
         assert load_cli.args.get_arg("command") == "whoami"
         with pytest.raises(ValueError):
             _make_task_data(load_mod.LoadArguments, "")
 
-        pf_td = _make_task_data(portfwd_mod.PortfwdArguments, "8080 10.0.0.1:80")
+        pf_td = _make_task_data(
+            portfwd_mod.PortfwdArguments,
+            json.dumps({"port": 8080, "destination": "10.0.0.1:80"}),
+        )
         assert pf_td.args.get_arg("port") == 8080
         assert pf_td.args.get_arg("destination") == "10.0.0.1:80"
 
-        jk_td = _make_task_data(job_kill_mod.JobKillArguments, "  task-123  ")
+        jk_td = _make_task_data(job_kill_mod.JobKillArguments, json.dumps({"id": "  task-123  "}))
         assert jk_td.args.get_arg("id") == "task-123"
 
         # load-assembly rejects path traversal and does not expose unused target parameter
@@ -392,7 +433,7 @@ class TestCoreCommandParsingFixes:
             _make_task_data(http_server_mod.HttpServerArguments, "")
 
     def test_socks_screenshot_shell_test_port_smb_token_rportfwd_reg_rm_tail_zip_inspect(self):
-        socks_td = _make_task_data(socks_mod.SocksArguments, "7000")
+        socks_td = _make_task_data(socks_mod.SocksArguments, json.dumps({"port": 7000}))
         assert socks_td.args.get_arg("port") == 7000
         with patch.object(
             socks_mod,
@@ -410,31 +451,43 @@ class TestCoreCommandParsingFixes:
         ss_resp = asyncio.run(_make_cmd(screenshot_mod.ScreenshotCommand).create_go_tasking(ss_float))
         assert ss_resp.Success is False
 
-        sh_td = _make_task_data(shell_mod.ShellArguments, '  "C:\\Windows\\System32\\cmd.exe"  ')
+        sh_td = _make_task_data(
+            shell_mod.ShellArguments,
+            json.dumps({"shell": r"C:\Windows\System32\cmd.exe"}),
+        )
         assert sh_td.args.get_arg("shell") == r"C:\Windows\System32\cmd.exe"
         sh_bare = _make_task_data(shell_mod.ShellArguments, "")
         assert sh_bare.args.get_arg("shell") == ""
 
-        tp_td = _make_task_data(test_port_mod.TestportArguments, '-hosts "10.0.0.1, 10.0.0.2" -ports "80, 443"')
+        tp_td = _make_task_data(
+            test_port_mod.TestportArguments,
+            json.dumps({"hosts": "10.0.0.1, 10.0.0.2", "ports": "80, 443"}),
+        )
         assert tp_td.args.get_arg("hosts") == "10.0.0.1, 10.0.0.2"
         assert tp_td.args.get_arg("ports") == "80, 443"
 
-        smb_flags = _make_task_data(smb_mod.SmbArguments, "-action link -hostname DC01 -pipename mypipe")
+        smb_flags = _make_task_data(
+            smb_mod.SmbArguments,
+            json.dumps({"action": "link", "hostname": "DC01", "pipename": "mypipe"}),
+        )
         assert smb_flags.args.get_arg("action") == "link"
         assert smb_flags.args.get_arg("pipename") == "mypipe"
 
-        # token steal positional pid works; missing pid fails validation
-        tok_pos = _make_task_data(token_mod.TokenArguments, "steal 1234")
+        # token steal pid works; missing pid fails validation
+        tok_pos = _make_task_data(token_mod.TokenArguments, json.dumps({"action": "steal", "pid": 1234}))
         assert tok_pos.args.get_arg("pid") == 1234
         with pytest.raises(ValueError):
-            _make_task_data(token_mod.TokenArguments, "steal")
+            _make_task_data(token_mod.TokenArguments, json.dumps({"action": "steal"}))
 
         # token-steal rejects float PID
         ts_float = _make_task_data(token_steal_mod.TokenStealArguments, '{"pid": "1234.5"}')
         assert asyncio.run(_make_cmd(token_steal_mod.TokenStealCommand).create_go_tasking(ts_float)).Success is False
 
         # token-make preserves explicit empty domain in DisplayParams
-        tm_empty = _make_task_data(token_make_mod.TokenMakeArguments, '-username u@corp.local -password pw -domain ""')
+        tm_empty = _make_task_data(
+            token_make_mod.TokenMakeArguments,
+            json.dumps({"username": "u@corp.local", "password": "pw", "domain": ""}),
+        )
         tm_resp = asyncio.run(_make_cmd(token_make_mod.TokenMakeCommand).create_go_tasking(tm_empty))
         assert tm_resp.DisplayParams is not None and ".\\u@corp.local" not in tm_resp.DisplayParams
 
@@ -451,7 +504,14 @@ class TestCoreCommandParsingFixes:
         # reg-add normalizes hex dword to decimal string for C# Convert.ToInt32
         ra_hex = _make_task_data(
             reg_add_mod.RegAddArguments,
-            r"HKCU\Software\Test MyVal 0x10 -keytype dword",
+            json.dumps(
+                {
+                    "keyPath": r"HKCU\Software\Test",
+                    "keyName": "MyVal",
+                    "keyValue": "0x10",
+                    "keyType": "dword",
+                }
+            ),
         )
         ra_resp = asyncio.run(_make_cmd(reg_add_mod.RegAddCommand).create_go_tasking(ra_hex))
         assert ra_resp.Success is True
@@ -459,23 +519,26 @@ class TestCoreCommandParsingFixes:
 
         # reg parent rejects missing keyPath
         with pytest.raises(ValueError):
-            _make_task_data(reg_mod.RegArguments, "query")
+            _make_task_data(reg_mod.RegArguments, json.dumps({"action": "query"}))
 
         # rm / tail / zip-inspect edge cases
         with pytest.raises(ValueError):
-            _make_task_data(rm_mod.RmArguments, '""')
-        rm_flag = _make_task_data(rm_mod.RmArguments, r"-Path C$\Temp\foo.txt -Host DC01")
+            _make_task_data(rm_mod.RmArguments, json.dumps({"path": '""'}))
+        rm_flag = _make_task_data(
+            rm_mod.RmArguments,
+            json.dumps({"Path": r"C$\Temp\foo.txt", "Host": "DC01"}),
+        )
         assert rm_flag.args.get_arg("path") == r"C$\Temp\foo.txt"
         assert rm_flag.args.get_arg("host") == "DC01"
 
         with pytest.raises(ValueError):
-            _make_task_data(tail_mod.TailArguments, '""')
+            _make_task_data(tail_mod.TailArguments, json.dumps({"path": '""'}))
         tail_json = _make_task_data(tail_mod.TailArguments, '{"path": "\\"/etc/hosts\\""}')
         assert tail_json.args.get_arg("path") == "/etc/hosts"
 
         with pytest.raises(ValueError):
-            _make_task_data(zip_inspect_mod.ZipInspectArguments, '""')
-        zi_flag = _make_task_data(zip_inspect_mod.ZipInspectArguments, "-path /tmp/a.zip")
+            _make_task_data(zip_inspect_mod.ZipInspectArguments, json.dumps({"path": '""'}))
+        zi_flag = _make_task_data(zip_inspect_mod.ZipInspectArguments, json.dumps({"path": "/tmp/a.zip"}))
         assert zi_flag.args.get_arg("path") == "/tmp/a.zip"
 
 
@@ -496,11 +559,17 @@ class TestBofFixes:
         # windowlist packs 32-bit int (0 or 1)
         wl_args = self._capture_dispatch(windowlist_mod.WindowlistCommand, _make_task_data(windowlist_mod.WindowlistArguments, ""))
         assert len(wl_args) == 1 and wl_args[0].arg_type == 1 and wl_args[0].arg_data == struct.pack("<I", 0)
-        wl_all = self._capture_dispatch(windowlist_mod.WindowlistCommand, _make_task_data(windowlist_mod.WindowlistArguments, "-all"))
+        wl_all = self._capture_dispatch(
+            windowlist_mod.WindowlistCommand,
+            _make_task_data(windowlist_mod.WindowlistArguments, json.dumps({"all": True})),
+        )
         assert wl_all[0].arg_data == struct.pack("<I", 1)
 
         # sc-enum packs ANSI string
-        sc_args = self._capture_dispatch(sc_enum_mod.ScEnumCommand, _make_task_data(sc_enum_mod.ScEnumArguments, "-hostname DC01"))
+        sc_args = self._capture_dispatch(
+            sc_enum_mod.ScEnumCommand,
+            _make_task_data(sc_enum_mod.ScEnumArguments, json.dumps({"hostname": "DC01"})),
+        )
         assert sc_args[0].arg_data == b"DC01\x00"
 
         # klist always packs a WString even when purge=False
@@ -510,35 +579,38 @@ class TestBofFixes:
         # add-machine-account omits 2nd arg when password omitted
         ama_args = self._capture_dispatch(
             add_machine_mod.AddMachineAccountCommand,
-            _make_task_data(add_machine_mod.AddMachineAccountArguments, "TESTPC"),
+            _make_task_data(add_machine_mod.AddMachineAccountArguments, json.dumps({"computername": "TESTPC"})),
         )
         assert len(ama_args) == 1
 
         # enable-user allows omitting domain and packs empty string "" (not "\\")
         eu_args = self._capture_dispatch(
             enable_user_mod.EnableUserCommand,
-            _make_task_data(enable_user_mod.EnableUserArguments, "jdoe"),
+            _make_task_data(enable_user_mod.EnableUserArguments, json.dumps({"username": "jdoe"})),
         )
         assert eu_args[0].arg_data == b"\x00\x00"
 
         # nanorubeus klist without all/luid does NOT force /all
         nr_args = self._capture_dispatch(
             nanorubeus_mod.NanoRubeusCommand,
-            _make_task_data(nanorubeus_mod.NanoRubeusArguments, "klist"),
+            _make_task_data(nanorubeus_mod.NanoRubeusArguments, json.dumps({"action": "klist"})),
         )
         assert [a.arg_data for a in nr_args] == [b"klist\x00"]
 
-        # patchit CLI action works ("all" -> 32-bit int 2, not default "check")
+        # patchit action works ("all" -> 32-bit int 2, not default "check")
         pi_args = self._capture_dispatch(
             patchit_mod.PatchItCommand,
-            _make_task_data(patchit_mod.PatchItArguments, "all"),
+            _make_task_data(patchit_mod.PatchItArguments, json.dumps({"action": "all"})),
         )
         assert pi_args[0].arg_data == struct.pack("<I", 2)
 
-        # schtasks-delete parses CLI and validates tasktype
+        # schtasks-delete parses JSON and validates tasktype
         sd_args = self._capture_dispatch(
             schtasks_delete_mod.SchTasksDeleteCommand,
-            _make_task_data(schtasks_delete_mod.SchTasksDeleteArguments, r"\MyFolder Folder DC01"),
+            _make_task_data(
+                schtasks_delete_mod.SchTasksDeleteArguments,
+                json.dumps({"taskname": r"\MyFolder", "tasktype": "folder", "hostname": "DC01"}),
+            ),
         )
         assert sd_args[2].arg_data == struct.pack("<I", 1)
 
@@ -558,7 +630,10 @@ class TestBofFixes:
 
         # ask-creds allows empty & preserves multi-word prompt
         assert _make_task_data(ask_creds_mod.AskCredsArguments, "").args.get_arg("reason") in ("", None)
-        ac_td = _make_task_data(ask_creds_mod.AskCredsArguments, "Please enter your password")
+        ac_td = _make_task_data(
+            ask_creds_mod.AskCredsArguments,
+            json.dumps({"reason": "Please enter your password"}),
+        )
         assert ac_td.args.get_arg("reason") == "Please enter your password"
 
         # sc-config rejects invalid errormode
@@ -576,8 +651,12 @@ class TestBofFixes:
         krb_action = next(a for a in kerberoast_mod.KerberoastArguments("").args if a.name == "action")
         assert krb_action.type == ParameterType.ChooseOne
         assert krb_action.choices == ["list", "list-no-aes", "roast", "roast-no-aes"]
-        with pytest.raises(ValueError, match="Allowed choices"):
-            _make_task_data(kerberoast_mod.KerberoastArguments, "bogus")
+        with pytest.raises(ValueError, match="Invalid action"):
+            asyncio.run(
+                _make_cmd(kerberoast_mod.KerberoastCommand).create_go_tasking(
+                    _make_task_data(kerberoast_mod.KerberoastArguments, json.dumps({"action": "bogus"}))
+                )
+            )
 
         sc_params = {a.name: a for a in schtasks_create_mod.SchTasksCreateArguments("").args}
         assert sc_params["usermode"].type == ParameterType.ChooseOne
@@ -592,7 +671,7 @@ class TestBofFixes:
 
         ot_pid = next(a for a in office_tokens_mod.OfficeTokensArguments("").args if a.name == "pid")
         assert ot_pid.type == ParameterType.Number
-        ot_td = _make_task_data(office_tokens_mod.OfficeTokensArguments, "-pid 4321")
+        ot_td = _make_task_data(office_tokens_mod.OfficeTokensArguments, json.dumps({"pid": 4321}))
         assert ot_td.args.get_arg("pid") == 4321
         ot_args = self._capture_dispatch(office_tokens_mod.OfficeTokensCommand, ot_td)
         assert ot_args[0].arg_data == struct.pack("<I", 4321)

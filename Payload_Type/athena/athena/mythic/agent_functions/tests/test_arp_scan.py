@@ -65,14 +65,10 @@ arp_mod = _load_mod("arp-scan.py", "arp_scan")
 @pytest.mark.parametrize(
     ("raw", "expected_cidr", "expected_timeout"),
     [
-        ("192.168.1.0/24", "192.168.1.0/24", 60),
-        ("192.168.1.0/24 15", "192.168.1.0/24", 15),
-        ("-cidr 10.0.0.0/24", "10.0.0.0/24", 60),
-        ("-cidr 10.0.0.0/24 -timeout 25", "10.0.0.0/24", 25),
-        ("--cidr=172.16.0.0/24 --timeout=10", "172.16.0.0/24", 10),
         ('{"cidr": "192.168.1.0/24", "timeout": 30}', "192.168.1.0/24", 30),
         ('{"cidr": "192.168.1.0/24"}', "192.168.1.0/24", 60),
         ({"cidr": "10.1.2.0/24", "timeout": 12}, "10.1.2.0/24", 12),
+        ({"cidr": "172.16.0.0/24"}, "172.16.0.0/24", 60),
     ],
 )
 def test_arp_scan_argument_parsing(raw, expected_cidr, expected_timeout):
@@ -86,13 +82,14 @@ def test_arp_scan_argument_parsing(raw, expected_cidr, expected_timeout):
     [
         "",
         "   ",
-        "-cidr",
-        "-timeout 10",
-        "192.168.1.0/24 0",
-        "192.168.1.0/24 -5",
-        "192.168.1.0/24 notanumber",
-        "-unknown foo",
-        "192.168.1.0/24 10 extra",
+        "192.168.1.0/24",
+        "-cidr 10.0.0.0/24",
+        '{"cidr": "192.168.1.0/24", "timeout": 0}',
+        '{"cidr": "192.168.1.0/24", "timeout": -5}',
+        '{"cidr": "192.168.1.0/24", "timeout": "notanumber"}',
+        '{"timeout": 10}',
+        '{"cidr": "   "}',
+        '{"cidr": ',
     ],
 )
 def test_arp_scan_invalid_arguments_raise(raw):
@@ -101,7 +98,7 @@ def test_arp_scan_invalid_arguments_raise(raw):
 
 
 def test_arp_scan_create_go_tasking_sets_display_params():
-    task_data = _make_task_data(arp_mod.ArpScanArguments, "192.168.1.0/24 20")
+    task_data = _make_task_data(arp_mod.ArpScanArguments, {"cidr": "192.168.1.0/24", "timeout": 20})
     cmd = arp_mod.ArpScanCommand(
         agent_path=pathlib.Path("."),
         agent_code_path=".",
