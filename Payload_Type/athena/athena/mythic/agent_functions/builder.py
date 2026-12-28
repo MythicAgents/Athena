@@ -30,6 +30,25 @@ from mythic_container.PayloadBuilder import (
     PayloadType,
     SupportedOS,
 )
+try:
+    from mythic_container.PayloadBuilder import (
+        PayloadBuildMetadata,
+        PayloadBuildMetadataArchitecture,
+    )
+except ImportError:
+    class PayloadBuildMetadataArchitecture:
+        X86 = "x86"
+        X64 = "x64"
+        Arm = "arm"
+        Arm64 = "arm64"
+
+    class PayloadBuildMetadata:
+        def __init__(self, architecture: str, format: str):
+            self.architecture = architecture
+            self.format = format
+
+        def to_json(self) -> dict[str, str]:
+            return {"architecture": self.architecture, "format": self.format}
 from mythic_container.logging import logger
 
 from .athena_utils import mac_bundler, plugin_utilities
@@ -73,6 +92,15 @@ SUPPORTED_RIDS: dict[str, dict[str, str]] = {
         "arm64": "osx-arm64",
     },
 }
+
+BUILD_METADATA_ARCH: dict[str, str] = {
+    "x86": PayloadBuildMetadataArchitecture.X86,
+    "x64": PayloadBuildMetadataArchitecture.X64,
+    "musl-x64": PayloadBuildMetadataArchitecture.X64,
+    "arm": PayloadBuildMetadataArchitecture.Arm,
+    "arm64": PayloadBuildMetadataArchitecture.Arm64,
+}
+BUILD_METADATA_FORMAT = "zip"
 
 COMMAND_EXPANSIONS: dict[str, Callable[[], list[str]]] = {
     "ds": plugin_utilities.get_ds_commands,
@@ -516,8 +544,7 @@ class athena(PayloadType):
         SupportedOS.MacOS,
     ]
     wrapper = False
-    wrapped_payloads = ["aegis"]
-    note = """A cross platform .NET compatible agent."""
+    description = "A cross platform .NET compatible agent."
     supports_dynamic_loading = True
     agent_path = _MODULE_PATH.parents[1]
     agent_code_path = _MODULE_PATH.parents[2] / "agent_code"
@@ -1056,17 +1083,30 @@ class athena(PayloadType):
                 flags.append("obfuscated")
         return f"Built '{ctx.assembly_name}' ({', '.join(flags)}) successfully!"
 
+    def _resolve_build_metadata(self) -> PayloadBuildMetadata:
+        arch = str(self.get_parameter("arch"))
+        return PayloadBuildMetadata(
+            architecture=BUILD_METADATA_ARCH.get(arch, arch),
+            format=BUILD_METADATA_FORMAT,
+        )
+
     @staticmethod
     async def _return_success(
         resp: BuildResponse,
         build_msg: str,
         archive_path: str,
         stdout: str,
+        build_metadata: PayloadBuildMetadata | None = None,
     ) -> BuildResponse:
         resp.status = BuildStatus.Success
         resp.build_message = build_msg
         resp.payload = await asyncio.to_thread(_read_bytes, archive_path)
         resp.set_build_stdout(stdout)
+        if build_metadata is not None:
+            if hasattr(resp, "set_build_metadata"):
+                resp.set_build_metadata(build_metadata)
+            else:
+                resp.build_metadata = build_metadata
         return resp
 
     @staticmethod
@@ -1092,6 +1132,7 @@ class athena(PayloadType):
             self._build_success_message(ctx),
             archive_path,
             "Source Exported",
+            self._resolve_build_metadata(),
         )
 
     async def build(self) -> BuildResponse:
@@ -1187,6 +1228,7 @@ class athena(PayloadType):
                     self._build_success_message(ctx),
                     archive_path,
                     build_stdout,
+                    self._resolve_build_metadata(),
                 )
         except ValueError as exc:
             logger.warning("Build validation failed: %s", exc)

@@ -496,6 +496,25 @@ class TestValidationAndRid:
         assert len(name) == builder.RANDOM_ASSEMBLY_NAME_LENGTH
         assert builder.ASSEMBLY_NAME_PATTERN.fullmatch(name)
 
+    def test_payload_type_metadata_for_mythic_4(self):
+        assert "wrapped_payloads" not in builder.athena.__dict__
+        assert builder.athena.description == "A cross platform .NET compatible agent."
+
+    @pytest.mark.parametrize(
+        ("arch", "expected_arch"),
+        [
+            ("x64", "x64"),
+            ("x86", "x86"),
+            ("arm", "arm"),
+            ("arm64", "arm64"),
+            ("musl-x64", "x64"),
+        ],
+    )
+    def test_resolve_build_metadata(self, arch: str, expected_arch: str):
+        agent = _make_builder(params={"arch": arch})
+        meta = agent._resolve_build_metadata()
+        assert meta.to_json() == {"architecture": expected_arch, "format": "zip"}
+
 
 class TestBuildEndToEnd:
     def test_standard_windows_build_skips_models_and_updates_commands(self, tmp_path: pathlib.Path):
@@ -565,6 +584,7 @@ class TestBuildEndToEnd:
             resp = asyncio.run(agent.build())
 
         assert resp.status == BuildStatus.Success
+        assert resp.build_metadata.to_json() == {"architecture": "x64", "format": "zip"}
         assert len(dotnet_calls) == 1
         assert dotnet_calls[0][0] == "publish"
         assert "AthenaWin" in resp.build_message
@@ -804,6 +824,7 @@ class TestBuildEndToEnd:
             resp = asyncio.run(agent.build())
 
         assert resp.status == BuildStatus.Success
+        assert resp.build_metadata.to_json() == {"architecture": "x64", "format": "zip"}
         assert steps == [
             "Gather Files",
             "Configure C2 Profiles",
