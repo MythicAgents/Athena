@@ -34,19 +34,6 @@ namespace Agent
             }
 
             Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
-            List<string> funcs = new List<string>()
-            {
-                "lgu",
-                "opt",
-                "dte",
-            };
-
-            if (!Resolver.TryResolveFuncs(funcs, "aa32", out var err))
-            {
-                messageManager.WriteError(job.task.id, err ?? "Failed to resolve advapi32 functions.", "resolver_error");
-                return Task.CompletedTask;
-            }
-
             if (!args.TryGetValue("action", out var action) || string.IsNullOrWhiteSpace(action))
             {
                 messageManager.WriteError(job.task.id, "Failed: No action specified.", "invalid_arguments");
@@ -64,6 +51,9 @@ namespace Agent
                 case "list":
                     ListTokens(job);
                     break;
+                case "remove":
+                    RemoveToken(job, args);
+                    break;
                 default:
                     messageManager.WriteError(job.task.id, "Failed: Invalid action specified.", "invalid_action");
                     break;
@@ -76,6 +66,24 @@ namespace Agent
         {
             messageManager.AddTaskResponse(tokenManager.List(job));
             messageManager.CompleteJob(job.task.id);
+        }
+
+        private void RemoveToken(ServerJob job, Dictionary<string, string> args)
+        {
+            if (!args.TryGetValue("token_id", out var rawId) && !args.TryGetValue("id", out rawId))
+            {
+                messageManager.WriteError(job.task.id, "Failed: no token_id specified.", "invalid_arguments");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(rawId) || !int.TryParse(rawId, out int tokenId) || tokenId <= 0)
+            {
+                messageManager.WriteError(job.task.id, $"Failed: invalid token_id '{rawId}'.", "invalid_arguments");
+                return;
+            }
+
+            TokenTaskResponse response = this.tokenManager.RemoveToken(tokenId, job.task.id);
+            messageManager.AddTaskResponse(response);
         }
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
         private void MakeToken(ServerJob job)
@@ -154,6 +162,12 @@ namespace Agent
             if (!int.TryParse(pidStr, out var pid))
             {
                 messageManager.WriteError(job.task.id, $"Failed: invalid pid '{pidStr}'.", "invalid_arguments");
+                return;
+            }
+
+            if (!Resolver.TryResolveFuncs(new List<string> { "opt", "dte" }, "aa32", out var err))
+            {
+                messageManager.WriteError(job.task.id, err ?? "Failed to resolve advapi32 functions.", "resolver_error");
                 return;
             }
 

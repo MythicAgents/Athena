@@ -9,6 +9,7 @@ namespace Agent.Profiles
 {
     public class GitHub : IProfile
     {
+        public string Name => "github";
         private IAgentConfig agentConfig { get; set; }
         private ICryptoManager crypt { get; set; }
         private IMessageManager messageManager { get; set; }
@@ -23,6 +24,7 @@ namespace Agent.Profiles
         private int currentAttempt = 0;
         private int maxAttempts = 10;
 
+        public bool HasBeaconFailed { get; private set; }
         public event EventHandler<TaskingReceivedArgs> SetTaskingReceived;
 
         private CancellationTokenSource cancellationTokenSource { get; set; } = new CancellationTokenSource();
@@ -139,9 +141,10 @@ namespace Agent.Profiles
         {
             this.logger.Debug($"Start beacon UUID: {agentConfig.uuid}");
 
+            this.HasBeaconFailed = false;
+            this.currentAttempt = 0;
             this.cancellationTokenSource?.Dispose();
             this.cancellationTokenSource = new CancellationTokenSource();
-            string? pendingPayload = null;
 
             while (!cancellationTokenSource.Token.IsCancellationRequested)
             {
@@ -161,8 +164,11 @@ namespace Agent.Profiles
                     branchCreated = true;
 
                     this.logger.Debug("Checking In");
-                    string payload = pendingPayload ?? messageManager.GetAgentResponseString();
-                    pendingPayload = payload;
+                    // The pending payload lives on the shared IMessageManager slot so an
+                    // unsent payload survives StartBeacon() exiting (maxAttempts or
+                    // StopBeacon) and a failover profile can resend it.
+                    string payload = messageManager.GetPendingOutboundPayload() ?? messageManager.GetAgentResponseString();
+                    messageManager.SetPendingOutboundPayload(payload);
                     string message = this.crypt.Encrypt(payload);
                     string agentSha = await UploadServerPayloadAsync(message);
 
@@ -203,7 +209,7 @@ namespace Agent.Profiles
                             GetTaskingResponse? gtr = JsonSerializer.Deserialize(respPlain, GetTaskingResponseJsonContext.Default.GetTaskingResponse);
                             if (gtr != null)
                             {
-                                pendingPayload = null;
+                                messageManager.SetPendingOutboundPayload(null);
                                 this.currentAttempt = 0;
                                 TaskingReceivedArgs tra = new TaskingReceivedArgs(gtr);
                                 this.SetTaskingReceived?.Invoke(this, tra);
@@ -237,6 +243,7 @@ namespace Agent.Profiles
 
                 if (this.currentAttempt >= this.maxAttempts)
                 {
+                    this.HasBeaconFailed = true;
                     this.cancellationTokenSource.Cancel();
                     break;
                 }

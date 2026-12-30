@@ -19,6 +19,12 @@ namespace Agent.Interfaces
         bool RemoveToken(int tokenId);
 
         /// <summary>
+        /// Removes a tracked token by ID, schedules handle disposal once no in-flight operations remain,
+        /// and returns a <see cref="TokenTaskResponse"/> updating Mythic's <c>tokens</c> and <c>callback_tokens</c>.
+        /// </summary>
+        TokenTaskResponse RemoveToken(int tokenId, string taskId);
+
+        /// <summary>
         /// Serializes the list of tracked tokens as a JSON <see cref="TaskResponse"/>.
         /// </summary>
         string List(ServerJob job);

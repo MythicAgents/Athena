@@ -104,6 +104,11 @@ class LoadCommand(CommandBase):
                 await message_utilities.send_agent_message(msg, taskData.Task)
                 raise Exception(msg)
 
+        if command in plugin_utilities.get_builtin_commands():
+            msg = f"'{command}' is a built-in command and does not need to be loaded."
+            await message_utilities.send_agent_message(msg, taskData.Task)
+            raise Exception(msg)
+
         command_libraries = {
             "ds": [{"libraryname": "System.DirectoryServices.Protocols.dll"}],
             "ssh": [{"libraryname": "Renci.SshNet.dll"}, {"libraryname": "BouncyCastle.Cryptography.dll"}],

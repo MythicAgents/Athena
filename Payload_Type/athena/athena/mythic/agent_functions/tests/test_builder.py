@@ -120,11 +120,17 @@ def _create_fake_agent_code(base_dir: pathlib.Path) -> pathlib.Path:
     )
 
     # Profiles
-    http_dir = code_dir / "Agent.Profiles.Http"
-    http_dir.mkdir(parents=True)
-    (http_dir / "Agent.Profiles.Http.csproj").write_text("<Project />\n", encoding="utf-8")
-    (http_dir / "HttpProfile.cs").write_text("// static profile implementation\n", encoding="utf-8")
-    (http_dir / "HttpProfileConfig.cs").write_text("// default config\n", encoding="utf-8")
+    for profile_dir_name, cfg_file, impl_file in (
+        ("Agent.Profiles.Http", "HttpProfileConfig.cs", "HttpProfile.cs"),
+        ("Agent.Profiles.Httpx", "HttpxProfileConfig.cs", "HttpxProfile.cs"),
+        ("Agent.Profiles.Dns", "DnsProfileConfig.cs", "DnsProfile.cs"),
+        ("Agent.Profiles.Tcp", "TcpProfileConfig.cs", "TcpProfile.cs"),
+    ):
+        pdir = code_dir / profile_dir_name
+        pdir.mkdir(parents=True)
+        (pdir / f"{profile_dir_name}.csproj").write_text("<Project />\n", encoding="utf-8")
+        (pdir / impl_file).write_text("// static profile implementation\n", encoding="utf-8")
+        (pdir / cfg_file).write_text("// default config\n", encoding="utf-8")
 
     # Crypto
     for crypto in ("Agent.Crypto.Aes", "Agent.Crypto.None"):
@@ -133,7 +139,7 @@ def _create_fake_agent_code(base_dir: pathlib.Path) -> pathlib.Path:
         (cdir / f"{crypto}.csproj").write_text("<Project />\n", encoding="utf-8")
 
     # Commands (including OS-specific variant and python command)
-    for cmd in ("whoami", "ds", "inject-shellcode", "inject-shellcode-linux", "python-exec"):
+    for cmd in ("whoami", "ds", "tcp", "inject-shellcode", "inject-shellcode-linux", "python-exec"):
         cmd_dir = code_dir / cmd
         cmd_dir.mkdir(parents=True)
         (cmd_dir / f"{cmd}.csproj").write_text("<Project />\n", encoding="utf-8")
@@ -279,6 +285,124 @@ class TestStringAndConfigRenderHelpers:
             params["user_id"] = bad_user_id
         with pytest.raises(ValueError, match="user_id"):
             builder._render_zoom_profile_config(params)
+
+    def test_render_httpx_profile_config_json_and_toml_with_file_rpc(self):
+        json_cfg = json.dumps(
+            {
+                "name": "corp",
+                "get": {
+                    "verb": "GET",
+                    "uris": ["/status"],
+                    "client": {
+                        "headers": {"User-Agent": "UA/1"},
+                        "domain_specific_headers": {"https://b.example": {"Host": "cdn.example"}},
+                        "parameters": {"k": "v"},
+                        "message": {"location": "query", "name": "q"},
+                        "transforms": [{"action": "base64url", "value": ""}],
+                    },
+                    "server": {"transforms": [{"action": "xor", "value": "secret"}]},
+                },
+                "post": {
+                    "verb": "POST",
+                    "uris": ["/submit"],
+                    "client": {"message": {"location": "body", "name": ""}},
+                },
+            }
+        )
+        toml_cfg = (
+            'name = "tomlprof"\n'
+            '[post]\nverb = "POST"\nuris = ["/up"]\n'
+            '[post.client.message]\nlocation = "cookie"\nname = "sid"\n'
+            '[[post.client.transforms]]\naction = "netbios"\nvalue = ""\n'
+        )
+        fake_json_resp = MagicMock(Success=True, Content=json_cfg.encode("utf-8"), Error="")
+        fake_toml_resp = MagicMock(Success=True, Content=toml_cfg.encode("utf-8-sig"), Error="")
+
+        with patch.object(builder, "SendMythicRPCFileGetContent", new=AsyncMock(side_effect=[fake_json_resp, fake_toml_resp])):
+            resolved_json = asyncio.run(builder._resolve_httpx_raw_config({"raw_c2_config": "file-json"}))
+            resolved_toml = asyncio.run(builder._resolve_httpx_raw_config({"raw_c2_config": "file-toml"}))
+
+        rendered_json = builder._render_httpx_profile_config(
+            {
+                "callback_domains": ["https://a.example", "https://b.example"],
+                "domain_rotation": "round-robin",
+                "failover_threshold": 3,
+                "raw_c2_config": resolved_json,
+            }
+        )
+        assert "internal sealed class HttpxProfileConfig" in rendered_json
+        assert 'DomainRotation = "round-robin",' in rendered_json
+        assert 'Domain = "https://b.example"' in rendered_json
+        assert 'new HttpxTransformStep("base64url", "")' in rendered_json
+        assert 'new HttpxTransformStep("xor", "secret")' in rendered_json
+
+        rendered_toml = builder._render_httpx_profile_config(
+            {"callback_domains": ["https://a.example"], "raw_c2_config": resolved_toml}
+        )
+        assert 'MessageLocation = "cookie"' in rendered_toml
+        assert 'MessageName = "sid"' in rendered_toml
+
+    def test_render_httpx_profile_config_validation_errors(self):
+        with pytest.raises(ValueError, match="callback_domains"):
+            builder._render_httpx_profile_config({"raw_c2_config": {"name": "x", "post": {"uris": ["/a"]}}})
+        with pytest.raises(ValueError, match="name"):
+            builder._render_httpx_profile_config({"callback_domains": ["https://a"], "raw_c2_config": {"post": {"uris": ["/a"]}}})
+        with pytest.raises(ValueError, match="message name"):
+            builder._render_httpx_profile_config(
+                {
+                    "callback_domains": ["https://a"],
+                    "raw_c2_config": {"name": "x", "get": {"uris": ["/a"], "client": {"message": {"location": "cookie"}}}},
+                }
+            )
+        with pytest.raises(ValueError, match="xor"):
+            builder._render_httpx_profile_config(
+                {
+                    "callback_domains": ["https://a"],
+                    "raw_c2_config": {
+                        "name": "x",
+                        "post": {"uris": ["/a"], "client": {"transforms": [{"action": "xor", "value": ""}]}},
+                    },
+                }
+            )
+        with pytest.raises(ValueError, match="Failed to fetch"):
+            fail_resp = MagicMock(Success=False, Content=b"", Error="missing")
+            with patch.object(builder, "SendMythicRPCFileGetContent", new=AsyncMock(return_value=fail_resp)):
+                asyncio.run(builder._resolve_httpx_raw_config({"raw_c2_config": "bad-id"}))
+
+    def test_render_dns_profile_config_clamps_defaults_and_validates(self):
+        rendered = builder._render_dns_profile_config(
+            {
+                "domains": ["dns.example.com."],
+                "dns_server": "127.0.0.1:5353",
+                "record_type": "txt",
+                "domain_rotation": "random",
+                "failover_threshold": 4,
+                "max_query_length": 255,
+                "max_subdomain_length": 64,
+            }
+        )
+        assert "internal sealed class DnsProfileConfig" in rendered
+        assert 'Domains = ["dns.example.com"],' in rendered
+        assert 'DnsServer = "127.0.0.1:5353",' in rendered
+        assert 'RecordType = "TXT",' in rendered
+        assert 'DomainRotation = "random",' in rendered
+        assert "FailoverThreshold = 4," in rendered
+        assert "MaxQueryLength = 254," in rendered
+        assert "MaxSubdomainLength = 63," in rendered
+
+        with pytest.raises(ValueError, match="record_type"):
+            builder._render_dns_profile_config({"domains": ["a.com"], "record_type": "MX"})
+        with pytest.raises(ValueError, match="too long"):
+            builder._render_dns_profile_config({"domains": ["a" * 240], "max_query_length": 254})
+
+    def test_render_tcp_profile_config_and_validation(self):
+        rendered = builder._render_tcp_profile_config({"port": "44444", "localhost_only": "T"})
+        assert "internal sealed class TcpProfileConfig" in rendered
+        assert "Port = 44444," in rendered
+        assert "LocalhostOnly = true," in rendered
+
+        with pytest.raises(ValueError, match="port"):
+            builder._render_tcp_profile_config({"port": 0})
 
     def test_render_agent_config_generates_typed_build_config(self):
         params = {
@@ -920,3 +1044,39 @@ class TestBuildEndToEnd:
 
         fake_proc.kill.assert_called_once()
         fake_proc.wait.assert_awaited_once()
+
+    def test_build_supports_httpx_dns_tcp_and_expands_tcp_commands(self, tmp_path: pathlib.Path):
+        code_dir = _create_fake_agent_code(tmp_path)
+        raw_httpx = json.dumps({"name": "p1", "post": {"verb": "POST", "uris": ["/u"]}})
+        agent = _make_builder(
+            selected_os="Linux",
+            params={"assemblyname": "MultiC2", "obfuscate": False},
+            c2_profiles=[
+                ("httpx", {"callback_domains": ["https://c2.example"], "raw_c2_config": raw_httpx}),
+                ("dns", {"domains": ["d.example"], "record_type": "TXT"}),
+                ("tcp", {"port": 41234, "localhost_only": True}),
+            ],
+            commands=["tcp"],
+            agent_code_path=code_dir,
+        )
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            baked = (pathlib.Path(cwd) / "AthenaCore" / "Config" / "BakedModules.cs").read_text(encoding="utf-8")
+            assert "new Agent.Profiles.HttpxProfile(config, crypto, logger, messageManager)" in baked
+            assert "new Agent.Profiles.DnsProfile(config, crypto, logger, messageManager)" in baked
+            assert "new Agent.Profiles.TcpProfile(config, crypto, logger, messageManager)" in baked
+            assert "extern alias cmd_tcp;" in baked
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "MultiC2").write_bytes(b"\x7fELF")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        for subcmd in ("tcp-link", "tcp-unlink", "tcp-list"):
+            assert subcmd in resp.updated_command_list

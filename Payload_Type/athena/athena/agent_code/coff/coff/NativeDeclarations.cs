@@ -27,6 +27,11 @@ namespace Agent
         internal const uint TOKEN_IMPERSONATE = 0x0004;
         internal const int ERROR_NO_TOKEN = 1008;
 
+        internal const int CALLBACK_OUTPUT = 0x00;
+        internal const int CALLBACK_ERROR = 0x0D;
+        internal const int CALLBACK_OUTPUT_OEM = 0x1E;
+        internal const int CALLBACK_OUTPUT_UTF8 = 0x20;
+
         [DllImport("kernel32.dll")]
         internal static extern IntPtr GetCurrentThread();
 
@@ -35,6 +40,18 @@ namespace Agent
 
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool TerminateThread(IntPtr hThread, uint dwExitCode);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern IntPtr CreateEventW(IntPtr lpEventAttributes, bool bManualReset, bool bInitialState, string? lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool SetEvent(IntPtr hEvent);
+
+        [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int _vscprintf(IntPtr format, IntPtr argptr);
+
+        [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int _vsnprintf(IntPtr buffer, nuint count, IntPtr format, IntPtr argptr);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         internal static extern bool OpenThreadToken(IntPtr ThreadHandle, uint DesiredAccess, bool OpenAsSelf, out IntPtr TokenHandle);
@@ -90,8 +107,8 @@ namespace Agent
         public enum WaitEventEnum : uint
         {
             WAIT_ABANDONED = 0x00000080,
-            WAIT_OBJECT_0 = 00000000,
-            WAIT_TIMEOUT = 00000102,
+            WAIT_OBJECT_0 = 0x00000000,
+            WAIT_TIMEOUT = 0x00000102,
             WAIT_FAILED = 0xFFFFFFFF,
         }
     }

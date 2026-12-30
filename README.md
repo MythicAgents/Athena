@@ -20,6 +20,7 @@ Athena is a fully-featured cross-platform agent designed using the crossplatform
 - Reverse Port Forwarding
 - P2P Agent support
 	- SMB
+	- TCP
 	- More coming soon
 - Reflective loading of Assemblies
 - Modular loading of commands
@@ -52,6 +53,15 @@ Note: Due to Discords API rate limiting, the number of agents that can be execut
 
 ### SMB
 Athena supports SMB communications for internal comms over named pipes.
+
+### HTTPx
+Athena supports Mythic's `httpx` profile with configurable `raw_c2_config` (JSON or TOML), message locations (`cookie`, `query`, `header`, `body`), transforms (`base64`, `base64url`, `prepend`, `append`, `xor`, `netbios`, `netbiosu`), domain rotation/failover, and domain-specific headers.
+
+### DNS
+Athena supports Mythic's `dns` profile over `A`, `AAAA`, and `TXT` records using the `DnsPacket` proto3 wire format, domain rotation/failover, and automatic UDP-to-TCP fallback on truncated responses.
+
+### TCP
+Athena supports Mythic's P2P `tcp` profile (bind listener) and cross-platform `tcp` forwarder commands (`tcp-link`, `tcp-unlink`, `tcp-list`) using the standard 12-byte big-endian chunked framing format.
 
 ## Opsec Considerations
 ### Agent Size

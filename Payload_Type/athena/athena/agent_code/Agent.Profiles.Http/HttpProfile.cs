@@ -9,6 +9,7 @@ namespace Agent.Profiles
 {
     public class HttpProfile : IProfile
     {
+        public string Name => "http";
         public IAgentConfig agentConfig { get; set; }
         public ICryptoManager crypt { get; set; }
         private IMessageManager messageManager { get; set; }
@@ -24,10 +25,10 @@ namespace Agent.Profiles
         private int currentAttempt = 0;
         private int maxAttempts = 10;
         private int retryDelayMs = 1000;
-        private string? pendingPayload;
         private HttpClient _client { get; set; }
 
         private CancellationTokenSource cancellationTokenSource { get; set; } = new CancellationTokenSource();
+        public bool HasBeaconFailed { get; private set; }
         public event EventHandler<TaskingReceivedArgs>? SetTaskingReceived;
 
         public HttpProfile(IAgentConfig config, ICryptoManager crypto, ILogger logger, IMessageManager messageManager)
@@ -180,6 +181,8 @@ namespace Agent.Profiles
         public async Task StartBeacon()
         {
             //Main beacon loop handled here
+            this.HasBeaconFailed = false;
+            this.currentAttempt = 0;
             this.cancellationTokenSource?.Dispose();
             this.cancellationTokenSource = new CancellationTokenSource();
             while (!cancellationTokenSource.Token.IsCancellationRequested)
@@ -193,7 +196,7 @@ namespace Agent.Profiles
                 try
                 {
                     int sleepMs = Misc.GetSleep(this.agentConfig.sleep, this.agentConfig.jitter) * 1000;
-                    if (this.pendingPayload is not null)
+                    if (this.messageManager.GetPendingOutboundPayload() is not null)
                     {
                         await Task.Delay(Math.Max(PROXY_BURST_POLL_MS, sleepMs), cancellationTokenSource.Token);
                     }
@@ -217,14 +220,15 @@ namespace Agent.Profiles
 
                 try
                 {
-                    string payload = this.pendingPayload ?? messageManager.GetAgentResponseString();
-                    this.pendingPayload = payload;
+                    string payload = this.messageManager.GetPendingOutboundPayload() ?? messageManager.GetAgentResponseString();
+                    this.messageManager.SetPendingOutboundPayload(payload);
                     string responseString = await this.Send(payload);
                     if (String.IsNullOrEmpty(responseString))
                     {
                         this.currentAttempt++;
                         if (this.currentAttempt >= this.maxAttempts)
                         {
+                            this.HasBeaconFailed = true;
                             this.cancellationTokenSource.Cancel();
                         }
                         continue;
@@ -236,12 +240,13 @@ namespace Agent.Profiles
                         this.currentAttempt++;
                         if (this.currentAttempt >= this.maxAttempts)
                         {
+                            this.HasBeaconFailed = true;
                             this.cancellationTokenSource.Cancel();
                         }
                         continue;
                     }
 
-                    this.pendingPayload = null;
+                    this.messageManager.SetPendingOutboundPayload(null);
                     this.currentAttempt = 0;
 
                     TaskingReceivedArgs tra = new TaskingReceivedArgs(gtr);
@@ -256,6 +261,7 @@ namespace Agent.Profiles
 
                 if (this.currentAttempt >= this.maxAttempts)
                 {
+                    this.HasBeaconFailed = true;
                     this.cancellationTokenSource.Cancel();
                 }
             }

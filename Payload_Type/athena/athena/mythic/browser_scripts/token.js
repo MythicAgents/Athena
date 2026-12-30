@@ -48,7 +48,7 @@ function(task, responses){
                         {"plaintext": "handle", "type": "number"},
                     ],
                     "rows": rows,
-                    "title": data.action === "steal" ? "Stolen Token" : "Created Token",
+                    "title": data.action === "steal" ? "Stolen Token" : (data.action === "remove" ? "Removed Token" : "Created Token"),
                 }]
             };
         }

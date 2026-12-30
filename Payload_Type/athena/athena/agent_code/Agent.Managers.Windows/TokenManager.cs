@@ -148,6 +148,37 @@ namespace Agent.Managers
         }
 
         /// <inheritdoc />
+        public TokenTaskResponse RemoveToken(int tokenId, string taskId)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            if (tokenId <= 0 || !_tokens.TryRemove(tokenId, out TokenEntry? entry))
+            {
+                return CreateErrorResponse(taskId, $"Token ID {tokenId} not found.", "token_not_found");
+            }
+
+            string description = entry.Name;
+            string user = entry.User;
+            long handle = !entry.Handle.IsClosed && !entry.Handle.IsInvalid
+                ? entry.Handle.DangerousGetHandle().ToInt64()
+                : 0;
+
+            entry.MarkForDisposal();
+
+            Token token = new Token
+            {
+                action = "remove",
+                Handle = handle,
+                description = description,
+                token_id = tokenId,
+                user = user,
+                process_id = 0,
+            };
+
+            return BuildTokenResponse(taskId, "remove", Dns.GetHostName(), token);
+        }
+
+        /// <inheritdoc />
         public SafeAccessTokenHandle GetImpersonationContext(int tokenId)
         {
             if (Volatile.Read(ref _disposed) != 0 || tokenId <= 0)
@@ -276,12 +307,12 @@ namespace Agent.Managers
                 process_id = tokenOptions.process_id,
             };
 
-            TokenTaskResponse response = BuildAddTokenResponse(taskId, action, Dns.GetHostName(), token);
+            TokenTaskResponse response = BuildTokenResponse(taskId, action, Dns.GetHostName(), token);
             _tokens[tokenId] = new TokenEntry(hToken, description, formattedUser);
             return response;
         }
 
-        private static TokenTaskResponse BuildAddTokenResponse(string taskId, string action, string hostName, Token token)
+        private static TokenTaskResponse BuildTokenResponse(string taskId, string action, string hostName, Token token)
         {
             string structuredOutput = JsonSerializer.Serialize(
                 new TokenActionOutput
@@ -305,7 +336,7 @@ namespace Agent.Managers
                 {
                     new CallbackToken
                     {
-                        action = "add",
+                        action = token.action,
                         host = hostName,
                         token_id = token.token_id,
                     },

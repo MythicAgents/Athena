@@ -115,7 +115,10 @@ execute_module_mod = _load_mod("execute-module.py", "execute_module")
 farmer_mod = _load_mod("farmer.py", "farmer")
 
 get_localgroup_mod = _load_mod("get-localgroup.py", "get_localgroup")
+http_request_mod = _load_mod("http-request.py", "http_request")
 http_server_mod = _load_mod("http-server.py", "http_server")
+list_profiles_mod = _load_mod("list-profiles.py", "list_profiles")
+switch_profile_mod = _load_mod("switch-profile.py", "switch_profile")
 inject_shellcode_mod = _load_mod("inject-shellcode.py", "inject_shellcode")
 job_kill_mod = _load_mod("job-kill.py", "job_kill")
 kill_mod = _load_mod("kill.py", "kill")
@@ -401,10 +404,43 @@ class TestCoreCommandParsingFixes:
         # netstat is scoped to Windows
         assert netstat_mod.NetstatCommand.attributes.supported_os == [SupportedOS.Windows]
 
-        # coff timeout parameter is numeric with int default 30
-        coff_timeout = next(a for a in coff_mod.CoffArguments("").args if a.name == "timeout")
+        # coff timeout parameter is numeric with int default 30, and async is boolean default False
+        coff_args = coff_mod.CoffArguments("").args
+        coff_timeout = next(a for a in coff_args if a.name == "timeout")
         assert coff_timeout.type == ParameterType.Number
         assert coff_timeout.default_value == 30
+        coff_async = next(a for a in coff_args if a.name == "async")
+        assert coff_async.type == ParameterType.Boolean
+        assert coff_async.default_value is False
+
+        coff_async_td = _make_task_data(
+            coff_mod.CoffArguments,
+            {
+                "coffFile": "11111111-2222-4333-8444-555555555555",
+                "functionName": "go",
+                "timeout": 0,
+                "async": True,
+            },
+        )
+        with (
+            patch.object(coff_mod, "get_mythic_file", new=AsyncMock(return_value="AQID")),
+            patch.object(coff_mod, "get_mythic_file_name", new=AsyncMock(return_value="watch.o")),
+        ):
+            coff_async_resp = asyncio.run(_make_cmd(coff_mod.CoffCommand).create_go_tasking(coff_async_td))
+        assert coff_async_resp.Success is True
+        assert coff_async_resp.DisplayParams.endswith("-async true")
+
+        coff_sync_zero_td = _make_task_data(
+            coff_mod.CoffArguments,
+            {
+                "coffFile": "11111111-2222-4333-8444-555555555555",
+                "functionName": "go",
+                "timeout": 0,
+                "async": False,
+            },
+        )
+        coff_sync_zero_resp = asyncio.run(_make_cmd(coff_mod.CoffCommand).create_go_tasking(coff_sync_zero_td))
+        assert coff_sync_zero_resp.Success is False
 
         # inject-shellcode Existing Process requires file & pid and renders DisplayParams properly
         with pytest.raises(ValueError):
@@ -453,11 +489,25 @@ class TestCoreCommandParsingFixes:
 
         sh_td = _make_task_data(
             shell_mod.ShellArguments,
-            json.dumps({"shell": r"C:\Windows\System32\cmd.exe"}),
+            json.dumps({"shell": r"C:\Windows\System32\cmd.exe", "cols": 100, "rows": 40}),
         )
         assert sh_td.args.get_arg("shell") == r"C:\Windows\System32\cmd.exe"
+        assert sh_td.args.get_arg("cols") == 100
+        assert sh_td.args.get_arg("rows") == 40
+        sh_resp = asyncio.run(_make_cmd(shell_mod.ShellCommand).create_go_tasking(sh_td))
+        assert sh_resp.Success is True
         sh_bare = _make_task_data(shell_mod.ShellArguments, "")
         assert sh_bare.args.get_arg("shell") == ""
+        for bad_dims in (
+            {"cols": 0},
+            {"cols": -5},
+            {"rows": 2000},
+            {"cols": True},
+            {"rows": False},
+        ):
+            with pytest.raises(ValueError, match="Invalid"):
+                bad_sh = _make_task_data(shell_mod.ShellArguments, bad_dims)
+                asyncio.run(_make_cmd(shell_mod.ShellCommand).create_go_tasking(bad_sh))
 
         tp_td = _make_task_data(
             test_port_mod.TestportArguments,
@@ -697,3 +747,84 @@ class TestBofFixes:
             resp = asyncio.run(args.get_libraries(msg))
         assert resp.Success is True
         assert resp.Choices == ["Common.dll", "WinOnly.dll"]
+
+    def test_http_request_parsing_normalization_and_validation(self):
+        get_td = _make_task_data(
+            http_request_mod.HttpRequestArguments,
+            json.dumps({"url": "https://example.com/status"}),
+        )
+        get_resp = asyncio.run(_make_cmd(http_request_mod.HttpRequestCommand).create_go_tasking(get_td))
+        assert get_resp.Success is True
+        assert get_resp.DisplayParams == "GET https://example.com/status"
+        assert get_td.args.get_arg("method") == "GET"
+
+        post_td = _make_task_data(
+            http_request_mod.HttpRequestArguments,
+            json.dumps(
+                {
+                    "url": "https://example.com/api",
+                    "method": "post",
+                    "headers": {"X-Test": "1", "Host": "override.invalid"},
+                    "cookies": {"session": "abc"},
+                    "body": "payload=1",
+                }
+            ),
+        )
+        post_resp = asyncio.run(_make_cmd(http_request_mod.HttpRequestCommand).create_go_tasking(post_td))
+        assert post_resp.Success is True
+        assert post_resp.DisplayParams == "POST https://example.com/api"
+        assert post_td.args.get_arg("method") == "POST"
+        assert json.loads(post_td.args.get_arg("headers")) == {"X-Test": "1", "Host": "override.invalid"}
+        assert json.loads(post_td.args.get_arg("cookies")) == {"session": "abc"}
+
+        put_td = _make_task_data(
+            http_request_mod.HttpRequestArguments,
+            json.dumps(
+                {
+                    "url": "http://127.0.0.1:8080/item",
+                    "method": "PUT",
+                    "headers": json.dumps({"Content-Type": "application/json"}),
+                    "cookies": json.dumps({"sid": "xyz"}),
+                    "body": '{"k":"v"}',
+                }
+            ),
+        )
+        put_resp = asyncio.run(_make_cmd(http_request_mod.HttpRequestCommand).create_go_tasking(put_td))
+        assert put_resp.Success is True
+        assert put_resp.DisplayParams == "PUT http://127.0.0.1:8080/item"
+
+        for bad_params in (
+            {"url": "ftp://example.com/file"},
+            {"url": "https:///nohost"},
+            {"url": "https://example.com", "method": "TRACE"},
+            {"url": "https://example.com", "headers": "[\"not-an-object\"]"},
+            {"url": "https://example.com", "cookies": "{bad-json"},
+        ):
+            bad_td = _make_task_data(http_request_mod.HttpRequestArguments, json.dumps(bad_params))
+            with pytest.raises(ValueError):
+                asyncio.run(_make_cmd(http_request_mod.HttpRequestCommand).create_go_tasking(bad_td))
+
+    def test_switch_and_list_profiles_parsing_and_validation(self):
+        lp_cmd = _make_cmd(list_profiles_mod.ListProfilesCommand)
+        assert lp_cmd.attributes.builtin is True
+        lp_td = _make_task_data(list_profiles_mod.ListProfilesArguments, "")
+        assert asyncio.run(lp_cmd.create_go_tasking(lp_td)).Success is True
+
+        sp_cmd = _make_cmd(switch_profile_mod.SwitchProfileCommand)
+        assert sp_cmd.attributes.builtin is True
+        for raw, expected in (
+            ("websocket", "websocket"),
+            ("1", "1"),
+            (json.dumps({"profile": "github"}), "github"),
+            (json.dumps({"profile": 0}), "0"),
+            (json.dumps({"index": 2}), "2"),
+        ):
+            td = _make_task_data(switch_profile_mod.SwitchProfileArguments, raw)
+            resp = asyncio.run(sp_cmd.create_go_tasking(td))
+            assert resp.Success is True
+            assert resp.DisplayParams == f"-> {expected}"
+            assert td.args.get_arg("profile") == expected
+
+        for bad_raw in ("", "   ", "-1", json.dumps({"profile": True}), json.dumps({"index": False})):
+            with pytest.raises(ValueError):
+                _make_task_data(switch_profile_mod.SwitchProfileArguments, bad_raw)

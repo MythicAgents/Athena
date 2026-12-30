@@ -8,6 +8,7 @@ namespace Agent.Profiles
 {
     public class DiscordProfile : IProfile
     {
+        public string Name => "discord";
         private IAgentConfig agentConfig { get; set; }
         private ICryptoManager crypt { get; set; }
         private IMessageManager messageManager { get; set; }
@@ -29,8 +30,8 @@ namespace Agent.Profiles
         private bool connected = false;
         private int currentAttempt = 0;
         private int maxAttempts = 10;
-        private string? pendingPayload;
 
+        public bool HasBeaconFailed { get; private set; }
         public event EventHandler<TaskingReceivedArgs> SetTaskingReceived;
 
         private CancellationTokenSource cancellationTokenSource { get; set; } = new CancellationTokenSource();
@@ -142,6 +143,8 @@ namespace Agent.Profiles
 
         public async Task<CheckinResponse> Checkin(Checkin checkin)
         {
+            this.checkedin = false;
+            this.checkinAvailable.Reset();
             bool sent = await this.Send(System.Text.Json.JsonSerializer.Serialize(checkin, CheckinJsonContext.Default.Checkin));
             if (!sent)
             {
@@ -166,6 +169,10 @@ namespace Agent.Profiles
 
         public async Task StartBeacon()
         {
+            this.HasBeaconFailed = false;
+            this.currentAttempt = 0;
+            bool sendInitialPoll = !this.checkedin;
+            this.checkedin = true;
             this.cancellationTokenSource?.Dispose();
             this.cancellationTokenSource = new CancellationTokenSource();
             while (!cancellationTokenSource.Token.IsCancellationRequested)
@@ -181,7 +188,7 @@ namespace Agent.Profiles
                     await this.Start();
                 }
 
-                if (this.pendingPayload is null && !this.messageManager.HasResponses())
+                if (!sendInitialPoll && this.messageManager.GetPendingOutboundPayload() is null && !this.messageManager.HasResponses())
                 {
                     try
                     {
@@ -196,11 +203,12 @@ namespace Agent.Profiles
 
                 try
                 {
-                    string payload = this.pendingPayload ?? messageManager.GetAgentResponseString();
-                    this.pendingPayload = payload;
+                    sendInitialPoll = false;
+                    string payload = this.messageManager.GetPendingOutboundPayload() ?? messageManager.GetAgentResponseString();
+                    this.messageManager.SetPendingOutboundPayload(payload);
                     if (await this.Send(payload))
                     {
-                        this.pendingPayload = null;
+                        this.messageManager.SetPendingOutboundPayload(null);
                         this.currentAttempt = 0;
                     }
                     else
@@ -216,6 +224,7 @@ namespace Agent.Profiles
 
                 if (this.currentAttempt >= this.maxAttempts)
                 {
+                    this.HasBeaconFailed = true;
                     this.cancellationTokenSource.Cancel();
                 }
             }

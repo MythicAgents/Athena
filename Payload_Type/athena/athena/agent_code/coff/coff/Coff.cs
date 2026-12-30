@@ -13,6 +13,8 @@ namespace Agent
         private const int DefaultGlobalBufferSize = 1024;
         private const string InternalDllName = "RunOF";
         private const string EntryWrapperSymbol = "go_wrapper";
+        private const string BeaconWakeupSymbol = "BeaconWakeup";
+        private const string BeaconGetStopJobEventSymbol = "BeaconGetStopJobEvent";
         private const uint ImageScnCntUninitializedData = 0x00000080;
 
         private readonly IAT iat;
@@ -37,6 +39,7 @@ namespace Agent
         public int global_buffer_size { get; set; } = DefaultGlobalBufferSize;
         public IntPtr argument_buffer { get; private set; }
         public int argument_buffer_size { get; set; }
+        public bool UsesAsyncApis { get; private set; }
 
         private delegate IntPtr VaDelegate(IntPtr lpStartAddr, uint size, uint flAllocationType, uint flProtect);
         private delegate bool VpDelegate(IntPtr lpAddress, UIntPtr dwSize, uint flNewProtect, out uint lpflOldProtect);
@@ -772,6 +775,12 @@ namespace Agent
             if (cleanName.StartsWith("Beacon", StringComparison.Ordinal) ||
                 cleanName.StartsWith("toWideChar", StringComparison.Ordinal))
             {
+                if (string.Equals(cleanName, BeaconWakeupSymbol, StringComparison.Ordinal) ||
+                    string.Equals(cleanName, BeaconGetStopJobEventSymbol, StringComparison.Ordinal))
+                {
+                    this.UsesAsyncApis = true;
+                }
+
                 funcAddr = this.iat.Resolve(InternalDllName, cleanName);
             }
             else if (symbolName == this.importPrefix + this.entrySymbol)

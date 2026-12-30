@@ -24,6 +24,9 @@ namespace Agent.Managers
         private readonly object _stdOutLock = new();
         private bool _stdOutCaptured;
         private TextWriter? _origStdOut;
+        private int _wakeupPending;
+        private readonly object _outboundPayloadLock = new();
+        private string? _pendingOutboundPayload;
 
         public int MaxBufferedBytesPerConnection
         {
@@ -92,12 +95,29 @@ namespace Agent.Managers
 
         public Task WaitForResponsesAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
+            // Predicated solely on HasResponses(): RequestWakeup pulses the signal so a
+            // sleeping beacon wakes once, but a latched _wakeupPending here would make
+            // WaitForResponsesAsync return synchronously while GetAgentResponseString()
+            // (which only runs when responses exist) never consumes it, spinning the
+            // duplex beacon loops at 100% CPU.
             return _responseSignal.WaitAsync(timeout, HasResponses, cancellationToken);
         }
 
         public Task WaitForProxyDataAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
-            return _proxySignal.WaitAsync(timeout, _proxyQueue.HasPending, cancellationToken);
+            // The wakeup flag is consumed atomically here so a requested wakeup wakes
+            // exactly one proxy-data wait instead of latching forever.
+            return _proxySignal.WaitAsync(
+                timeout,
+                () => _proxyQueue.HasPending() || Interlocked.Exchange(ref _wakeupPending, 0) != 0,
+                cancellationToken);
+        }
+
+        public void RequestWakeup()
+        {
+            Interlocked.Exchange(ref _wakeupPending, 1);
+            _responseSignal.Pulse();
+            _proxySignal.Pulse();
         }
 
         public bool HasActiveProxyTraffic(int idleWindowMs = 5000)
@@ -265,6 +285,22 @@ namespace Agent.Managers
                 || _keylogs.HasPending;
         }
 
+        public string? GetPendingOutboundPayload()
+        {
+            lock (_outboundPayloadLock)
+            {
+                return _pendingOutboundPayload;
+            }
+        }
+
+        public void SetPendingOutboundPayload(string? payload)
+        {
+            lock (_outboundPayloadLock)
+            {
+                _pendingOutboundPayload = string.IsNullOrEmpty(payload) ? null : payload;
+            }
+        }
+
         public bool CaptureStdOut(string task_id)
         {
             lock (_stdOutLock)
@@ -307,6 +343,7 @@ namespace Agent.Managers
 
         public void Dispose()
         {
+            Interlocked.Exchange(ref _wakeupPending, 0);
             _proxyQueue.Dispose();
             _responseSignal.Pulse();
             _proxySignal.Pulse();

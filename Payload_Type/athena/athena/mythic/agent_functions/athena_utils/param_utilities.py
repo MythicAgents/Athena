@@ -73,6 +73,43 @@ def extract_link_info(info: dict[str, Any] | None) -> tuple[str, str, str]:
     return link_id, hostname, pipename
 
 
+def extract_tcp_connection_info(info: dict[str, Any] | None) -> tuple[str, int]:
+    """Return ``(hostname, port)`` from a Mythic ``ConnectionInfo`` dict for TCP P2P."""
+    if not isinstance(info, dict):
+        raise ValueError("Invalid ConnectionInfo payload.")
+    hostname = str(info.get("host") or "").strip()
+    c2_profile = info.get("c2_profile") or {}
+    c2_params = c2_profile.get("parameters") if isinstance(c2_profile, dict) else {}
+    raw_port = c2_params.get("port") if isinstance(c2_params, dict) else None
+    if raw_port is None or isinstance(raw_port, bool):
+        raise ValueError("ConnectionInfo is missing TCP 'port' parameter.")
+    try:
+        port = int(str(raw_port).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid TCP port in ConnectionInfo: {raw_port!r}") from exc
+    return hostname, validate_port(port, "port")
+
+
+def extract_tcp_link_info(info: dict[str, Any] | None) -> tuple[str, str, int]:
+    """Return ``(link_id, hostname, port)`` from a Mythic ``LinkInfo`` dict for TCP P2P."""
+    if not isinstance(info, dict):
+        raise ValueError("Invalid LinkInfo payload.")
+    link_id = str(info.get("callback_uuid") or info.get("agent_uuid") or "").strip()
+    hostname = str(info.get("host") or "").strip()
+    c2_profile = info.get("c2_profile") or {}
+    c2_params = c2_profile.get("parameters") if isinstance(c2_profile, dict) else {}
+    raw_port = c2_params.get("port") if isinstance(c2_params, dict) else None
+    if raw_port is None or str(raw_port).strip() == "":
+        return link_id, hostname, 0
+    if isinstance(raw_port, bool):
+        raise ValueError("Invalid TCP port in LinkInfo.")
+    try:
+        port = int(str(raw_port).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid TCP port in LinkInfo: {raw_port!r}") from exc
+    return link_id, hostname, validate_port(port, "port")
+
+
 def validate_port(port: int | None, field_name: str = "port") -> int:
     if port is None or isinstance(port, bool) or not isinstance(port, int) or port < 1 or port > 65535:
         raise ValueError(f"Invalid {field_name}: expected an integer between 1 and 65535.")

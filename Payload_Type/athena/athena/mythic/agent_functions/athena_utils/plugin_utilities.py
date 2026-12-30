@@ -94,12 +94,16 @@ def get_smb_commands() -> list[str]:
     return ["smb-link", "smb-unlink", "smb-list"]
 
 
+def get_tcp_commands() -> list[str]:
+    return ["tcp-link", "tcp-unlink", "tcp-list"]
+
+
 def get_reg_commands() -> list[str]:
     return ["reg-query", "reg-add", "reg-delete"]
 
 
 def get_token_commands() -> list[str]:
-    return ["token-make", "token-steal", "token-list"]
+    return ["token-make", "token-steal", "token-list", "token-remove"]
 
 
 def get_http_server_commands() -> list[str]:
@@ -128,7 +132,7 @@ def get_keylogger_commands() -> list[str]:
 
 
 def get_builtin_commands() -> list[str]:
-    return ["load", "load-assembly"]
+    return ["load", "load-assembly", "list-profiles", "switch-profile"]
 
 
 def get_plugin_subcommands() -> dict[str, list[str]]:
@@ -137,6 +141,7 @@ def get_plugin_subcommands() -> dict[str, list[str]]:
         "inject-shellcode": get_inject_shellcode_commands(),
         "ds": get_ds_commands(),
         "smb": get_smb_commands(),
+        "tcp": get_tcp_commands(),
         "reg": get_reg_commands(),
         "token": get_token_commands(),
         "http-server": get_http_server_commands(),

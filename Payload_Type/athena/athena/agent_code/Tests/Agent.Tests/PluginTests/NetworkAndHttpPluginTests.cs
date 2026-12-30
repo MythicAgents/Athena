@@ -116,8 +116,73 @@ namespace Agent.Tests.PluginTests
             StringAssert.Contains(handler.Requests[0].Cookie, "session=abc123");
             StringAssert.Contains(handler.Requests[0].Cookie, "role=user");
 
+            Assert.IsNotNull(getResp.process_response);
+            using (JsonDocument evDoc = JsonDocument.Parse(getResp.process_response["ev"]))
+            {
+                Assert.AreEqual("nc", evDoc.RootElement.GetProperty("a").GetString());
+                Assert.AreEqual("HTTP GET https://target.invalid/resource", evDoc.RootElement.GetProperty("m").GetString());
+                Assert.AreEqual("target.invalid", evDoc.RootElement.GetProperty("h").GetString());
+            }
+
             Assert.AreEqual(HttpMethod.Post, handler.Requests[1].Method);
             Assert.AreEqual("exfil-payload-body", handler.Requests[1].Body);
+
+            // Act — PUT with body, DELETE without body, invalid method, missing URL
+            using var putJob = MakeJob("http-request", new Dictionary<string, string>
+            {
+                ["url"] = "https://target.invalid/items/1",
+                ["method"] = "put",
+                ["body"] = "{\"updated\":true}",
+            }, taskId: "http-request-put");
+            await httpRequest.Execute(putJob);
+            TaskResponse? putResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+            using var deleteJob = MakeJob("http-request", new Dictionary<string, string>
+            {
+                ["url"] = "https://target.invalid/items/1",
+                ["method"] = "DELETE",
+            }, taskId: "http-request-delete");
+            await httpRequest.Execute(deleteJob);
+            TaskResponse? deleteResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+            using var badMethodJob = MakeJob("http-request", new Dictionary<string, string>
+            {
+                ["url"] = "https://target.invalid/items/1",
+                ["method"] = "TRACE",
+            }, taskId: "http-request-bad-method");
+            await httpRequest.Execute(badMethodJob);
+            TaskResponse? badMethodResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+            using var missingUrlJob = MakeJob("http-request", new Dictionary<string, string>
+            {
+                ["method"] = "GET",
+            }, taskId: "http-request-missing-url");
+            await httpRequest.Execute(missingUrlJob);
+            TaskResponse? missingUrlResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+
+            Assert.IsNotNull(putResp);
+            using (JsonDocument putDoc = JsonDocument.Parse(putResp.user_output))
+            {
+                Assert.AreEqual("PUT", putDoc.RootElement.GetProperty("method").GetString());
+            }
+            Assert.AreEqual(HttpMethod.Put, handler.Requests[2].Method);
+            Assert.AreEqual("{\"updated\":true}", handler.Requests[2].Body);
+
+            Assert.IsNotNull(deleteResp);
+            using (JsonDocument deleteDoc = JsonDocument.Parse(deleteResp.user_output))
+            {
+                Assert.AreEqual("DELETE", deleteDoc.RootElement.GetProperty("method").GetString());
+            }
+            Assert.AreEqual(HttpMethod.Delete, handler.Requests[3].Method);
+            Assert.IsNull(handler.Requests[3].Body);
+
+            Assert.IsNotNull(badMethodResp);
+            Assert.AreEqual("error", badMethodResp.status);
+            StringAssert.Contains(badMethodResp.user_output, "invalid_method");
+
+            Assert.IsNotNull(missingUrlResp);
+            Assert.AreEqual("error", missingUrlResp.status);
+            StringAssert.Contains(missingUrlResp.user_output, "missing_url");
         }
 
         [TestMethod]

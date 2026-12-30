@@ -119,6 +119,7 @@ ssh_mod = _load_mod("ssh.py", "ssh")
 token_mod = _load_mod("token.py", "token")
 token_make_mod = _load_mod("token-make.py", "token_make")
 token_steal_mod = _load_mod("token-steal.py", "token_steal")
+token_remove_mod = _load_mod("token-remove.py", "token_remove")
 reg_mod = _load_mod("reg.py", "reg")
 reg_add_mod = _load_mod("reg-add.py", "reg_add")
 reg_delete_mod = _load_mod("reg-delete.py", "reg_delete")
@@ -129,6 +130,9 @@ execute_module_mod = _load_mod("execute-module.py", "execute_module")
 shellcode_mod = _load_mod("shellcode.py", "shellcode")
 python_exec_mod = _load_mod("python-exec.py", "python_exec")
 http_server_mod = _load_mod("http-server.py", "http_server")
+http_request_mod = _load_mod("http-request.py", "http_request")
+list_profiles_mod = _load_mod("list-profiles.py", "list_profiles")
+switch_profile_mod = _load_mod("switch-profile.py", "switch_profile")
 http_server_start_mod = _load_mod("http-server-start.py", "http_server_start")
 http_server_host_mod = _load_mod("http-server-host.py", "http_server_host")
 socks_mod = _load_mod("socks.py", "socks")
@@ -140,6 +144,8 @@ rportfwd_start_mod = _load_mod("rportfwd-start.py", "rportfwd_start")
 farmer_mod = _load_mod("farmer.py", "farmer")
 smb_mod = _load_mod("smb.py", "smb")
 smb_link_mod = _load_mod("smb-link.py", "smb_link")
+tcp_mod = _load_mod("tcp.py", "tcp")
+tcp_link_mod = _load_mod("tcp-link.py", "tcp_link")
 ds_mod = _load_mod("ds.py", "ds")
 ds_connect_mod = _load_mod("ds-connect.py", "ds_connect")
 keylogger_mod = _load_mod("keylogger.py", "keylogger")
@@ -436,6 +442,7 @@ class TestPostExecutionArtifactPipeline:
             token_mod.TokenCommand,
             token_make_mod.TokenMakeCommand,
             token_steal_mod.TokenStealCommand,
+            token_remove_mod.TokenRemoveCommand,
             reg_mod.RegCommand,
             reg_add_mod.RegAddCommand,
             reg_delete_mod.RegDeleteCommand,
@@ -446,6 +453,7 @@ class TestPostExecutionArtifactPipeline:
             inject_asm_mod.InjectAssemblyCommand,
             shellcode_mod.ShellcodeCommand,
             python_exec_mod.PyExecCommand,
+            http_request_mod.HttpRequestCommand,
             http_server_mod.HttpServerCommand,
             http_server_start_mod.HttpServerStartCommand,
             http_server_host_mod.HttpServerHostCommand,
@@ -456,6 +464,8 @@ class TestPostExecutionArtifactPipeline:
             farmer_mod.FarmerCommand,
             smb_mod.SmbCommand,
             smb_link_mod.SmbLinkCommand,
+            tcp_mod.TcpCommand,
+            tcp_link_mod.TcpLinkCommand,
             ds_mod.DsCommand,
             ds_connect_mod.DsConnectCommand,
             keylogger_mod.KeyloggerCommand,
@@ -474,6 +484,8 @@ class TestPostExecutionArtifactPipeline:
             arp_scan_mod.ArpScanCommand,
             test_port_mod.TestportCommand,
             nslookup_mod.NsLookupCommand,
+            list_profiles_mod.ListProfilesCommand,
+            switch_profile_mod.SwitchProfileCommand,
         ]
 
         td = _make_task_data(exec_mod.ExecArguments, {"commandline": "whoami"})

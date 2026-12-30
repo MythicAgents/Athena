@@ -16,6 +16,7 @@ namespace Agent.Profiles
 {
     public class SmbProfile : IProfile
     {
+        public string Name => "smb";
         private IAgentConfig agentConfig { get; set; }
         private ICryptoManager crypt { get; set; }
         private IMessageManager messageManager { get; set; }
@@ -25,6 +26,7 @@ namespace Agent.Profiles
         private IPipeServer<SmbMessage> serverPipe { get; set; }
         private ManualResetEventSlim checkinAvailable = new ManualResetEventSlim(false);
         private ManualResetEvent onClientConnectedSignal = new ManualResetEvent(false);
+        public bool HasBeaconFailed { get; private set; }
         public event EventHandler<TaskingReceivedArgs> SetTaskingReceived;
         public event EventHandler<MessageReceivedArgs> SetMessageReceived;
         private CheckinResponse cir;
@@ -38,7 +40,6 @@ namespace Agent.Profiles
         private volatile bool connected = false;
         private int currentAttempt = 0;
         private int maxAttempts = 10;
-        private string? pendingPayload;
         private CancellationTokenSource cancellationTokenSource { get; set; } = new CancellationTokenSource();
         public SmbProfile(IAgentConfig config, ICryptoManager crypto, ILogger logger, IMessageManager messageManager)
             : this(config, crypto, logger, messageManager, SmbProfileConfig.Default)
@@ -96,6 +97,8 @@ namespace Agent.Profiles
 
         public async Task<CheckinResponse> Checkin(Checkin checkin)
         {
+            this.checkedin = false;
+            this.checkinAvailable.Reset();
             //Write our checkin message to the pipe
             await this.Send(JsonSerializer.Serialize(checkin, CheckinJsonContext.Default.Checkin));
 
@@ -119,6 +122,16 @@ namespace Agent.Profiles
 
         public async Task StartBeacon()
         {
+            this.HasBeaconFailed = false;
+            this.currentAttempt = 0;
+            if (this.cancellationTokenSource.IsCancellationRequested)
+            {
+                this.cancellationTokenSource.Dispose();
+                this.cancellationTokenSource = new CancellationTokenSource();
+                _ = this.serverPipe.StartAsync(this.cancellationTokenSource.Token);
+            }
+
+            this.checkedin = true;
             //Main beacon loop handled here (reuse existing CTS so serverPipe stays bound to it)
             while (!cancellationTokenSource.Token.IsCancellationRequested)
             {
@@ -129,7 +142,7 @@ namespace Agent.Profiles
                 }
 
                 //Check if we have something to send.
-                if (this.pendingPayload is not null)
+                if (this.messageManager.GetPendingOutboundPayload() is not null)
                 {
                     try
                     {
@@ -155,12 +168,12 @@ namespace Agent.Profiles
 
                 try
                 {
-                    string payload = this.pendingPayload ?? messageManager.GetAgentResponseString();
-                    this.pendingPayload = payload;
+                    string payload = this.messageManager.GetPendingOutboundPayload() ?? messageManager.GetAgentResponseString();
+                    this.messageManager.SetPendingOutboundPayload(payload);
                     bool sent = await this.Send(payload);
                     if (sent)
                     {
-                        this.pendingPayload = null;
+                        this.messageManager.SetPendingOutboundPayload(null);
                         this.currentAttempt = 0;
                     }
                     else
@@ -176,6 +189,7 @@ namespace Agent.Profiles
 
                 if (this.currentAttempt >= this.maxAttempts)
                 {
+                    this.HasBeaconFailed = true;
                     this.cancellationTokenSource.Cancel();
                 }
             }

@@ -1,8 +1,21 @@
+import json
+
 from mythic_container.MythicCommandBase import *
 from mythic_container.MythicRPC import *
 
 from .athena_utils.mythicrpc_utilities import process_artifact_response
 from .athena_utils.param_utilities import load_json_arguments
+
+
+def _normalize_token_args(data: dict) -> dict:
+    normalized = dict(data)
+    if "netonly" in normalized and "netOnly" not in normalized:
+        normalized["netOnly"] = normalized["netonly"]
+    if "id" in normalized and "token_id" not in normalized:
+        normalized["token_id"] = normalized["id"]
+    if isinstance(normalized.get("token_id"), bool):
+        raise ValueError("A positive integer token ID (token_id) is required.")
+    return normalized
 
 
 class TokenArguments(TaskArguments):
@@ -13,9 +26,9 @@ class TokenArguments(TaskArguments):
                 name="action",
                 cli_name="action",
                 display_name="Action",
-                description="Token action to perform (prefer token-make, token-steal, token-list)",
+                description="Token action to perform (prefer token-make, token-steal, token-list, token-remove)",
                 type=ParameterType.ChooseOne,
-                choices=["make", "steal", "list"],
+                choices=["make", "steal", "list", "remove"],
                 default_value="list",
                 parameter_group_info=[
                     ParameterGroupInfo(
@@ -31,6 +44,11 @@ class TokenArguments(TaskArguments):
                     ParameterGroupInfo(
                         required=True,
                         group_name="Steal",
+                        ui_position=0,
+                    ),
+                    ParameterGroupInfo(
+                        required=True,
+                        group_name="Remove",
                         ui_position=0,
                     ),
                 ],
@@ -122,6 +140,20 @@ class TokenArguments(TaskArguments):
                     ),
                 ],
             ),
+            CommandParameter(
+                name="token_id",
+                cli_name="token_id",
+                display_name="Token ID",
+                description="ID of the tracked token to remove",
+                type=ParameterType.Number,
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        required=True,
+                        group_name="Remove",
+                        ui_position=1,
+                    ),
+                ],
+            ),
         ]
 
     def _set_parameter_group(self):
@@ -134,21 +166,31 @@ class TokenArguments(TaskArguments):
                 self.parameter_group_name = "Make"
             elif action == "list":
                 self.parameter_group_name = "List"
+            elif action == "remove":
+                self.parameter_group_name = "Remove"
             return
 
-        if self.parameter_group_name in ("Make", "Steal", "List"):
+        if self.parameter_group_name in ("Make", "Steal", "List", "Remove"):
             self.add_arg("action", self.parameter_group_name.lower())
         else:
             self.parameter_group_name = "List"
 
     async def parse_arguments(self):
-        load_json_arguments(self)
+        raw = (self.command_line or "").strip()
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON arguments: {exc.msg}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON arguments must be a JSON object.")
+            self.load_args_from_dictionary(_normalize_token_args(parsed))
+        else:
+            load_json_arguments(self)
         self._set_parameter_group()
 
     async def parse_dictionary(self, dictionary_arguments):
-        if "netonly" in dictionary_arguments and "netOnly" not in dictionary_arguments:
-            dictionary_arguments = {**dictionary_arguments, "netOnly": dictionary_arguments["netonly"]}
-        self.load_args_from_dictionary(dictionary_arguments)
+        self.load_args_from_dictionary(_normalize_token_args(dictionary_arguments))
         self._set_parameter_group()
 
 
@@ -156,11 +198,12 @@ class TokenCommand(CommandBase):
     cmd = "token"
     needs_admin = False
     help_cmd = """
-    Prefer the dedicated commands: token-make, token-steal, token-list
+    Prefer the dedicated commands: token-make, token-steal, token-list, token-remove
 
     token make -username <user> -password <password> -domain <domain> [-netonly true|false] [-name <label>]
     token steal -pid <pid>
     token list
+    token remove -token_id <token_id>
     """
     description = "Change impersonation context for current user"
     version = 1
@@ -176,11 +219,11 @@ class TokenCommand(CommandBase):
 
     async def create_go_tasking(self, taskData: PTTaskMessageAllData) -> PTTaskCreateTaskingMessageResponse:
         action = (taskData.args.get_arg("action") or "").strip().lower()
-        if action not in {"make", "steal", "list"}:
+        if action not in {"make", "steal", "list", "remove"}:
             return PTTaskCreateTaskingMessageResponse(
                 TaskID=taskData.Task.ID,
                 Success=False,
-                Error=f"Unknown action '{action}'. Expected make, steal, or list.",
+                Error=f"Unknown action '{action}'. Expected make, steal, list, or remove.",
             )
 
         if action == "make":
@@ -203,6 +246,15 @@ class TokenCommand(CommandBase):
                     Error="A positive integer process ID (pid) is required for 'steal'.",
                 )
             display = f"steal PID {pid}"
+        elif action == "remove":
+            token_id = taskData.args.get_arg("token_id")
+            if token_id is None or isinstance(token_id, bool) or not isinstance(token_id, int) or token_id <= 0:
+                return PTTaskCreateTaskingMessageResponse(
+                    TaskID=taskData.Task.ID,
+                    Success=False,
+                    Error="A positive integer token ID (token_id) is required for 'remove'.",
+                )
+            display = f"remove token {token_id}"
         else:
             display = "list"
 

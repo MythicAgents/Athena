@@ -9,6 +9,7 @@ namespace Agent.Profiles.Websocket
 {
     public class Websocket : IProfile
     {
+        public string Name => "websocket";
         private ILogger logger { get; set; }
         private IAgentConfig agentConfig { get; set; }
         private IMessageManager messageManager { get; set; }
@@ -21,6 +22,7 @@ namespace Agent.Profiles.Websocket
         public int maxAttempts { get; set; }
         private IWebsocketClient _client { get; set; }
         private CancellationTokenSource cancellationTokenSource { get; set; } = new CancellationTokenSource();
+        public bool HasBeaconFailed { get; private set; }
         public event EventHandler<TaskingReceivedArgs>? SetTaskingReceived;
         private const int CHECKIN_TIMEOUT_MS = 60000;
         private const int RETRY_DELAY_MS = 1000;
@@ -28,7 +30,6 @@ namespace Agent.Profiles.Websocket
         private int retryDelayMs = RETRY_DELAY_MS;
         private bool checkedIn = false;
         private int clientStarted = 0;
-        private string? pendingPayload;
         private ManualResetEventSlim checkinAvailable = new ManualResetEventSlim(false);
         private CheckinResponse? cir;
         public Websocket(IAgentConfig config, ICryptoManager crypto, ILogger logger, IMessageManager messageManager)
@@ -157,11 +158,23 @@ namespace Agent.Profiles.Websocket
         {
             if (Interlocked.CompareExchange(ref clientStarted, 1, 0) == 0)
             {
-                await this._client.Start();
+                try
+                {
+                    await this._client.Start();
+                }
+                catch
+                {
+                    // Allow a later retry instead of permanently latching "started".
+                    Interlocked.Exchange(ref clientStarted, 0);
+                    throw;
+                }
             }
         }
         public async Task<CheckinResponse> Checkin(Checkin checkin)
         {
+            this.checkedIn = false;
+            this.checkinAvailable.Reset();
+            this.connectAttempt = 0;
             try
             {
                 await EnsureStartedAsync();
@@ -216,6 +229,12 @@ namespace Agent.Profiles.Websocket
         }
         public async Task StartBeacon()
         {
+            this.HasBeaconFailed = false;
+            this.connectAttempt = 0;
+            // Compute before EnsureStartedAsync(): a reconnecting (non-running) client
+            // must send the initial poll frame so the server re-associates our UUID.
+            bool sendInitialPoll = !this.checkedIn || !this._client.IsRunning;
+            this.checkedIn = true;
             this.cancellationTokenSource?.Dispose();
             this.cancellationTokenSource = new CancellationTokenSource();
             try
@@ -235,7 +254,7 @@ namespace Agent.Profiles.Websocket
                     break;
                 }
 
-                if (this.pendingPayload is not null)
+                if (this.messageManager.GetPendingOutboundPayload() is not null)
                 {
                     try
                     {
@@ -246,7 +265,7 @@ namespace Agent.Profiles.Websocket
                         break;
                     }
                 }
-                else if (!this.messageManager.HasResponses())
+                else if (!sendInitialPoll && !this.messageManager.HasResponses())
                 {
                     try
                     {
@@ -265,11 +284,12 @@ namespace Agent.Profiles.Websocket
                 }
                 try
                 {
-                    string payload = this.pendingPayload ?? messageManager.GetAgentResponseString();
-                    this.pendingPayload = payload;
+                    sendInitialPoll = false;
+                    string payload = this.messageManager.GetPendingOutboundPayload() ?? messageManager.GetAgentResponseString();
+                    this.messageManager.SetPendingOutboundPayload(payload);
                     if (await this.Send(payload))
                     {
-                        this.pendingPayload = null;
+                        this.messageManager.SetPendingOutboundPayload(null);
                         this.connectAttempt = 0;
                     }
                     else
@@ -285,9 +305,22 @@ namespace Agent.Profiles.Websocket
 
                 if (this.connectAttempt >= this.maxAttempts)
                 {
+                    this.HasBeaconFailed = true;
                     this.cancellationTokenSource.Cancel();
-                    await this._client.Stop(WebSocketCloseStatus.EndpointUnavailable, "Exiting");
-                    this._client.Dispose();
+                    try
+                    {
+                        await this._client.Stop(WebSocketCloseStatus.EndpointUnavailable, "Exiting");
+                    }
+                    catch (Exception e)
+                    {
+                        this.logger.Debug($"[ws] Stop error: {e.Message}");
+                    }
+                    finally
+                    {
+                        // Keep the client undisposed and restartable so profile
+                        // failover/switch-back can reuse this instance.
+                        Interlocked.Exchange(ref clientStarted, 0);
+                    }
                 }
             }
         }

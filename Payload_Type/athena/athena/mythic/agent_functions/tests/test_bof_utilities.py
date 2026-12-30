@@ -100,3 +100,37 @@ def test_run_make_missing_binary_raises_clear_runtime_error(tmp_path):
         # Act & Assert
         with pytest.raises(RuntimeError, match="'make' is not installed"):
             asyncio.run(bof_utils._run_make(tmp_path))
+
+
+def test_dispatch_bof_includes_async_only_when_requested():
+    import json
+
+    class _DummyBofCommand(bof_utils.CoffCommandBase):
+        cmd = "dummy-bof"
+
+        async def create_go_tasking(self, taskData):
+            raise NotImplementedError
+
+    cmd = _DummyBofCommand(
+        agent_path=pathlib.Path("."),
+        agent_code_path=pathlib.Path("."),
+        agent_browserscript_path=pathlib.Path("."),
+    )
+    task_data = types.SimpleNamespace(
+        Callback=types.SimpleNamespace(Architecture="x64"),
+        Task=types.SimpleNamespace(ID=42, TokenID=None),
+    )
+    mock_subtask = AsyncMock(return_value=types.SimpleNamespace(Success=True, Error=""))
+
+    with (
+        patch.object(bof_utils, "compile_and_upload_bof_to_mythic", AsyncMock(return_value="file-1")),
+        patch.object(bof_utils, "SendMythicRPCTaskCreateSubtask", mock_subtask),
+    ):
+        asyncio.run(cmd.dispatch_bof(task_data, "folder", "mod.{arch}.o"))
+        sync_params = json.loads(mock_subtask.call_args_list[-1].args[0].Params)
+
+        asyncio.run(cmd.dispatch_bof(task_data, "folder", "mod.{arch}.o", is_async=True))
+        async_params = json.loads(mock_subtask.call_args_list[-1].args[0].Params)
+
+    assert "async" not in sync_params
+    assert async_params["async"] is True

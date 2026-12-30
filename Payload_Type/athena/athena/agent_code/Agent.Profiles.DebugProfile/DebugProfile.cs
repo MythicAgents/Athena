@@ -7,6 +7,7 @@ namespace Agent.Profiles
 {
     public class DebugProfile : IProfile
     {
+        public string Name => "debug";
         public IAgentConfig agentConfig { get; set; }
         public DateTime killDate { get; set; }
         public ICryptoManager crypt { get; set; }
@@ -42,6 +43,12 @@ namespace Agent.Profiles
 
         public async Task StartBeacon()
         {
+            if (cancellationTokenSource.IsCancellationRequested)
+            {
+                cancellationTokenSource.Dispose();
+                cancellationTokenSource = new CancellationTokenSource();
+            }
+
             while (!cancellationTokenSource.Token.IsCancellationRequested)
             {
                 var taskResponses = messageManager.GetAgentResponseString();

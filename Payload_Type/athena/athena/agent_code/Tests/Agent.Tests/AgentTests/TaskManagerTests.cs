@@ -63,6 +63,7 @@ namespace Agent.Tests.AgentTests
             public int GetIntegrity() => 2;
             public TokenTaskResponse AddToken(SafeAccessTokenHandle hToken, CreateToken tokenOptions, string taskId) => throw new NotImplementedException();
             public bool RemoveToken(int tokenId) => false;
+            public TokenTaskResponse RemoveToken(int tokenId, string taskId) => throw new NotImplementedException();
             public string List(ServerJob job) => throw new NotImplementedException();
             public SafeAccessTokenHandle GetImpersonationContext(int tokenId) => throw new NotImplementedException();
             public void Dispose() { }
