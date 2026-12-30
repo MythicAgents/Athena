@@ -1516,7 +1516,10 @@ class athena(PayloadType):
                 # so only Agent.Models needs rooting to preserve the full plugin contract for hot-loaded DLLs.
                 trimmer_roots = [seed_names.get("Agent.Models", "Agent.Models")]
                 await asyncio.to_thread(_add_trimmer_root_assemblies, csproj_path, trimmer_roots)
-                if seed_names and not str(self.get_parameter("assemblyname")).strip():
+                raw_assembly_name = self.get_parameter("assemblyname")
+                if seed_names and not (
+                    str(raw_assembly_name).strip() if raw_assembly_name is not None else ""
+                ):
                     ctx = replace(ctx, assembly_name=seed_names["AthenaCore"])
 
                 if ctx.output_type == "source":

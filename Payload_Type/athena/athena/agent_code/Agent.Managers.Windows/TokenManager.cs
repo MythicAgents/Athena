@@ -309,6 +309,16 @@ namespace Agent.Managers
 
             TokenTaskResponse response = BuildTokenResponse(taskId, action, Dns.GetHostName(), token);
             _tokens[tokenId] = new TokenEntry(hToken, description, formattedUser);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                if (_tokens.TryRemove(tokenId, out TokenEntry? removed))
+                {
+                    removed.MarkForDisposal();
+                }
+
+                throw new ObjectDisposedException(nameof(TokenManager));
+            }
+
             return response;
         }
 

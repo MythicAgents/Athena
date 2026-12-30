@@ -802,7 +802,7 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task BofRunner_UncooperativeAsyncCoff_TerminatesCleanlyAfterStopGracePeriod()
+        public async Task BofRunner_UncooperativeAsyncCoff_AbandonsThreadCleanlyAfterStopGracePeriod()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !Environment.Is64BitProcess)
             {
@@ -842,7 +842,7 @@ namespace Agent.Tests.PluginTests
         }
 
         [TestMethod]
-        public async Task CoffPlugin_SyncTimeout_DetectsWaitTimeoutAndTerminatesCleanly()
+        public async Task CoffPlugin_SyncTimeout_DetectsWaitTimeoutAndAbandonsThreadCleanly()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !Environment.Is64BitProcess)
             {

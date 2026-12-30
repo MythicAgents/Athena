@@ -1392,6 +1392,28 @@ namespace Agent.Tests.PluginTests
             Assert.AreNotEqual(0, EffectiveAccessEvaluator.NormalizeGenericMask(0x40000000) & (int)FileSystemRights.Write);
             Assert.AreNotEqual(0, EffectiveAccessEvaluator.NormalizeGenericMask(0x10000000) & (int)FileSystemRights.FullControl);
 
+            var readOnlySecurity = new FileSecurity();
+            readOnlySecurity.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.Read, AccessControlType.Allow));
+            AccessRights readOnlyRuleRights = EffectiveAccessEvaluator.EvaluateRules(
+                readOnlySecurity.GetAccessRules(true, true, typeof(SecurityIdentifier)),
+                new HashSet<SecurityIdentifier> { sid });
+            Assert.IsTrue(readOnlyRuleRights.CanRead);
+            Assert.IsFalse(readOnlyRuleRights.CanWrite);
+            Assert.IsFalse(readOnlyRuleRights.CanModify);
+
+            var inheritOnlySecurity = new DirectorySecurity();
+            inheritOnlySecurity.AddAccessRule(new FileSystemAccessRule(
+                sid,
+                FileSystemRights.Modify,
+                InheritanceFlags.ObjectInherit,
+                PropagationFlags.InheritOnly,
+                AccessControlType.Allow));
+            AccessRights inheritOnlyRights = EffectiveAccessEvaluator.EvaluateRules(
+                inheritOnlySecurity.GetAccessRules(true, true, typeof(SecurityIdentifier)),
+                new HashSet<SecurityIdentifier> { sid });
+            Assert.IsFalse(inheritOnlyRights.CanWrite);
+            Assert.IsFalse(inheritOnlyRights.CanModify);
+
             using var temp = new TempDirectory();
             string writable = temp.WriteFile("rw.txt", "ok");
             string readOnly = temp.WriteFile("ro.txt", "locked");

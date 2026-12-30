@@ -20,12 +20,11 @@ namespace folder_triage
 
         private const int ReadBits = (int)(FileSystemRights.ReadData | FileSystemRights.Read);
         private const int WriteBits = (int)(FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Write);
-        private const int ModifyBits = (int)(
-            FileSystemRights.Modify |
+        private const int ModifyOnlyBits = (int)(
             FileSystemRights.Delete |
+            FileSystemRights.DeleteSubdirectoriesAndFiles |
             FileSystemRights.ChangePermissions |
-            FileSystemRights.TakeOwnership |
-            FileSystemRights.FullControl);
+            FileSystemRights.TakeOwnership);
 
         private readonly HashSet<SecurityIdentifier> _identitySids;
 
@@ -73,8 +72,10 @@ namespace folder_triage
             ArgumentNullException.ThrowIfNull(rules);
             ArgumentNullException.ThrowIfNull(identitySids);
 
-            int allowed = 0;
-            int denied = 0;
+            int explicitAllowed = 0;
+            int explicitDenied = 0;
+            int inheritedAllowed = 0;
+            int inheritedDenied = 0;
             foreach (AuthorizationRule rawRule in rules)
             {
                 if (rawRule is not FileSystemAccessRule ace || !MatchesIdentity(ace, identitySids))
@@ -82,22 +83,47 @@ namespace folder_triage
                     continue;
                 }
 
-                int mask = NormalizeGenericMask((int)ace.FileSystemRights);
-                if (ace.AccessControlType == AccessControlType.Deny)
+                if ((ace.PropagationFlags & PropagationFlags.InheritOnly) != 0)
                 {
-                    denied |= mask;
+                    continue;
+                }
+
+                int mask = NormalizeGenericMask((int)ace.FileSystemRights);
+                bool isDeny = ace.AccessControlType == AccessControlType.Deny;
+                if (ace.IsInherited)
+                {
+                    if (isDeny)
+                    {
+                        inheritedDenied |= mask;
+                    }
+                    else
+                    {
+                        inheritedAllowed |= mask;
+                    }
                 }
                 else
                 {
-                    allowed |= mask;
+                    if (isDeny)
+                    {
+                        explicitDenied |= mask;
+                    }
+                    else
+                    {
+                        explicitAllowed |= mask;
+                    }
                 }
             }
 
-            int effective = allowed & ~denied;
+            // Windows canonical DACL precedence: explicit ACEs override inherited ACEs.
+            int effective = (explicitAllowed & ~explicitDenied)
+                | (inheritedAllowed & ~inheritedDenied & ~explicitDenied & ~explicitAllowed);
+            bool canModify = (effective & ModifyOnlyBits) != 0
+                || (effective & (int)FileSystemRights.Modify) == (int)FileSystemRights.Modify
+                || (effective & (int)FileSystemRights.FullControl) == (int)FileSystemRights.FullControl;
             return new AccessRights(
                 (effective & ReadBits) != 0,
                 (effective & WriteBits) != 0,
-                (effective & ModifyBits) != 0);
+                canModify);
         }
 
         internal static int NormalizeGenericMask(int rawMask)

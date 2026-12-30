@@ -22,6 +22,7 @@ namespace Agent.Profiles
         private readonly ITcpServerTransport _transport;
         private readonly int _checkinTimeoutMs;
         private readonly SemaphoreSlim _sendLock = new(1, 1);
+        private readonly object _ctsLock = new();
 
         private TaskCompletionSource<CheckinResponse> _checkinTcs = NewCheckinTcs();
         private volatile bool _checkedIn;
@@ -81,7 +82,7 @@ namespace Agent.Profiles
             {
                 return await _checkinTcs.Task.WaitAsync(
                     TimeSpan.FromMilliseconds(_checkinTimeoutMs),
-                    _cancellationTokenSource.Token);
+                    GetCancellationToken());
             }
             catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
             {
@@ -93,11 +94,7 @@ namespace Agent.Profiles
         {
             HasBeaconFailed = false;
             _currentAttempt = 0;
-            if (_cancellationTokenSource.IsCancellationRequested)
-            {
-                _cancellationTokenSource.Dispose();
-                _cancellationTokenSource = new CancellationTokenSource();
-            }
+            CancellationToken beaconToken = ResetCancellationTokenSourceIfCanceled();
 
             if (!TryStartTransport())
             {
@@ -108,7 +105,7 @@ namespace Agent.Profiles
             }
 
             _checkedIn = true;
-            while (!_cancellationTokenSource.Token.IsCancellationRequested)
+            while (!beaconToken.IsCancellationRequested)
             {
                 if (_agentConfig.killDate <= DateTime.Now)
                 {
@@ -131,13 +128,13 @@ namespace Agent.Profiles
 
         public bool StopBeacon()
         {
-            _cancellationTokenSource.Cancel();
+            CancelBeaconToken();
             return true;
         }
 
         internal async Task<bool> SendAsync(string json)
         {
-            CancellationToken ct = _cancellationTokenSource.Token;
+            CancellationToken ct = GetCancellationToken();
             if (!_transport.IsConnected && !await _transport.WaitForConnectionAsync(ct))
             {
                 return false;
@@ -160,7 +157,7 @@ namespace Agent.Profiles
             }
 
             // Emit an immediate frame on re-link so the new parent extracts our callback UUID and adds the edge.
-            await _sendLock.WaitAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
+            await _sendLock.WaitAsync(GetCancellationToken()).ConfigureAwait(false);
             try
             {
                 string? payload = _messageManager.GetPendingOutboundPayload() ?? _messageManager.GetAgentResponseString();
@@ -221,11 +218,12 @@ namespace Agent.Profiles
 
         private async Task<(bool ShouldContinue, bool ReadyToSend)> WaitBeforeBeaconTickAsync()
         {
+            CancellationToken ct = GetCancellationToken();
             try
             {
                 if (_messageManager.GetPendingOutboundPayload() is not null)
                 {
-                    await Task.Delay(RetryDelayMs, _cancellationTokenSource.Token);
+                    await Task.Delay(RetryDelayMs, ct);
                     return (true, true);
                 }
 
@@ -234,7 +232,7 @@ namespace Agent.Profiles
                     return (true, true);
                 }
 
-                await _messageManager.WaitForResponsesAsync(TimeSpan.FromMilliseconds(IdlePollMs), _cancellationTokenSource.Token);
+                await _messageManager.WaitForResponsesAsync(TimeSpan.FromMilliseconds(IdlePollMs), ct);
                 return (true, false);
             }
             catch (OperationCanceledException)
@@ -247,7 +245,7 @@ namespace Agent.Profiles
         {
             try
             {
-                await _sendLock.WaitAsync(_cancellationTokenSource.Token);
+                await _sendLock.WaitAsync(GetCancellationToken());
                 try
                 {
                     string payload = _messageManager.GetPendingOutboundPayload() ?? _messageManager.GetAgentResponseString();
@@ -283,7 +281,7 @@ namespace Agent.Profiles
             if (_currentAttempt >= DefaultMaxAttempts)
             {
                 HasBeaconFailed = true;
-                _cancellationTokenSource.Cancel();
+                CancelBeaconToken();
             }
         }
 
@@ -291,13 +289,48 @@ namespace Agent.Profiles
         {
             try
             {
-                _transport.Start(_cancellationTokenSource.Token);
+                _transport.Start(GetCancellationToken());
                 return true;
             }
             catch (SocketException ex)
             {
                 _logger.Debug($"[tcp] Failed to start TCP listener: {ex.Message}");
                 return false;
+            }
+        }
+
+        private CancellationToken GetCancellationToken()
+        {
+            lock (_ctsLock)
+            {
+                return _cancellationTokenSource.Token;
+            }
+        }
+
+        private CancellationToken ResetCancellationTokenSourceIfCanceled()
+        {
+            lock (_ctsLock)
+            {
+                if (_cancellationTokenSource.IsCancellationRequested)
+                {
+                    _cancellationTokenSource = new CancellationTokenSource();
+                }
+
+                return _cancellationTokenSource.Token;
+            }
+        }
+
+        private void CancelBeaconToken()
+        {
+            lock (_ctsLock)
+            {
+                try
+                {
+                    _cancellationTokenSource.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
             }
         }
 

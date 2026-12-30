@@ -123,18 +123,24 @@ namespace Agent.Models
             }
 
             ConfigureSocket(socket);
+            bool aborted;
             lock (_lifecycleLock)
             {
-                if (_disposed || _cts.IsCancellationRequested)
+                aborted = _disposed || _cts.IsCancellationRequested;
+                if (!aborted)
                 {
-                    SafeDisposeSocket(socket);
-                    NotifyClosedOnce();
-                    TrySendExitOnce(ReadOnlySpan<byte>.Empty);
-                    return;
+                    _socket = socket;
+                    Volatile.Write(ref _connected, true);
                 }
+            }
 
-                _socket = socket;
-                Volatile.Write(ref _connected, true);
+            if (aborted)
+            {
+                SafeDisposeSocket(socket);
+                NotifyClosedOnce();
+                TrySendExitOnce(ReadOnlySpan<byte>.Empty);
+                DisposeCts();
+                return;
             }
 
             StartPumps(socket);
@@ -232,18 +238,25 @@ namespace Agent.Models
             }
 
             ConfigureSocket(socket);
+            bool aborted;
             lock (_lifecycleLock)
             {
-                if (_disposed || _cts.IsCancellationRequested)
+                aborted = _disposed || _cts.IsCancellationRequested;
+                if (!aborted)
                 {
-                    SafeDisposeSocket(socket);
-                    NotifyClosedOnce();
-                    TrySendExitOnce(ConnectResponse.CreateReply(ConnectResponseStatus.GeneralFailure));
-                    return;
+                    _socket = socket;
+                    Volatile.Write(ref _connected, true);
                 }
+            }
 
-                _socket = socket;
-                Volatile.Write(ref _connected, true);
+            if (aborted)
+            {
+                SafeDisposeSocket(socket);
+                NotifyClosedOnce();
+                TrySendExitOnce(ConnectResponse.CreateReply(ConnectResponseStatus.GeneralFailure));
+                _inboundChannel.Writer.TryComplete();
+                DisposeCts();
+                return;
             }
 
             byte[] successReply = ConnectResponse.CreateReply(ConnectResponseStatus.Success, socket.LocalEndPoint as IPEndPoint);

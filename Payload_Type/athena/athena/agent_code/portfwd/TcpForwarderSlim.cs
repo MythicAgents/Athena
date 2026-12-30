@@ -6,7 +6,16 @@ namespace portfwd
     public class TcpForwarderSlim
     {
         private readonly Socket _mainSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        private CancellationTokenSource cts = new CancellationTokenSource();
+        private readonly CancellationTokenSource? cts;
+
+        public TcpForwarderSlim() : this(createCts: true)
+        {
+        }
+
+        private TcpForwarderSlim(bool createCts)
+        {
+            cts = createCts ? new CancellationTokenSource() : null;
+        }
 
         public void Bind(IPEndPoint local)
         {
@@ -22,13 +31,23 @@ namespace portfwd
 
         public void AcceptLoop(IPEndPoint remote)
         {
-            while (!cts.Token.IsCancellationRequested)
+            CancellationToken token = cts?.Token ?? CancellationToken.None;
+            while (!token.IsCancellationRequested)
             {
                 var source = _mainSocket.Accept();
-                var destination = new TcpForwarderSlim();
-                var state = new State(source, destination._mainSocket);
-                destination.Connect(remote, source);
-                source.BeginReceive(state.Buffer, 0, state.Buffer.Length, 0, OnDataReceive, state);
+                TcpForwarderSlim? destination = null;
+                try
+                {
+                    destination = new TcpForwarderSlim(createCts: false);
+                    var state = new State(source, destination._mainSocket);
+                    destination.Connect(remote, source);
+                    source.BeginReceive(state.Buffer, 0, state.Buffer.Length, 0, OnDataReceive, state);
+                }
+                catch
+                {
+                    SafeCloseSocket(source);
+                    SafeCloseSocket(destination?._mainSocket);
+                }
             }
         }
 
@@ -65,14 +84,41 @@ namespace portfwd
 
         public void Stop()
         {
-            cts.Cancel();
+            if (cts is not null)
+            {
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                finally
+                {
+                    cts.Dispose();
+                }
+            }
+
+            SafeCloseSocket(_mainSocket);
+        }
+
+        private static void SafeCloseSocket(Socket? socket)
+        {
+            if (socket is null)
+            {
+                return;
+            }
+
             try
             {
-                _mainSocket.Close();
+                socket.Close();
+            }
+            catch
+            {
             }
             finally
             {
-                _mainSocket.Dispose();
+                socket.Dispose();
             }
         }
 

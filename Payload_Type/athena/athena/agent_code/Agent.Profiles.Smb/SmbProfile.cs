@@ -34,8 +34,11 @@ namespace Agent.Profiles
         private const int IDLE_POLL_MS = 1000;
         private const int RETRY_DELAY_MS = 50;
         private const int CHECKIN_TIMEOUT_MS = 60000;
+        private const int MaxPartialMessageChars = 16 * 1024 * 1024;
+        private const int MaxConcurrentPartialMessages = 1024;
         private int checkinTimeoutMs = CHECKIN_TIMEOUT_MS;
         private readonly object partialLock = new object();
+        private readonly object _ctsLock = new object();
         private bool checkedin = false;
         private volatile bool connected = false;
         private int currentAttempt = 0;
@@ -92,7 +95,7 @@ namespace Agent.Profiles
             this.serverPipe.ClientConnected += async (o, args) => await OnClientConnection();
             this.serverPipe.ClientDisconnected += async (o, args) => await OnClientDisconnect();
             this.serverPipe.MessageReceived += async (sender, args) => await OnMessageReceive(args);
-            this.serverPipe.StartAsync(this.cancellationTokenSource.Token);
+            this.serverPipe.StartAsync(GetCancellationToken());
         }
 
         public async Task<CheckinResponse> Checkin(Checkin checkin)
@@ -105,7 +108,7 @@ namespace Agent.Profiles
             //Wait for a checkin response message
             try
             {
-                if (!checkinAvailable.Wait(this.checkinTimeoutMs, cancellationTokenSource.Token) || this.cir is null)
+                if (!checkinAvailable.Wait(this.checkinTimeoutMs, GetCancellationToken()) || this.cir is null)
                 {
                     return new CheckinResponse() { status = "failed" };
                 }
@@ -124,16 +127,15 @@ namespace Agent.Profiles
         {
             this.HasBeaconFailed = false;
             this.currentAttempt = 0;
-            if (this.cancellationTokenSource.IsCancellationRequested)
+            CancellationToken beaconToken = ResetCancellationTokenSourceIfCanceled(out bool restarted);
+            if (restarted)
             {
-                this.cancellationTokenSource.Dispose();
-                this.cancellationTokenSource = new CancellationTokenSource();
-                _ = this.serverPipe.StartAsync(this.cancellationTokenSource.Token);
+                _ = this.serverPipe.StartAsync(beaconToken);
             }
 
             this.checkedin = true;
             //Main beacon loop handled here (reuse existing CTS so serverPipe stays bound to it)
-            while (!cancellationTokenSource.Token.IsCancellationRequested)
+            while (!beaconToken.IsCancellationRequested)
             {
                 if (this.agentConfig.killDate <= DateTime.Now)
                 {
@@ -146,7 +148,7 @@ namespace Agent.Profiles
                 {
                     try
                     {
-                        await Task.Delay(RETRY_DELAY_MS, cancellationTokenSource.Token);
+                        await Task.Delay(RETRY_DELAY_MS, beaconToken);
                     }
                     catch (OperationCanceledException)
                     {
@@ -157,7 +159,7 @@ namespace Agent.Profiles
                 {
                     try
                     {
-                        await this.messageManager.WaitForResponsesAsync(TimeSpan.FromMilliseconds(IDLE_POLL_MS), cancellationTokenSource.Token);
+                        await this.messageManager.WaitForResponsesAsync(TimeSpan.FromMilliseconds(IDLE_POLL_MS), beaconToken);
                     }
                     catch (OperationCanceledException)
                     {
@@ -190,15 +192,16 @@ namespace Agent.Profiles
                 if (this.currentAttempt >= this.maxAttempts)
                 {
                     this.HasBeaconFailed = true;
-                    this.cancellationTokenSource.Cancel();
+                    CancelBeaconToken();
                 }
             }
         }
         internal async Task<bool> Send(string json)
         {
+            CancellationToken ct = GetCancellationToken();
             if (!connected)
             {
-                int signaled = WaitHandle.WaitAny(new[] { onClientConnectedSignal, cancellationTokenSource.Token.WaitHandle });
+                int signaled = WaitHandle.WaitAny(new[] { onClientConnectedSignal, ct.WaitHandle });
                 if (signaled != 0)
                 {
                     return false;
@@ -227,7 +230,7 @@ namespace Agent.Profiles
                 {
                     sm.delegate_message = parts[i];
                     sm.final = (i == parts.Count - 1);
-                    await this.serverPipe.WriteAsync(sm, cancellationTokenSource.Token);
+                    await this.serverPipe.WriteAsync(sm, ct);
                 }
 
                 return true;
@@ -243,8 +246,48 @@ namespace Agent.Profiles
 
         public bool StopBeacon()
         {
-            this.cancellationTokenSource.Cancel();
+            CancelBeaconToken();
             return true;
+        }
+
+        private CancellationToken GetCancellationToken()
+        {
+            lock (_ctsLock)
+            {
+                return this.cancellationTokenSource.Token;
+            }
+        }
+
+        private CancellationToken ResetCancellationTokenSourceIfCanceled(out bool restarted)
+        {
+            lock (_ctsLock)
+            {
+                if (this.cancellationTokenSource.IsCancellationRequested)
+                {
+                    this.cancellationTokenSource = new CancellationTokenSource();
+                    restarted = true;
+                }
+                else
+                {
+                    restarted = false;
+                }
+
+                return this.cancellationTokenSource.Token;
+            }
+        }
+
+        private void CancelBeaconToken()
+        {
+            lock (_ctsLock)
+            {
+                try
+                {
+                    this.cancellationTokenSource.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
 
         private async Task SendSuccess()
@@ -275,8 +318,27 @@ namespace Agent.Profiles
                 string? completeMessage = null;
                 lock (partialLock)
                 {
-                    var sb = this.partialMessages.GetOrAdd(args.Message.guid, _ => new StringBuilder());
-                    sb.Append(args.Message.delegate_message);
+                    if (!this.partialMessages.TryGetValue(args.Message.guid, out StringBuilder? sb))
+                    {
+                        if (this.partialMessages.Count >= MaxConcurrentPartialMessages)
+                        {
+                            this.logger.Debug("[smb] Dropping chunked message: max concurrent partial messages exceeded.");
+                            return;
+                        }
+
+                        sb = new StringBuilder();
+                        this.partialMessages[args.Message.guid] = sb;
+                    }
+
+                    string chunk = args.Message.delegate_message ?? string.Empty;
+                    if (sb.Length + chunk.Length > MaxPartialMessageChars)
+                    {
+                        this.partialMessages.TryRemove(args.Message.guid, out _);
+                        this.logger.Debug("[smb] Dropping chunked message: max partial message size exceeded.");
+                        return;
+                    }
+
+                    sb.Append(chunk);
 
                     if (args.Message.final)
                     {

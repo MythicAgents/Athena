@@ -47,7 +47,28 @@ namespace Agent
         public FileStream? Stream { get; private set; }
         public long BytesWritten { get; set; }
         public IncrementalHash Hasher { get; } = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        public CancellationTokenRegistration CancelRegistration { get; set; }
+        private CancellationTokenRegistration _cancelRegistration;
+
+        public void SetCancelRegistration(CancellationTokenRegistration registration)
+        {
+            bool shouldDispose = false;
+            lock (SyncLock)
+            {
+                if (_disposed)
+                {
+                    shouldDispose = true;
+                }
+                else
+                {
+                    _cancelRegistration = registration;
+                }
+            }
+
+            if (shouldDispose)
+            {
+                registration.Dispose();
+            }
+        }
 
         public UploadJobState(ServerUploadJob job, string host)
         {
@@ -110,6 +131,7 @@ namespace Agent
 
         public void Dispose(bool deleteTempFile)
         {
+            CancellationTokenRegistration registration;
             lock (SyncLock)
             {
                 if (_disposed)
@@ -118,10 +140,14 @@ namespace Agent
                 }
 
                 _disposed = true;
-                CancelRegistration.Dispose();
+                registration = _cancelRegistration;
+                _cancelRegistration = default;
                 Hasher.Dispose();
                 CloseAndDeleteTempLocked(deleteTempFile);
             }
+
+            // Dispose outside SyncLock to avoid deadlocking against the cancellation callback.
+            registration.Dispose();
         }
 
         public void Dispose() => Dispose(deleteTempFile: true);
@@ -210,7 +236,7 @@ namespace Agent
             }
 
             // Close and remove any staged temp file immediately when cancelled.
-            state.CancelRegistration = uploadJob.cancellationtokensource.Token.Register(state.AbortAndCleanupTempFile);
+            state.SetCancelRegistration(uploadJob.cancellationtokensource.Token.Register(state.AbortAndCleanupTempFile));
 
             _messageManager.AddTaskResponse(new UploadTaskResponse
             {

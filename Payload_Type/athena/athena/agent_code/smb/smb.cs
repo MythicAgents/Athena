@@ -216,6 +216,7 @@ namespace Agent
                 }
                 else
                 {
+                    await EvictStaleLinksForPeerAsync(link);
                     err.process_response = MessageManagerExtensions.CreateEventMap(
                         "nc",
                         $@"SMB named pipe \\{link.Hostname}\pipe\{link.Pipename}",
@@ -228,6 +229,31 @@ namespace Agent
 
             //This gets sent if we already linked to this guid, but should never practically hit.
             this.messageManager.WriteError(task_id, "Link already exists.", "smb_link_exists");
+        }
+
+        private async Task EvictStaleLinksForPeerAsync(SmbLink link)
+        {
+            foreach (KeyValuePair<string, SmbLink> kvp in this.forwarders)
+            {
+                if (ReferenceEquals(kvp.Value, link) || kvp.Value.connected)
+                {
+                    continue;
+                }
+
+                bool samePeer = !string.IsNullOrEmpty(link.linked_agent_id) &&
+                    string.Equals(kvp.Value.linked_agent_id, link.linked_agent_id, StringComparison.OrdinalIgnoreCase);
+                if (!samePeer &&
+                    string.Equals(kvp.Value.Hostname, link.Hostname, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(kvp.Value.Pipename, link.Pipename, StringComparison.OrdinalIgnoreCase))
+                {
+                    samePeer = true;
+                }
+
+                if (samePeer && this.forwarders.TryRemove(kvp.Key, out SmbLink? stale))
+                {
+                    await stale.Unlink();
+                }
+            }
         }
 
         public async Task<SmbLink?> UnlinkForwarder(string linkId)
@@ -243,8 +269,14 @@ namespace Agent
 
         public async Task ForwardDelegate(DelegateMessage dm)
         {
+            // Prefer a live connection so a dead link for the same UUID cannot shadow a re-linked peer.
             var fwdr = this.forwarders.FirstOrDefault(a =>
-                a.Value.linked_agent_id == dm.uuid || a.Value.linked_agent_id == dm.new_uuid);
+                a.Value.connected && (a.Value.linked_agent_id == dm.uuid || a.Value.linked_agent_id == dm.new_uuid));
+            if (fwdr.Value is null)
+            {
+                fwdr = this.forwarders.FirstOrDefault(a =>
+                    a.Value.linked_agent_id == dm.uuid || a.Value.linked_agent_id == dm.new_uuid);
+            }
 
             if (fwdr.Value is null)
             {

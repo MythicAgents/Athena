@@ -127,10 +127,11 @@ namespace sftp
         private const int MinPort = 1;
         private const int MaxPort = 65535;
 
+        private readonly record struct SftpTransferEntry(SftpFileJob Job, bool IsUpload);
+
         private readonly Func<ConnectionInfo, PrivateKeyFile?, ISftpSession> _sessionFactory;
         private readonly ConcurrentDictionary<string, ISftpSession> sessions = new();
-        private readonly ConcurrentDictionary<string, SftpFileJob> downloadJobs = new();
-        private readonly ConcurrentDictionary<string, SftpFileJob> uploadJobs = new();
+        private readonly ConcurrentDictionary<string, SftpTransferEntry> _transfers = new();
 
         public string Name => "sftp";
         private IMessageManager messageManager { get; }
@@ -256,11 +257,16 @@ namespace sftp
 
         public async Task HandleNextMessage(ServerTaskingResponse response)
         {
-            if (uploadJobs.ContainsKey(response.task_id))
+            if (!_transfers.TryGetValue(response.task_id, out SftpTransferEntry entry))
+            {
+                return;
+            }
+
+            if (entry.IsUpload)
             {
                 await HandleUploadMessage(response);
             }
-            else if (downloadJobs.ContainsKey(response.task_id))
+            else
             {
                 await HandleDownloadMessage(response);
             }
@@ -312,10 +318,12 @@ namespace sftp
 
         private async Task HandleDownloadMessage(ServerTaskingResponse response)
         {
-            if (!downloadJobs.TryGetValue(response.task_id, out var downloadJob))
+            if (!_transfers.TryGetValue(response.task_id, out SftpTransferEntry entry) || entry.IsUpload)
             {
                 return;
             }
+
+            SftpFileJob downloadJob = entry.Job;
 
             if (response.status != "success")
             {
@@ -416,10 +424,12 @@ namespace sftp
 
         private async Task HandleUploadMessage(ServerTaskingResponse response)
         {
-            if (!uploadJobs.TryGetValue(response.task_id, out var uploadJob))
+            if (!_transfers.TryGetValue(response.task_id, out SftpTransferEntry entry) || !entry.IsUpload)
             {
                 return;
             }
+
+            SftpFileJob uploadJob = entry.Job;
 
             int totalChunks = uploadJob.total_chunks;
             UploadChunkValidation validation = FileTransferHelper.ValidateUploadChunk(
@@ -499,14 +509,20 @@ namespace sftp
 
         private void CompleteFileJob(string task_id, bool removeDownload = true, bool removeUpload = true)
         {
-            if (removeUpload && uploadJobs.TryRemove(task_id, out var uploadJob))
+            if (!_transfers.TryGetValue(task_id, out SftpTransferEntry entry))
             {
-                try { uploadJob.stream.Dispose(); } catch { }
+                return;
             }
 
-            if (removeDownload && downloadJobs.TryRemove(task_id, out var downloadJob))
+            bool shouldRemove = (entry.IsUpload && removeUpload) || (!entry.IsUpload && removeDownload);
+            if (!shouldRemove)
             {
-                try { downloadJob.stream.Dispose(); } catch { }
+                return;
+            }
+
+            if (_transfers.TryRemove(task_id, out SftpTransferEntry removed))
+            {
+                try { removed.Job.stream.Dispose(); } catch { }
             }
         }
 
@@ -764,7 +780,7 @@ namespace sftp
                 return;
             }
 
-            if (downloadJobs.ContainsKey(task_id) || uploadJobs.ContainsKey(task_id))
+            if (_transfers.ContainsKey(task_id))
             {
                 ReturnOutput("A file transfer is already in progress for this session.", task_id);
                 return;
@@ -782,10 +798,10 @@ namespace sftp
                     return;
                 }
 
-                if (!downloadJobs.TryAdd(task_id, job))
+                if (!_transfers.TryAdd(task_id, new SftpTransferEntry(job, IsUpload: false)))
                 {
                     stream.Dispose();
-                    ReturnOutput("A download job is already in progress for this session.", task_id);
+                    ReturnOutput("A file transfer is already in progress for this session.", task_id);
                     return;
                 }
 
@@ -837,7 +853,7 @@ namespace sftp
                 return;
             }
 
-            if (uploadJobs.ContainsKey(task_id) || downloadJobs.ContainsKey(task_id))
+            if (_transfers.ContainsKey(task_id))
             {
                 ReturnOutput("A file transfer is already in progress for this session.", task_id);
                 return;
@@ -853,10 +869,10 @@ namespace sftp
                     chunk_num = 1,
                 };
 
-                if (!uploadJobs.TryAdd(task_id, job))
+                if (!_transfers.TryAdd(task_id, new SftpTransferEntry(job, IsUpload: true)))
                 {
                     stream.Dispose();
-                    ReturnOutput("An upload job is already in progress for this session.", task_id);
+                    ReturnOutput("A file transfer is already in progress for this session.", task_id);
                     return;
                 }
 

@@ -511,9 +511,17 @@ namespace Agent.Tests.AgentTests
             int maxConcurrent = 0;
             var processedOrder = new List<int>();
             var orderLock = new object();
+            var firstBatchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
             var filePlugin = new FakeFilePlugin("upload", async r =>
             {
+                if (r.chunk_num == 1)
+                {
+                    // Signals that the first batch's handler started, which means it
+                    // already holds the per-task gate.
+                    firstBatchStarted.TrySetResult();
+                }
+
                 int current = Interlocked.Increment(ref inFlight);
                 lock (orderLock)
                 {
@@ -543,8 +551,13 @@ namespace Agent.Tests.AgentTests
                 new ServerTaskingResponse { task_id = "ul-serial", chunk_num = 3, status = "success" },
             };
 
-            // Act — invoke both batched and overlapping calls for the same task_id
+            // Act — invoke both batched and overlapping calls for the same task_id.
+            // Wait until the first batch holds the gate before issuing the second
+            // call: the calls still overlap in flight, but the gate acquisition
+            // order (and therefore the processing order) is deterministic instead
+            // of depending on which Task.Run the scheduler happens to run first.
             Task call1 = tm.HandleServerResponses(batch);
+            await firstBatchStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Task call2 = tm.HandleServerResponses(new List<ServerTaskingResponse>
             {
                 new ServerTaskingResponse { task_id = "ul-serial", chunk_num = 4, status = "success" },
@@ -554,7 +567,7 @@ namespace Agent.Tests.AgentTests
             // Assert
             Assert.AreEqual(1, maxConcurrent, "Responses for the same task_id must never overlap.");
             Assert.AreEqual(4, processedOrder.Count);
-            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, processedOrder.Take(3).ToArray());
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4 }, processedOrder.ToArray());
         }
     }
 }

@@ -61,21 +61,25 @@ namespace Agent.Managers
 
         private IPythonManager? ResolveInner()
         {
-            if (_inner is not null)
+            IPythonManager? current = Volatile.Read(ref _inner);
+            if (current is not null)
             {
-                return _inner;
+                return current;
             }
 
+            Func<IPythonManager?>? resolver;
             lock (_sync)
             {
-                if (_inner is not null)
-                {
-                    return _inner;
-                }
-
-                _inner = _resolver?.Invoke();
-                return _inner;
+                resolver = _resolver;
             }
+
+            IPythonManager? resolved = resolver?.Invoke();
+            if (resolved is null)
+            {
+                return null;
+            }
+
+            return Interlocked.CompareExchange(ref _inner, resolved, null) ?? resolved;
         }
     }
 }

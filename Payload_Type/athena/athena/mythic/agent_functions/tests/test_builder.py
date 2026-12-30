@@ -1080,3 +1080,54 @@ class TestBuildEndToEnd:
         assert resp.status == BuildStatus.Success
         for subcmd in ("tcp-link", "tcp-unlink", "tcp-list"):
             assert subcmd in resp.updated_command_list
+
+    def test_release_obfuscated_build_with_none_assemblyname_uses_seed_name(
+        self, tmp_path: pathlib.Path
+    ):
+        code_dir = _create_fake_agent_code(tmp_path)
+        agent = _make_builder(
+            selected_os="Linux",
+            params={"assemblyname": None, "obfuscate": True, "configuration": "Release"},
+            agent_code_path=code_dir,
+        )
+        seed_names = {
+            "AthenaCore": "QEntrySeeded",
+            "Agent.Models": "QModelsAssembly",
+            "Agent.Managers.Reflection": "QReflectionAssembly",
+            "Agent.Managers.Python": "QPythonAssembly",
+            "Agent.Managers.Linux": "QLinuxAssembly",
+            "Agent.Crypto.None": "QCryptoAssembly",
+            "Agent.Profiles.Http": "QHttpAssembly",
+            "whoami": "QWhoamiAssembly",
+        }
+        dotnet_calls: list[list[str]] = []
+
+        async def fake_run_process(cmd: list[str], cwd: str, timeout: float = 600):
+            return 0, json.dumps(seed_names, sort_keys=True), ""
+
+        async def fake_run_dotnet(args: list[str], cwd: str, timeout: float = 600):
+            dotnet_calls.append(args)
+            out_dir = pathlib.Path(args[args.index("-o") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "QEntrySeeded").write_bytes(b"\x7fELF")
+            return 0, "ok", ""
+
+        with (
+            patch.object(agent, "_run_process", side_effect=fake_run_process),
+            patch.object(agent, "_run_dotnet", side_effect=fake_run_dotnet),
+            patch.object(builder, "SendMythicRPCPayloadUpdatebuildStep", new=AsyncMock()),
+        ):
+            resp = asyncio.run(agent.build())
+
+        assert resp.status == BuildStatus.Success
+        assert "/p:RandomName=QEntrySeeded" in dotnet_calls[0]
+
+    @pytest.mark.parametrize("bad_name", ["../escaped", "/tmp/overwrite", "..", ".", "a/b", "a\\b", ""])
+    def test_create_app_bundle_rejects_invalid_app_name(self, tmp_path: pathlib.Path, bad_name: str):
+        exe = tmp_path / "app"
+        exe.write_bytes(b"MACHO")
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+
+        with pytest.raises(ValueError, match="Invalid app_name"):
+            builder.mac_bundler.create_app_bundle(bad_name, str(exe), str(out_dir))
