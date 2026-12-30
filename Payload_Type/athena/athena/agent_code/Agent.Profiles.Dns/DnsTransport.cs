@@ -94,14 +94,24 @@ namespace Agent.Profiles
             try
             {
                 await udp.SendAsync(query, endpoint, timeoutCts.Token).ConfigureAwait(false);
-                UdpReceiveResult received = await udp.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
-                if (!DnsWireCodec.TryParseResponse(received.Buffer, out DnsWireResponse? parsed) ||
-                    parsed is null || parsed.TransactionId != expectedTxId)
+                while (!timeoutCts.IsCancellationRequested)
                 {
-                    return null;
+                    UdpReceiveResult received = await udp.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
+                    if (!received.RemoteEndPoint.Equals(endpoint))
+                    {
+                        continue;
+                    }
+
+                    if (!DnsWireCodec.TryParseResponse(received.Buffer, out DnsWireResponse? parsed) ||
+                        parsed is null || parsed.TransactionId != expectedTxId)
+                    {
+                        continue;
+                    }
+
+                    return parsed;
                 }
 
-                return parsed;
+                return null;
             }
             catch
             {

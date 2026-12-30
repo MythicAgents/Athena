@@ -61,7 +61,28 @@ namespace Agent
         public bool DeleteStagedFileOnDispose { get; }
         public int SkippedFiles { get; }
         public IncrementalHash Hasher { get; } = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        public CancellationTokenRegistration CancelRegistration { get; set; }
+        private CancellationTokenRegistration _cancelRegistration;
+
+        public void SetCancelRegistration(CancellationTokenRegistration registration)
+        {
+            bool shouldDispose = false;
+            lock (SyncLock)
+            {
+                if (_disposed)
+                {
+                    shouldDispose = true;
+                }
+                else
+                {
+                    _cancelRegistration = registration;
+                }
+            }
+
+            if (shouldDispose)
+            {
+                registration.Dispose();
+            }
+        }
 
         public ZipDownloadJobState(
             ServerDownloadJob job,
@@ -87,6 +108,7 @@ namespace Agent
 
         public void Dispose()
         {
+            CancellationTokenRegistration registration;
             lock (SyncLock)
             {
                 if (_disposed)
@@ -95,10 +117,14 @@ namespace Agent
                 }
 
                 _disposed = true;
-                CancelRegistration.Dispose();
+                registration = _cancelRegistration;
+                _cancelRegistration = default;
                 Hasher.Dispose();
                 CloseAndCleanupLocked();
             }
+
+            // Dispose outside SyncLock to avoid deadlocking against the cancellation callback.
+            registration.Dispose();
         }
 
         private void CloseAndCleanupLocked()
@@ -318,7 +344,7 @@ namespace Agent
                     return Task.CompletedTask;
                 }
 
-                state.CancelRegistration = downloadJob.cancellationtokensource.Token.Register(state.CloseStreamAndCleanupIfConfigured);
+                state.SetCancelRegistration(downloadJob.cancellationtokensource.Token.Register(state.CloseStreamAndCleanupIfConfigured));
 
                 Dictionary<string, string> processResponse = args.write
                     ? MessageManagerExtensions.CreateEventsMap(

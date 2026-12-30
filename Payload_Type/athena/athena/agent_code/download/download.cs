@@ -53,7 +53,28 @@ namespace Agent
         public ServerDownloadJob Job { get; }
         public FileStream? Stream { get; private set; }
         public IncrementalHash Hasher { get; } = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        public CancellationTokenRegistration CancelRegistration { get; set; }
+        private CancellationTokenRegistration _cancelRegistration;
+
+        public void SetCancelRegistration(CancellationTokenRegistration registration)
+        {
+            bool shouldDispose = false;
+            lock (SyncLock)
+            {
+                if (_disposed)
+                {
+                    shouldDispose = true;
+                }
+                else
+                {
+                    _cancelRegistration = registration;
+                }
+            }
+
+            if (shouldDispose)
+            {
+                registration.Dispose();
+            }
+        }
 
         public DownloadJobState(ServerDownloadJob job, FileStream stream)
         {
@@ -71,6 +92,7 @@ namespace Agent
 
         public void Dispose()
         {
+            CancellationTokenRegistration registration;
             lock (SyncLock)
             {
                 if (_disposed)
@@ -79,10 +101,14 @@ namespace Agent
                 }
 
                 _disposed = true;
-                CancelRegistration.Dispose();
+                registration = _cancelRegistration;
+                _cancelRegistration = default;
                 CloseStreamLocked();
                 Hasher.Dispose();
             }
+
+            // Dispose outside SyncLock to avoid deadlocking against the cancellation callback.
+            registration.Dispose();
         }
 
         private void CloseStreamLocked()
@@ -160,7 +186,7 @@ namespace Agent
                 }
 
                 // Release the file handle immediately if the job is killed, even if the server never sends another response.
-                state.CancelRegistration = downloadJob.cancellationtokensource.Token.Register(state.CloseStream);
+                state.SetCancelRegistration(downloadJob.cancellationtokensource.Token.Register(state.CloseStream));
             }
             catch (Exception e)
             {

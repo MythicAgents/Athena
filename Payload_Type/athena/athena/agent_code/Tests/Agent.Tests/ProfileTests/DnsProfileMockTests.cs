@@ -420,11 +420,44 @@ namespace Agent.Tests.ProfileTests
         [TestMethod]
         public async Task SocketDnsTransport_TruncatedUdpResponse_FallsBackToTcp()
         {
-            // Arrange — bind UDP and TCP on the same loopback ephemeral port.
-            using var udpServer = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            // Arrange — bind UDP and TCP on the same loopback ephemeral port. Windows
+            // excludes port ranges per protocol (Hyper-V/winnat), so a port allocated
+            // by one protocol's allocator can be unbindable for the other: let TCP
+            // pick a port it can bind (its allocator respects TCP exclusions), then
+            // force UDP onto it, retrying past UDP's own exclusion ranges.
+            UdpClient? udp = null;
+            TcpListener? tcp = null;
+            for (int attempt = 0; attempt < 20 && tcp is null; attempt++)
+            {
+                var candidateTcp = new TcpListener(IPAddress.Loopback, 0);
+                try
+                {
+                    candidateTcp.Start();
+                }
+                catch (SocketException)
+                {
+                    continue;
+                }
+
+                int candidatePort = ((IPEndPoint)candidateTcp.LocalEndpoint!).Port;
+                try
+                {
+                    udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, candidatePort));
+                    tcp = candidateTcp;
+                }
+                catch (SocketException)
+                {
+                    // UDP cannot use this port (excluded or in use): release the TCP
+                    // port and draw a fresh one.
+                    candidateTcp.Stop();
+                }
+            }
+
+            Assert.IsNotNull(udp, "Failed to bind a loopback port usable by both UDP and TCP.");
+            Assert.IsNotNull(tcp, "Failed to bind a loopback port usable by both UDP and TCP.");
+            using var udpServer = udp;
+            using var tcpListener = tcp;
             int port = ((IPEndPoint)udpServer.Client.LocalEndPoint!).Port;
-            using var tcpListener = new TcpListener(IPAddress.Loopback, port);
-            tcpListener.Start();
 
             bool tcpFallbackHit = false;
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));

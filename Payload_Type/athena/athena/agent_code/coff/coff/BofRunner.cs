@@ -27,6 +27,12 @@ namespace Agent
         private bool cleanupDeferred;
         private readonly object _asyncOutputLock = new();
 
+        // Runners whose BOF thread was abandoned (still executing) stay rooted here:
+        // their native images and registered async delegates must outlive the
+        // uncooperative thread that may still call into them.
+        private static readonly object abandonedRunnersLock = new();
+        private static readonly List<BofRunner> abandonedRunners = new();
+
         public IntPtr entry_point;
         public Dictionary<string, string> parsed_args;
         public bool IsAsync { get; private set; }
@@ -268,13 +274,6 @@ namespace Agent
             return false;
         }
 
-        private static void AbortSuspendedThread(IntPtr hThread, IntPtr hThreadToken)
-        {
-            EnsureThreadStopped(hThread);
-            CloseHandleSafe(hThreadToken);
-            CloseHandleSafe(hThread);
-        }
-
         private bool WaitForSyncThread(IntPtr hThread, uint threadTimeout, StringBuilder output, CancellationToken cancellationToken)
         {
             int timeoutMs = (int)(Math.Min(threadTimeout, MaxTimeoutSeconds) * 1000);
@@ -461,8 +460,28 @@ namespace Agent
                 return true;
             }
 
-            NativeDeclarations.TerminateThread(hThread, 1);
+            // The BOF thread can be parked anywhere in native code or inside a CLR
+            // reverse-P/Invoke (async output callbacks). TerminateThread there
+            // corrupts the hosting process — a later Assembly.Load faults with a
+            // stack overflow and crashes the agent. Abandon the thread instead:
+            // give it one final window to exit cooperatively and report failure so
+            // the caller keeps the native images mapped.
             return IsThreadSignaled(hThread, (int)TerminateWaitMs);
+        }
+
+        private static void AbortSuspendedThread(IntPtr hThread, IntPtr hThreadToken)
+        {
+            // This thread never started executing (created suspended; the resume
+            // failed or was never reached), so it holds no locks and has no runtime
+            // state: terminating it is safe, unlike a running BOF thread.
+            if (hThread != IntPtr.Zero && !IsThreadSignaled(hThread, 0))
+            {
+                NativeDeclarations.TerminateThread(hThread, 1);
+                IsThreadSignaled(hThread, (int)TerminateWaitMs);
+            }
+
+            CloseHandleSafe(hThreadToken);
+            CloseHandleSafe(hThread);
         }
 
         private static int ReadThreadExitCode(IntPtr hThread)
@@ -532,9 +551,15 @@ namespace Agent
             }
             else
             {
-                // TerminateThread failed and the thread still executes our memory:
-                // leak the images instead of faulting the agent.
+                // The BOF thread is abandoned but still live and may call its async
+                // callbacks later: root this runner so its delegates, IAT, and native
+                // images stay valid (a deliberate leak) instead of faulting the
+                // process, and keep ClearMemory()/Dispose() from releasing them.
                 cleanupDeferred = true;
+                lock (abandonedRunnersLock)
+                {
+                    abandonedRunners.Add(this);
+                }
             }
         }
 

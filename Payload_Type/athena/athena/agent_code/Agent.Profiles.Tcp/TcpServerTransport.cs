@@ -229,7 +229,15 @@ namespace Agent.Profiles
                 while (!ct.IsCancellationRequested)
                 {
                     TcpClient client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-                    AttachClient(client, ct);
+                    try
+                    {
+                        AttachClient(client, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        DisposeStreamAndClient(null, client);
+                        _logger.Debug($"[tcp] Failed to attach client: {ex.Message}");
+                    }
                 }
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
@@ -244,17 +252,38 @@ namespace Agent.Profiles
 
         private void AttachClient(TcpClient client, CancellationToken ct)
         {
-            TcpClient? previousClient;
-            NetworkStream? previousStream;
-            NetworkStream newStream = client.GetStream();
+            NetworkStream newStream;
+            try
+            {
+                newStream = client.GetStream();
+            }
+            catch
+            {
+                DisposeStreamAndClient(null, client);
+                return;
+            }
+
+            TcpClient? previousClient = null;
+            NetworkStream? previousStream = null;
+            bool disposed;
 
             lock (_stateLock)
             {
-                previousClient = _activeClient;
-                previousStream = _activeStream;
-                _activeClient = client;
-                _activeStream = newStream;
-                _connectedTcs.TrySetResult(true);
+                disposed = _disposed;
+                if (!disposed)
+                {
+                    previousClient = _activeClient;
+                    previousStream = _activeStream;
+                    _activeClient = client;
+                    _activeStream = newStream;
+                    _connectedTcs.TrySetResult(true);
+                }
+            }
+
+            if (disposed)
+            {
+                DisposeStreamAndClient(newStream, client);
+                return;
             }
 
             DisposeStreamAndClient(previousStream, previousClient);

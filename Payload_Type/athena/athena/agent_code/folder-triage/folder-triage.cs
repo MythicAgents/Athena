@@ -135,7 +135,7 @@ namespace Agent
             }
 
             CancellationToken jobToken = job.cancellationtokensource?.Token ?? CancellationToken.None;
-            state.CancelRegistration = jobToken.Register(state.CloseBuffer);
+            state.SetCancelRegistration(jobToken.Register(state.CloseBuffer));
 
             _messageManager.AddTaskResponse(BuildInitialChunkRequest(job.task.id, state.CurrentUploadJob));
         }
@@ -509,7 +509,28 @@ namespace Agent
             public byte[]? DefaultRulesBytes { get; private set; }
             public byte[]? CustomRulesBytes { get; private set; }
             public byte[]? InputListBytes { get; private set; }
-            public CancellationTokenRegistration CancelRegistration { get; set; }
+            private CancellationTokenRegistration _cancelRegistration;
+
+            public void SetCancelRegistration(CancellationTokenRegistration registration)
+            {
+                bool shouldDispose = false;
+                lock (SyncLock)
+                {
+                    if (_disposed)
+                    {
+                        shouldDispose = true;
+                    }
+                    else
+                    {
+                        _cancelRegistration = registration;
+                    }
+                }
+
+                if (shouldDispose)
+                {
+                    registration.Dispose();
+                }
+            }
 
             public PendingFileFetchState(
                 ServerJob rootJob,
@@ -561,6 +582,7 @@ namespace Agent
 
             public void Dispose()
             {
+                CancellationTokenRegistration registration;
                 lock (SyncLock)
                 {
                     if (_disposed)
@@ -569,10 +591,14 @@ namespace Agent
                     }
 
                     _disposed = true;
-                    CancelRegistration.Dispose();
+                    registration = _cancelRegistration;
+                    _cancelRegistration = default;
                     Buffer?.Dispose();
                     Buffer = null;
                 }
+
+                // Dispose outside SyncLock to avoid deadlocking against the cancellation callback.
+                registration.Dispose();
             }
 
             private static ServerUploadJob CreateUploadJob(ServerJob rootJob, int chunkSize, string fileId) =>
