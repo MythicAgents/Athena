@@ -14,6 +14,11 @@ namespace Agent.Tests.TestClasses
             throw new NotImplementedException();
         }
 
+        public TokenTaskResponse RemoveToken(int tokenId, string taskId)
+        {
+            throw new NotImplementedException();
+        }
+
         public SafeAccessTokenHandle GetImpersonationContext(int tokenId)
         {
             throw new NotImplementedException();

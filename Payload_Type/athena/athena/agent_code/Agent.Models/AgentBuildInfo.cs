@@ -10,10 +10,13 @@ namespace Agent.Models
         {
             ["DebugProfile"] = "Agent.Profiles.DebugProfile",
             ["Http"] = "Agent.Profiles.Http",
+            ["Httpx"] = "Agent.Profiles.Httpx",
+            ["Dns"] = "Agent.Profiles.Dns",
             ["Websocket"] = "Agent.Profiles.Websocket",
             ["Slack"] = "Agent.Profiles.Slack",
             ["Discord"] = "Agent.Profiles.Discord",
             ["Smb"] = "Agent.Profiles.Smb",
+            ["Tcp"] = "Agent.Profiles.Tcp",
             ["GitHub"] = "Agent.Profiles.GitHub",
             ["Zoom"] = "Agent.Profiles.Zoom",
         };

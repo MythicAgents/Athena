@@ -39,9 +39,12 @@
       <Aliases>global,WindowsManagers</Aliases>
     </ProjectReference>
     <ProjectReference Include="..\..\Agent.Models\Agent.Models.csproj" />
+    <ProjectReference Include="..\..\Agent.Profiles.Dns\Agent.Profiles.Dns.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.GitHub\Agent.Profiles.GitHub.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Http\Agent.Profiles.Http.csproj" />
+    <ProjectReference Include="..\..\Agent.Profiles.Httpx\Agent.Profiles.Httpx.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Smb\Agent.Profiles.Smb.csproj" />
+    <ProjectReference Include="..\..\Agent.Profiles.Tcp\Agent.Profiles.Tcp.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Websocket\Agent.Profiles.Websocket.csproj" />
     <ProjectReference Include="..\..\Agent.Profiles.Zoom\Agent.Profiles.Zoom.csproj" />
     <ProjectReference Include="..\..\arp-scan\arp-scan.csproj" />
@@ -99,6 +102,7 @@
     <ProjectReference Include="..\..\socks\socks.csproj" />
     <ProjectReference Include="..\..\ssh\ssh.csproj" />
     <ProjectReference Include="..\..\tail\tail.csproj" />
+    <ProjectReference Include="..\..\tcp\tcp.csproj" />
     <ProjectReference Include="..\..\test-port\test-port.csproj" />
     <ProjectReference Include="..\..\timestomp\timestomp.csproj" />
     <ProjectReference Include="..\..\token\token.csproj" />

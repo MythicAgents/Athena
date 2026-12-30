@@ -31,6 +31,11 @@ namespace Agent
 
     public class Plugin : IPlugin
     {
+        private static readonly HashSet<string> AllowedMethods = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
+        };
+
         private static readonly HttpClient _defaultHttpClient = new(new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
@@ -63,15 +68,20 @@ namespace Agent
                     return;
                 }
 
-                bool isPost = args.TryGetValue("method", out var methodStr) &&
-                              string.Equals(methodStr, "post", StringComparison.OrdinalIgnoreCase);
+                string normalizedMethod = ResolveMethod(args);
+                if (!AllowedMethods.Contains(normalizedMethod))
+                {
+                    string rawMethod = args.GetValueOrDefault("method") ?? string.Empty;
+                    messageManager.WriteError(job.task.id, $"Unsupported HTTP method '{rawMethod}'.", "invalid_method");
+                    return;
+                }
 
-                HttpMethod method = isPost ? HttpMethod.Post : HttpMethod.Get;
+                var method = new HttpMethod(normalizedMethod);
                 using var request = new HttpRequestMessage(method, url);
 
-                if (isPost)
+                args.TryGetValue("body", out var body);
+                if (ShouldAttachBody(method, body))
                 {
-                    args.TryGetValue("body", out var body);
                     request.Content = new StringContent(body ?? string.Empty, Encoding.UTF8);
                 }
 
@@ -89,12 +99,40 @@ namespace Agent
                     Body = responseBody,
                 };
 
-                messageManager.WriteJson(job.task.id, payload, HttpRequestJsonContext.Default.HttpRequestOutput);
+                string? host = Uri.TryCreate(url, UriKind.Absolute, out Uri? parsedUri) && !string.IsNullOrWhiteSpace(parsedUri.Host)
+                    ? parsedUri.Host
+                    : null;
+
+                messageManager.WriteJson(
+                    job.task.id,
+                    payload,
+                    HttpRequestJsonContext.Default.HttpRequestOutput,
+                    MessageManagerExtensions.CreateEventMap("nc", $"HTTP {method.Method} {url}", host));
             }
             catch (Exception e)
             {
                 messageManager.WriteError(job.task.id, e.Message, "http_request_error");
             }
+        }
+
+        private static string ResolveMethod(Dictionary<string, string> args)
+        {
+            if (!args.TryGetValue("method", out var methodStr) || string.IsNullOrWhiteSpace(methodStr))
+            {
+                return "GET";
+            }
+
+            return methodStr.Trim().ToUpperInvariant();
+        }
+
+        private static bool ShouldAttachBody(HttpMethod method, string? body)
+        {
+            if (method == HttpMethod.Post)
+            {
+                return true;
+            }
+
+            return !string.IsNullOrEmpty(body) && method != HttpMethod.Get && method != HttpMethod.Head;
         }
 
         private static void ApplyCookies(HttpRequestMessage request, Dictionary<string, string> args)

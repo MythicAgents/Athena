@@ -128,6 +128,24 @@ class CoffArguments(TaskArguments):
                         ),
                     ],
             ),
+            CommandParameter(
+                name="async",
+                type=ParameterType.Boolean,
+                description="Run the COFF asynchronously in the background and stream output until exit or job-kill (auto-enabled when importing BeaconWakeup or BeaconGetStopJobEvent)",
+                default_value=False,
+                parameter_group_info=[
+                    ParameterGroupInfo(
+                        ui_position=4,
+                        required=False,
+                        group_name="Default"
+                        ),
+                        ParameterGroupInfo(
+                        ui_position=4,
+                        required=False,
+                        group_name="Argument String"
+                        ),
+                    ],
+            ),
         ]
 
     # you must implement this function so that you can parse out user typed input into your paramters or load your parameters based on some JSON input
@@ -218,8 +236,16 @@ class CoffCommand(CommandBase):
         )
         parameter_group = taskData.args.get_parameter_group_name()
 
+        is_async = bool(taskData.args.get_arg("async"))
         timeout = taskData.args.get_arg("timeout")
-        if timeout is None or isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        if is_async:
+            if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 0):
+                return PTTaskCreateTaskingMessageResponse(
+                    TaskID=taskData.Task.ID,
+                    Success=False,
+                    Error="Invalid timeout: expected a non-negative integer number of seconds for async COFF.",
+                )
+        elif timeout is None or isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
             return PTTaskCreateTaskingMessageResponse(
                 TaskID=taskData.Task.ID,
                 Success=False,
@@ -299,6 +325,8 @@ class CoffCommand(CommandBase):
             taskData.args.get_arg("timeout"),
             taskData.args.get_arg("arguments"),
         )
+        if is_async:
+            response.DisplayParams += " -async true"
 
         return response
     async def process_response(self, task: PTTaskMessageAllData, response: any) -> PTTaskProcessResponseMessageResponse:

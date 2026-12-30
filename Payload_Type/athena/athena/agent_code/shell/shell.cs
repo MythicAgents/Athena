@@ -1,143 +1,135 @@
 ﻿using System.Collections.Concurrent;
 using Agent.Interfaces;
 using Agent.Models;
+using Agent.ShellInternal;
 using Agent.Utilities;
 
 namespace Agent
 {
     public class Plugin : IInteractivePlugin
     {
+        private static readonly Dictionary<InteractiveMessageType, byte> ControlKeyBytes = new()
+        {
+            [InteractiveMessageType.Escape] = 0x1B,
+            [InteractiveMessageType.CtrlA] = 0x01,
+            [InteractiveMessageType.CtrlB] = 0x02,
+            [InteractiveMessageType.CtrlC] = 0x03,
+            [InteractiveMessageType.CtrlD] = 0x04,
+            [InteractiveMessageType.CtrlE] = 0x05,
+            [InteractiveMessageType.CtrlF] = 0x06,
+            [InteractiveMessageType.CtrlG] = 0x07,
+            [InteractiveMessageType.Backspace] = 0x08,
+            [InteractiveMessageType.Tab] = 0x09,
+            [InteractiveMessageType.CtrlK] = 0x0B,
+            [InteractiveMessageType.CtrlL] = 0x0C,
+            [InteractiveMessageType.CtrlN] = 0x0E,
+            [InteractiveMessageType.CtrlP] = 0x10,
+            [InteractiveMessageType.CtrlQ] = 0x11,
+            [InteractiveMessageType.CtrlR] = 0x12,
+            [InteractiveMessageType.CtrlS] = 0x13,
+            [InteractiveMessageType.CtrlU] = 0x15,
+            [InteractiveMessageType.CtrlW] = 0x17,
+            [InteractiveMessageType.CtrlY] = 0x19,
+            [InteractiveMessageType.CtrlZ] = 0x1A,
+        };
+
+        private readonly ConcurrentDictionary<string, ShellSessionRunner> _runningProcs = new();
+        private readonly IMessageManager _messageManager;
+        private readonly ITokenManager? _tokenManager;
+        private readonly Func<ShellStartOptions, IShellSessionBackend>? _backendFactory;
+        private readonly Func<ShellStartOptions, IShellSessionBackend>? _fallbackFactory;
+
         public string Name => "shell";
-        private ConcurrentDictionary<string, ProcessRunner> runningProcs = new ConcurrentDictionary<string, ProcessRunner>();
-        private IMessageManager messageManager { get; set; }
-        private ITokenManager tokenManager { get; set; }
 
         public Plugin(IMessageManager messageManager, IAgentConfig config, ILogger logger, ITokenManager tokenManager, ISpawner spawner, IPythonManager pythonManager)
         {
-            this.messageManager = messageManager;
-            this.tokenManager = tokenManager;
+            ArgumentNullException.ThrowIfNull(messageManager);
+            _messageManager = messageManager;
+            _tokenManager = tokenManager;
         }
+
+        internal Plugin(
+            IMessageManager messageManager,
+            ITokenManager? tokenManager,
+            Func<ShellStartOptions, IShellSessionBackend> backendFactory,
+            Func<ShellStartOptions, IShellSessionBackend>? fallbackFactory = null)
+        {
+            ArgumentNullException.ThrowIfNull(messageManager);
+            ArgumentNullException.ThrowIfNull(backendFactory);
+            _messageManager = messageManager;
+            _tokenManager = tokenManager;
+            _backendFactory = backendFactory;
+            _fallbackFactory = fallbackFactory;
+        }
+
         public Task Execute(ServerJob job)
         {
-            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(job.task.parameters);
+            if (job is null || job.task is null)
+            {
+                return Task.CompletedTask;
+            }
 
-            string shell = args.TryGetValue("shell", out var requestedShell) && !string.IsNullOrEmpty(requestedShell)
-                ? requestedShell
-                : GetDefaultShell();
+            if (!ShellArgs.TryParse(job.task.parameters, out ShellArgs args, out string parseError))
+            {
+                _messageManager.Write(parseError, job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
 
-            ProcessRunner runner = new ProcessRunner(
-                shell,
+            string command = !string.IsNullOrWhiteSpace(args.Shell)
+                ? args.Shell.Trim()
+                : PtyStreamHelpers.ResolveDefaultShell();
+            (short cols, short rows) = args.ResolveDimensions();
+
+            var options = new ShellStartOptions(command, cols, rows, job.task.token);
+            CancellationToken token = job.cancellationtokensource?.Token ?? CancellationToken.None;
+            var runner = new ShellSessionRunner(
+                options,
                 job.task.id,
-                messageManager,
-                exitedTaskId => runningProcs.TryRemove(exitedTaskId, out _));
-            runningProcs[job.task.id] = runner;
+                _messageManager,
+                _tokenManager,
+                exitedTaskId => _runningProcs.TryRemove(exitedTaskId, out _),
+                token,
+                _backendFactory,
+                _fallbackFactory);
+
+            if (!_runningProcs.TryAdd(job.task.id, runner))
+            {
+                _messageManager.Write("Session already exists for this task.", job.task.id, true, "error");
+                return Task.CompletedTask;
+            }
+
             if (!runner.Start())
             {
-                runningProcs.TryRemove(job.task.id, out _);
+                _runningProcs.TryRemove(job.task.id, out _);
             }
+
             return Task.CompletedTask;
-        }
-
-        private string GetDefaultShell()
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                return "cmd.exe";
-            }
-
-            string? envShell = Environment.GetEnvironmentVariable("SHELL");
-            if (!string.IsNullOrWhiteSpace(envShell))
-            {
-                return envShell;
-            }
-
-            return OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash";
         }
 
         public void Interact(InteractMessage message)
         {
-            if (message is null || !this.runningProcs.TryGetValue(message.task_id, out var runner))
+            if (message is null || !_runningProcs.TryGetValue(message.task_id, out ShellSessionRunner? runner))
             {
                 return;
             }
 
-            switch (message.message_type)
+            if (message.message_type == InteractiveMessageType.Input)
             {
-                case InteractiveMessageType.Input:
-                    runner.Write(Misc.Base64Decode(message.data));
-                    break;
-                case InteractiveMessageType.Output:
-                case InteractiveMessageType.Error:
-                    break;
-                case InteractiveMessageType.Exit:
-                    runner.Stop();
-                    this.runningProcs.TryRemove(message.task_id, out _);
-                    break;
-                case InteractiveMessageType.Escape:
-                    runner.Write((byte)0x1B);
-                    break;
-                case InteractiveMessageType.CtrlA:
-                    runner.Write((byte)0x01);
-                    break;
-                case InteractiveMessageType.CtrlB:
-                    runner.Write((byte)0x02);
-                    break;
-                case InteractiveMessageType.CtrlC:
-                    runner.Write((byte)0x03);
-                    break;
-                case InteractiveMessageType.CtrlD:
-                    runner.Write((byte)0x04);
-                    break;
-                case InteractiveMessageType.CtrlE:
-                    runner.Write((byte)0x05);
-                    break;
-                case InteractiveMessageType.CtrlF:
-                    runner.Write((byte)0x06);
-                    break;
-                case InteractiveMessageType.CtrlG:
-                    runner.Write((byte)0x07);
-                    break;
-                case InteractiveMessageType.Backspace:
-                    runner.Write((byte)0x08);
-                    break;
-                case InteractiveMessageType.Tab:
-                    runner.Write((byte)0x09);
-                    break;
-                case InteractiveMessageType.CtrlK:
-                    runner.Write((byte)0x0B);
-                    break;
-                case InteractiveMessageType.CtrlL:
-                    runner.Write((byte)0x0C);
-                    break;
-                case InteractiveMessageType.CtrlN:
-                    runner.Write((byte)0x0E);
-                    break;
-                case InteractiveMessageType.CtrlP:
-                    runner.Write((byte)0x10);
-                    break;
-                case InteractiveMessageType.CtrlQ:
-                    runner.Write((byte)0x11);
-                    break;
-                case InteractiveMessageType.CtrlR:
-                    runner.Write((byte)0x12);
-                    break;
-                case InteractiveMessageType.CtrlS:
-                    runner.Write((byte)0x13);
-                    break;
-                case InteractiveMessageType.CtrlU:
-                    runner.Write((byte)0x15);
-                    break;
-                case InteractiveMessageType.CtrlW:
-                    runner.Write((byte)0x17);
-                    break;
-                case InteractiveMessageType.CtrlY:
-                    runner.Write((byte)0x19);
-                    break;
-                case InteractiveMessageType.CtrlZ:
-                    runner.Write((byte)0x1A);
-                    break;
-                default:
-                    break;
+                byte[] input = Misc.Base64DecodeToByteArray(message.data);
+                runner.WriteInput(input);
+                return;
+            }
+
+            if (message.message_type == InteractiveMessageType.Exit)
+            {
+                runner.Stop();
+                _runningProcs.TryRemove(message.task_id, out _);
+                return;
+            }
+
+            if (ControlKeyBytes.TryGetValue(message.message_type, out byte controlByte))
+            {
+                runner.WriteControlByte(controlByte);
             }
         }
     }

@@ -369,6 +369,100 @@ namespace Agent.Tests.AgentTests
             var failingPlugin = new StubPlugin(_ => throw new InvalidOperationException("linux-boom"));
             await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => manager.RunTaskImpersonatedAsync(failingPlugin, job));
             Assert.IsTrue(logger.DebugMessages.Any(m => m.Contains("linux-boom")));
+
+            TokenTaskResponse rmResp = manager.RemoveToken(1, "lin-rm");
+            Assert.AreEqual("error", rmResp.status);
+            StringAssert.Contains(rmResp.user_output, "unsupported_platform");
+        }
+
+        [TestMethod]
+        public void Windows_RemoveTokenWithTaskId_ReturnsRemovePayloadAndHandlesMissing()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Inconclusive("Windows TokenManager test requires Windows.");
+                return;
+            }
+
+            using var manager = new WindowsTokenManager(new RecordingLogger());
+            SafeAccessTokenHandle handle = CreateCurrentProcessTokenDuplicate();
+            manager.AddToken(handle, new CreateToken { name = "to-remove", username = "frank", domain = "CORP" }, "t-add");
+
+            TokenTaskResponse missing = manager.RemoveToken(999, "t-miss");
+            Assert.AreEqual("error", missing.status);
+            StringAssert.Contains(missing.user_output, "token_not_found");
+
+            TokenTaskResponse nonPositive = manager.RemoveToken(0, "t-zero");
+            Assert.AreEqual("error", nonPositive.status);
+            StringAssert.Contains(nonPositive.user_output, "token_not_found");
+
+            TokenTaskResponse removed = manager.RemoveToken(1, "t-rm");
+            Assert.IsTrue(removed.completed);
+            Assert.IsNull(removed.status);
+            Assert.IsTrue(handle.IsClosed);
+            Assert.AreEqual(1, removed.tokens.Count);
+            Assert.AreEqual("remove", removed.tokens[0].action);
+            Assert.AreEqual(1, removed.tokens[0].token_id);
+            Assert.AreEqual(1, removed.callback_tokens.Count);
+            Assert.AreEqual("remove", removed.callback_tokens[0].action);
+            Assert.AreEqual(1, removed.callback_tokens[0].token_id);
+
+            using JsonDocument doc = JsonDocument.Parse(removed.user_output);
+            Assert.AreEqual("remove", doc.RootElement.GetProperty("action").GetString());
+            Assert.AreEqual(1, doc.RootElement.GetProperty("token_id").GetInt32());
+            Assert.AreEqual(@"CORP\frank", doc.RootElement.GetProperty("user").GetString());
+        }
+
+        [TestMethod]
+        public async Task Windows_TokenPlugin_ListAndRemoveActionsWorkEndToEnd()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Inconclusive("Windows token plugin test requires Windows.");
+                return;
+            }
+
+            var mm = new TestMessageManager();
+            using var manager = new WindowsTokenManager(new RecordingLogger());
+            manager.AddToken(CreateCurrentProcessTokenDuplicate(), new CreateToken { name = "tok1", username = "u1", domain = "CORP" }, "a1");
+            manager.AddToken(CreateCurrentProcessTokenDuplicate(), new CreateToken { name = "tok2", username = "u2", domain = "CORP" }, "a2");
+
+            var tokenAssembly = System.Reflection.Assembly.Load("token, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+            Type tokenPluginType = tokenAssembly.GetTypes().Single(t => !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
+            var plugin = (IPlugin)Activator.CreateInstance(
+                tokenPluginType,
+                mm,
+                new TestAgentConfig(),
+                new RecordingLogger(),
+                manager,
+                new TestSpawner(),
+                new Agent.Managers.PythonManager())!;
+
+            using var listJob = new ServerJob(new ServerTask { id = "tl-1", command = "token", parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["action"] = "list" }) });
+            await plugin.Execute(listJob);
+            TaskResponse? listResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(listResp);
+            Assert.AreEqual(2, JsonSerializer.Deserialize<List<TokenListItemOutput>>(listResp.user_output)!.Count);
+
+            using var removeJob = new ServerJob(new ServerTask { id = "tr-1", command = "token", parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["action"] = "remove", ["token_id"] = 1 }) });
+            await plugin.Execute(removeJob);
+            TokenTaskResponse? rmResp = JsonSerializer.Deserialize<TokenTaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(rmResp);
+            Assert.AreEqual("remove", rmResp.tokens[0].action);
+            Assert.AreEqual("remove", rmResp.callback_tokens[0].action);
+
+            using var aliasJob = new ServerJob(new ServerTask { id = "tr-2", command = "token", parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["action"] = "remove", ["id"] = 2 }) });
+            await plugin.Execute(aliasJob);
+            TokenTaskResponse? aliasResp = JsonSerializer.Deserialize<TokenTaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(aliasResp);
+            Assert.AreEqual(2, aliasResp.tokens[0].token_id);
+
+            using var missingJob = new ServerJob(new ServerTask { id = "tr-3", command = "token", parameters = JsonSerializer.Serialize(new Dictionary<string, object> { ["action"] = "remove", ["token_id"] = 2 }) });
+            await plugin.Execute(missingJob);
+            TaskResponse? missingResp = JsonSerializer.Deserialize<TaskResponse>(mm.GetRecentOutput());
+            Assert.IsNotNull(missingResp);
+            Assert.AreEqual("error", missingResp.status);
+            StringAssert.Contains(missingResp.user_output, "token_not_found");
         }
     }
 }

@@ -97,6 +97,42 @@ namespace Agent.Models
     }
 
     /// <summary>
+    /// Structured profile entry emitted by built-in <c>list-profiles</c>.
+    /// </summary>
+    public sealed class ProfileStatusOutput
+    {
+        [JsonPropertyName("index")]
+        public int Index { get; set; }
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+    }
+
+    /// <summary>
+    /// Structured result payload emitted by built-in <c>switch-profile</c>.
+    /// </summary>
+    public sealed class ProfileSwitchOutput
+    {
+        [JsonPropertyName("previous_index")]
+        public int PreviousIndex { get; set; }
+
+        [JsonPropertyName("previous_profile")]
+        public string PreviousProfile { get; set; } = string.Empty;
+
+        [JsonPropertyName("active_index")]
+        public int ActiveIndex { get; set; }
+
+        [JsonPropertyName("active_profile")]
+        public string ActiveProfile { get; set; } = string.Empty;
+
+        [JsonPropertyName("switched")]
+        public bool Switched { get; set; }
+    }
+
+    /// <summary>
     /// Lightweight post-execution event record carried in <c>TaskResponse.process_response</c>
     /// for server-side audit/artifact logging.
     /// </summary>
@@ -121,6 +157,9 @@ namespace Agent.Models
     [JsonSerializable(typeof(TokenListItemOutput))]
     [JsonSerializable(typeof(List<TokenListItemOutput>))]
     [JsonSerializable(typeof(TokenActionOutput))]
+    [JsonSerializable(typeof(ProfileStatusOutput))]
+    [JsonSerializable(typeof(List<ProfileStatusOutput>))]
+    [JsonSerializable(typeof(ProfileSwitchOutput))]
     [JsonSerializable(typeof(ProcessEvent))]
     [JsonSerializable(typeof(Dictionary<string, string>))]
     public partial class StructuredOutputJsonContext : JsonSerializerContext

@@ -61,6 +61,17 @@ namespace Agent.Managers
         public bool RemoveToken(int tokenId) => false;
 
         /// <inheritdoc />
+        public TokenTaskResponse RemoveToken(int tokenId, string taskId) => new()
+        {
+            user_output = JsonSerializer.Serialize(
+                new ErrorOutput { Error = "Token operations are not supported on this platform.", Code = "unsupported_platform" },
+                StructuredOutputJsonContext.Default.ErrorOutput),
+            task_id = taskId,
+            completed = true,
+            status = "error",
+        };
+
+        /// <inheritdoc />
         public SafeAccessTokenHandle GetImpersonationContext(int tokenId)
         {
 #pragma warning disable CA1416 // Sentinel invalid handle required by cross-platform ITokenManager contract.

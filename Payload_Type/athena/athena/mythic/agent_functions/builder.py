@@ -12,13 +12,16 @@ import string
 import subprocess
 import sys
 import tempfile
+import tomllib
 import traceback
 import xml.etree.ElementTree as ET
 import zipfile
 
 import pefile
 from mythic_container.MythicRPC import (
+    MythicRPCFileGetContentMessage,
     MythicRPCPayloadUpdateBuildStepMessage,
+    SendMythicRPCFileGetContent,
     SendMythicRPCPayloadUpdatebuildStep,
 )
 from mythic_container.PayloadBuilder import (
@@ -77,6 +80,7 @@ SUPPORTED_RIDS: dict[str, dict[str, str]] = {
 COMMAND_EXPANSIONS: dict[str, Callable[[], list[str]]] = {
     "ds": plugin_utilities.get_ds_commands,
     "smb": plugin_utilities.get_smb_commands,
+    "tcp": plugin_utilities.get_tcp_commands,
     "reg": plugin_utilities.get_reg_commands,
     "token": plugin_utilities.get_token_commands,
     "http-server": plugin_utilities.get_http_server_commands,
@@ -298,6 +302,327 @@ def _render_zoom_profile_config(params: dict) -> str:
     )
 
 
+def _parse_bool_param(params: dict, key: str, default: bool = False) -> bool:
+    raw = params.get(key)
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in {"true", "t", "1", "yes"}:
+        return True
+    if text in {"false", "f", "0", "no", ""}:
+        return False
+    raise ValueError(f"Invalid boolean value for C2 parameter '{key}': {raw!r}")
+
+
+def _parse_str_list_param(params: dict, key: str) -> list[str]:
+    raw = params.get(key)
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [str(item).strip() for item in raw if str(item).strip()]
+    text = str(raw).strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            raise ValueError(f"C2 parameter '{key}' must be a JSON array.")
+        return [str(item).strip() for item in parsed if str(item).strip()]
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _format_str_array(entries: list[str]) -> str:
+    if not entries:
+        return "[]"
+    return "[" + ", ".join(_csharp_str(item) for item in entries) + "]"
+
+
+def _dict_to_kvp_pairs(mapping: object) -> list[tuple[str, str]]:
+    if not isinstance(mapping, dict):
+        return []
+    return [(str(k), "" if v is None else str(v)) for k, v in mapping.items()]
+
+
+_HTTPX_VALID_LOCATIONS = frozenset({"cookie", "query", "header", "body", ""})
+_HTTPX_VALID_ACTIONS = frozenset({"base64", "base64url", "netbios", "netbiosu", "xor", "prepend", "append"})
+_VALID_DOMAIN_ROTATIONS = frozenset({"fail-over", "round-robin", "random"})
+_DNS_VALID_RECORD_TYPES = frozenset({"A", "AAAA", "TXT"})
+
+
+def _parse_raw_config_text(raw_text: str) -> dict:
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError as json_err:
+        try:
+            parsed = tomllib.loads(raw_text)
+        except Exception as toml_err:
+            raise ValueError(
+                f"Failed to parse httpx raw_c2_config as JSON or TOML: {json_err}; {toml_err}"
+            ) from toml_err
+    if not isinstance(parsed, dict):
+        raise ValueError("httpx raw_c2_config must decode to an object/table.")
+    return parsed
+
+
+async def _resolve_httpx_raw_config(params: dict) -> dict:
+    raw = params.get("raw_c2_config")
+    if isinstance(raw, dict):
+        return raw
+    if raw is None or not str(raw).strip():
+        raise ValueError("httpx C2 profile requires 'raw_c2_config'.")
+    text = str(raw).strip()
+    if text.startswith(("{", "[")) or "\n" in text or "=" in text:
+        return _parse_raw_config_text(text)
+
+    file_resp = await SendMythicRPCFileGetContent(MythicRPCFileGetContentMessage(text))
+    if not file_resp.Success:
+        raise ValueError(f"Failed to fetch httpx raw_c2_config file '{text}': {file_resp.Error}")
+    if not file_resp.Content:
+        raise ValueError(f"httpx raw_c2_config file '{text}' is empty.")
+    return _parse_raw_config_text(file_resp.Content.decode("utf-8-sig"))
+
+
+def _validate_httpx_transforms(label: str, transforms: object) -> list[tuple[str, str]]:
+    if transforms is None:
+        return []
+    if not isinstance(transforms, list):
+        raise ValueError(f"httpx {label} transforms must be an array.")
+    validated: list[tuple[str, str]] = []
+    for entry in transforms:
+        if not isinstance(entry, dict):
+            raise ValueError(f"httpx {label} transform entry must be an object.")
+        action = str(entry.get("action") or "").strip().lower()
+        value = "" if entry.get("value") is None else str(entry.get("value"))
+        if action not in _HTTPX_VALID_ACTIONS:
+            raise ValueError(f"Invalid httpx {label} transform action: {action!r}")
+        if action == "xor" and not value:
+            raise ValueError(f"httpx {label} xor transform requires a non-empty 'value'.")
+        validated.append((action, value))
+    return validated
+
+
+def _is_httpx_variation_configured(variation: dict) -> bool:
+    if not variation:
+        return False
+    client = variation.get("client") if isinstance(variation.get("client"), dict) else {}
+    server = variation.get("server") if isinstance(variation.get("server"), dict) else {}
+    message = client.get("message") if isinstance(client.get("message"), dict) else {}
+    return bool(
+        variation.get("verb")
+        or variation.get("uris")
+        or client.get("headers")
+        or client.get("parameters")
+        or client.get("transforms")
+        or message.get("location")
+        or server.get("headers")
+        or server.get("transforms")
+    )
+
+
+def _validate_httpx_variation(method: str, variation: object) -> dict | None:
+    if variation is None:
+        return None
+    if not isinstance(variation, dict):
+        raise ValueError(f"httpx {method} variation must be an object.")
+    if not _is_httpx_variation_configured(variation):
+        return None
+
+    raw_uris = variation.get("uris")
+    if not isinstance(raw_uris, list) or not all(isinstance(u, str) for u in raw_uris):
+        raise ValueError(f"httpx {method} variation requires 'uris' to be a list of strings.")
+
+    uris = [u.strip() for u in raw_uris if u.strip()]
+    if not uris:
+        raise ValueError(f"httpx {method} variation requires non-empty 'uris'.")
+
+    client = variation.get("client") if isinstance(variation.get("client"), dict) else {}
+    server = variation.get("server") if isinstance(variation.get("server"), dict) else {}
+    message = client.get("message") if isinstance(client.get("message"), dict) else {}
+    location = str(message.get("location") or "").strip().lower()
+    message_name = str(message.get("name") or "").strip()
+
+    if location not in _HTTPX_VALID_LOCATIONS:
+        raise ValueError(f"Invalid httpx {method} message location: {location!r}")
+    if location in {"cookie", "query", "header"} and not message_name:
+        raise ValueError(f"httpx {method} message name is required for location '{location}'.")
+
+    domain_headers: list[tuple[str, list[tuple[str, str]]]] = []
+    raw_domain_headers = client.get("domain_specific_headers")
+    if isinstance(raw_domain_headers, dict):
+        for domain, hdrs in raw_domain_headers.items():
+            domain_headers.append((str(domain), _dict_to_kvp_pairs(hdrs)))
+
+    verb = str(variation.get("verb") or method).strip().upper()
+    return {
+        "verb": verb,
+        "uris": uris,
+        "client_headers": _dict_to_kvp_pairs(client.get("headers")),
+        "client_parameters": _dict_to_kvp_pairs(client.get("parameters")),
+        "domain_headers": domain_headers,
+        "message_location": location,
+        "message_name": message_name,
+        "client_transforms": _validate_httpx_transforms(f"{method} client", client.get("transforms")),
+        "server_headers": _dict_to_kvp_pairs(server.get("headers")),
+        "server_transforms": _validate_httpx_transforms(f"{method} server", server.get("transforms")),
+    }
+
+
+def _format_transform_array(steps: list[tuple[str, str]]) -> str:
+    if not steps:
+        return "[]"
+    items = ", ".join(
+        f"new HttpxTransformStep({_csharp_str(action)}, {_csharp_str(value)})"
+        for action, value in steps
+    )
+    return f"[{items}]"
+
+
+def _format_domain_headers_array(entries: list[tuple[str, list[tuple[str, str]]]]) -> str:
+    if not entries:
+        return "[]"
+    items = ", ".join(
+        f"new HttpxDomainHeaders {{ Domain = {_csharp_str(domain)}, Headers = {_format_kvp_array(hdrs)} }}"
+        for domain, hdrs in entries
+    )
+    return f"[{items}]"
+
+
+def _render_httpx_variation_expr(variation: dict | None, default_verb: str) -> str:
+    if variation is None:
+        return f"new HttpxVariationConfig {{ Verb = {_csharp_str(default_verb)} }}"
+    return (
+        "new HttpxVariationConfig { "
+        f"Verb = {_csharp_str(variation['verb'])}, "
+        f"Uris = {_format_str_array(variation['uris'])}, "
+        f"ClientHeaders = {_format_kvp_array(variation['client_headers'])}, "
+        f"ClientParameters = {_format_kvp_array(variation['client_parameters'])}, "
+        f"DomainSpecificHeaders = {_format_domain_headers_array(variation['domain_headers'])}, "
+        f"MessageLocation = {_csharp_str(variation['message_location'])}, "
+        f"MessageName = {_csharp_str(variation['message_name'])}, "
+        f"ClientTransforms = {_format_transform_array(variation['client_transforms'])}, "
+        f"ServerHeaders = {_format_kvp_array(variation['server_headers'])}, "
+        f"ServerTransforms = {_format_transform_array(variation['server_transforms'])} }}"
+    )
+
+
+def _render_httpx_profile_config(params: dict) -> str:
+    domains = _parse_str_list_param(params, "callback_domains")
+    if not domains:
+        raise ValueError("httpx C2 profile requires at least one entry in 'callback_domains'.")
+
+    rotation = _str_param(params, "domain_rotation", "fail-over").strip().lower()
+    if rotation not in _VALID_DOMAIN_ROTATIONS:
+        raise ValueError(f"Invalid httpx domain_rotation: {rotation!r}")
+
+    failover_threshold = _parse_int_param(params, "failover_threshold", 5, min_value=1)
+    raw_config = params.get("raw_c2_config")
+    if isinstance(raw_config, str) and raw_config.strip():
+        raw_config = _parse_raw_config_text(raw_config.strip())
+    if not isinstance(raw_config, dict):
+        raise ValueError("httpx C2 profile requires a parsed 'raw_c2_config' dictionary.")
+    if not str(raw_config.get("name") or "").strip():
+        raise ValueError("httpx raw_c2_config requires a non-empty 'name'.")
+
+    get_var = _validate_httpx_variation("GET", raw_config.get("get"))
+    post_var = _validate_httpx_variation("POST", raw_config.get("post"))
+    if get_var is None and post_var is None:
+        raise ValueError("httpx raw_c2_config must configure at least GET or POST.")
+
+    return _render_csharp_config(
+        "Agent.Profiles",
+        "HttpxProfileConfig",
+        [
+            ("string[]", "CallbackDomains", "[]", _format_str_array(domains)),
+            ("string", "DomainRotation", '"fail-over"', _csharp_str(rotation)),
+            ("int", "FailoverThreshold", "5", str(failover_threshold)),
+            ("string", "ProxyHost", "string.Empty", _csharp_str(_str_param(params, "proxy_host"))),
+            ("string", "ProxyPort", "string.Empty", _csharp_str(_str_param(params, "proxy_port"))),
+            ("string", "ProxyUser", "string.Empty", _csharp_str(_str_param(params, "proxy_user"))),
+            ("string", "ProxyPass", "string.Empty", _csharp_str(_str_param(params, "proxy_pass"))),
+            ("HttpxVariationConfig", "GetVariation", "new()", _render_httpx_variation_expr(get_var, "GET")),
+            ("HttpxVariationConfig", "PostVariation", "new()", _render_httpx_variation_expr(post_var, "POST")),
+        ],
+    )
+
+
+def _varint_size(value: int) -> int:
+    size = 1
+    while value >= 0x80:
+        size += 1
+        value >>= 7
+    return size
+
+
+def _dns_domain_fits_one_byte(domain: str, max_query_length: int, max_subdomain_length: int) -> bool:
+    # Worst-case DnsPacket header: field1(2) + 4x uint32 max(4*6=24) = 26 bytes, plus tag(1) + len(1) + data(1) = 29 bytes.
+    proto_len = 26 + 1 + _varint_size(1) + 1
+    b32_len = ((proto_len * 8) + 4) // 5
+    label_dots = (b32_len - 1) // max_subdomain_length
+    fqdn_len = b32_len + label_dots + 1 + len(domain) + 1
+    return fqdn_len <= max_query_length
+
+
+def _render_dns_profile_config(params: dict) -> str:
+    raw_domains = _parse_str_list_param(params, "domains")
+    domains = [d.strip(".") for d in raw_domains if d.strip(".")]
+    if not domains:
+        raise ValueError("dns C2 profile requires at least one entry in 'domains'.")
+
+    record_type = _str_param(params, "record_type", "A").strip().upper()
+    if record_type not in _DNS_VALID_RECORD_TYPES:
+        raise ValueError(f"Invalid dns record_type: {record_type!r}. Expected A, AAAA, or TXT.")
+
+    rotation = _str_param(params, "domain_rotation", "fail-over").strip().lower()
+    if rotation not in _VALID_DOMAIN_ROTATIONS:
+        raise ValueError(f"Invalid dns domain_rotation: {rotation!r}")
+
+    # Preserve an explicit empty dns_server ("") so the agent discovers the system
+    # resolver; only an omitted value falls back to the hardcoded default.
+    raw_dns_server = params.get("dns_server")
+    dns_server = "8.8.8.8:53" if raw_dns_server is None else str(raw_dns_server)
+
+    failover_threshold = _parse_int_param(params, "failover_threshold", 5, min_value=1)
+    max_query_raw = _parse_int_param(params, "max_query_length", 254, min_value=64)
+    max_query_length = 254 if max_query_raw >= 255 else max_query_raw
+    max_subdomain_raw = _parse_int_param(params, "max_subdomain_length", 63, min_value=1)
+    max_subdomain_length = min(max_subdomain_raw, 63)
+
+    for domain in domains:
+        if not _dns_domain_fits_one_byte(domain, max_query_length, max_subdomain_length):
+            raise ValueError(
+                f"DNS domain '{domain}' is too long for max_query_length={max_query_length}."
+            )
+
+    return _render_csharp_config(
+        "Agent.Profiles",
+        "DnsProfileConfig",
+        [
+            ("string[]", "Domains", "[]", _format_str_array(domains)),
+            ("string", "DnsServer", '"8.8.8.8:53"', _csharp_str(dns_server)),
+            ("string", "RecordType", '"A"', _csharp_str(record_type)),
+            ("string", "DomainRotation", '"fail-over"', _csharp_str(rotation)),
+            ("int", "FailoverThreshold", "5", str(failover_threshold)),
+            ("int", "MaxQueryLength", "254", str(max_query_length)),
+            ("int", "MaxSubdomainLength", "63", str(max_subdomain_length)),
+        ],
+    )
+
+
+def _render_tcp_profile_config(params: dict) -> str:
+    port = _parse_int_param(params, "port", 40000, min_value=1, max_value=65535)
+    localhost_only = _parse_bool_param(params, "localhost_only", False)
+    return _render_csharp_config(
+        "Agent.Profiles",
+        "TcpProfileConfig",
+        [
+            ("int", "Port", "40000", str(port)),
+            ("bool", "LocalhostOnly", "false", "true" if localhost_only else "false"),
+        ],
+    )
+
+
 @dataclass(frozen=True)
 class ProfileSpec:
     project_suffix: str
@@ -312,8 +637,11 @@ class ProfileSpec:
 
 PROFILE_SPECS: dict[str, ProfileSpec] = {
     "http": ProfileSpec("Http", "HttpProfileConfig.cs", "Agent.Profiles.HttpProfile", _render_http_profile_config),
+    "httpx": ProfileSpec("Httpx", "HttpxProfileConfig.cs", "Agent.Profiles.HttpxProfile", _render_httpx_profile_config),
+    "dns": ProfileSpec("Dns", "DnsProfileConfig.cs", "Agent.Profiles.DnsProfile", _render_dns_profile_config),
     "websocket": ProfileSpec("Websocket", "WebsocketProfileConfig.cs", "Agent.Profiles.Websocket.Websocket", _render_websocket_profile_config),
     "smb": ProfileSpec("Smb", "SmbProfileConfig.cs", "Agent.Profiles.SmbProfile", _render_smb_profile_config),
+    "tcp": ProfileSpec("Tcp", "TcpProfileConfig.cs", "Agent.Profiles.TcpProfile", _render_tcp_profile_config),
     "discord": ProfileSpec("Discord", "DiscordProfileConfig.cs", "Agent.Profiles.DiscordProfile", _render_discord_profile_config),
     "github": ProfileSpec("GitHub", "GitHubProfileConfig.cs", "Agent.Profiles.GitHub", _render_github_profile_config),
     "zoom": ProfileSpec("Zoom", "ZoomProfileConfig.cs", "Agent.Profiles.ZoomProfile", _render_zoom_profile_config),
@@ -749,7 +1077,10 @@ class athena(PayloadType):
 
             profile_dir = os.path.join(agent_build_path, spec.assembly_name)
             config_path = os.path.join(profile_dir, spec.config_filename)
-            content = spec.render_config(c2.get_parameters_dict())
+            params = dict(c2.get_parameters_dict())
+            if profile_name == "httpx":
+                params["raw_c2_config"] = await _resolve_httpx_raw_config(params)
+            content = spec.render_config(params)
             _write_text(config_path, content)
 
             project_refs.append(os.path.join(spec.assembly_name, f"{spec.assembly_name}.csproj"))

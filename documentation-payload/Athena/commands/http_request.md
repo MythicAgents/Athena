@@ -6,10 +6,8 @@ hidden = false
 +++
 
 
-# http-request is not currently implemented, but will be coming soon.
-
 ## Summary
-Execute a single web request.
+Perform an HTTP or HTTPS request and return the status code and response body.
 
 - Needs Admin: False  
 - Version: 1  
@@ -19,35 +17,44 @@ Execute a single web request.
 
 #### url
 
-- Description: URL to request.  
-- Required Value: True  
-- Default Value: https://www.google.com  
-
-#### method
-
-- Description: Type of request  
+- Description: Target HTTP or HTTPS URL.  
 - Required Value: True  
 - Default Value: None  
 
+#### method
+
+- Description: HTTP request method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`).  
+- Required Value: False  
+- Default Value: GET  
+
 #### headers
 
-- Description: base64 encoded json with headers.  
+- Description: Optional JSON object of HTTP headers (e.g. `{"Authorization": "Bearer ..."}`).  
+- Required Value: False  
+- Default Value: None
+
+#### cookies
+
+- Description: Optional JSON object of cookies (e.g. `{"session": "abc123"}`).  
 - Required Value: False  
 - Default Value: None
 
 #### body
 
-- Description: base64 encoded body.
+- Description: Optional UTF-8 request body.
 - Required Value: False
 - Default Value: None
 
 ## Usage
 
 ```
-http-request {  "url": "https://www.google.com",  "method": "GET",  "headers": "",  "body": "" }
+http-request {"url": "https://example.com", "method": "GET", "headers": "{\"User-Agent\": \"Athena\"}", "cookies": "", "body": ""}
 ```
 
+## MITRE ATT&CK Mapping
+
+- T1071.001
 
 ## Detailed Summary
 
-This command uses the Golang http.Client to perform a GET or POST request with optional arguments for request headers and body. The header and body arguments should be base64 encoded json blobs. For the headers argument, each key should map to a standard HTTP header. 
+This command uses .NET `HttpClient` to execute a single HTTP/HTTPS request with automatic gzip/deflate decompression and `UseCookies = false` so explicit `cookies` and `headers` (including `Host` overrides and content headers) are sent verbatim. It supports `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS`, returning structured JSON containing `url`, `method`, `status_code`, and `body`.

@@ -9,5 +9,6 @@ namespace Agent.Interfaces
         public Task HandleProxyResponses(string type, List<ServerDatagram> responses);
         public Task HandleDelegateResponses(List<DelegateMessage> responses);
         public Task HandleInteractiveResponses(List<InteractMessage> responses);
+        public void RegisterProfileController(IProfileController controller) { }
     }
 }

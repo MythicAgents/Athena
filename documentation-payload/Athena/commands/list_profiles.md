@@ -6,9 +6,10 @@ hidden = false
 +++
 
 ## Summary
-Tasks Athena to list installed profiles
+List C2 profiles compiled into the agent and indicate which profile is active.
   
 - Needs Admin: False  
+- Built-in: True
 - Version: 1  
 - Author: @checkymander  
 
@@ -24,3 +25,5 @@ list-profiles
 
 
 ## Detailed Summary
+
+Returns a JSON array of compiled-in profiles with their 0-based `index`, stable `name`, and `active` flag. Use these indices or names with `switch-profile`.

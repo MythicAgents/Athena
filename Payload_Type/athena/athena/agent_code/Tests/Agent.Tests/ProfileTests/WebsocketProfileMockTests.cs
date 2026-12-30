@@ -186,5 +186,53 @@ namespace Agent.Tests.ProfileTests
             Assert.AreEqual(1, tasking.tasks.Count);
             Assert.AreEqual("ws-t1", tasking.tasks[0].id);
         }
+
+        [TestMethod]
+        public async Task StartBeacon_WithoutPriorCheckin_SendsInitialPollAndDispatchesInboundTasking()
+        {
+            // Arrange
+            var config = new TestAgentConfig { sleep = 0, jitter = 0 };
+            var logger = new TestLogger();
+            var crypto = new AgentCrypto(config, logger);
+            var mm = new MessageManager(logger);
+            using var fakeClient = new FakeWebsocketClient();
+
+            var profile = new Agent.Profiles.Websocket.Websocket(
+                config, crypto, logger, mm, fakeClient,
+                maxAttempts: 3, retryDelayMs: 1, checkinTimeoutMs: 2000);
+
+            string? capturedOutbound = null;
+            var taskingTcs = new TaskCompletionSource<GetTaskingResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            profile.SetTaskingReceived += (_, args) =>
+            {
+                taskingTcs.TrySetResult(args.tasking_response);
+                profile.StopBeacon();
+            };
+
+            fakeClient.OnSend = raw =>
+            {
+                WebSocketMessage? outbound = JsonSerializer.Deserialize<WebSocketMessage>(raw);
+                capturedOutbound = crypto.Decrypt(outbound!.data);
+
+                string taskJson = JsonSerializer.Serialize(new GetTaskingResponse
+                {
+                    action = "get_tasking",
+                    tasks = new List<ServerTask> { new ServerTask { id = "ws-direct-1", command = "whoami", parameters = "{}" } },
+                });
+                string frame = JsonSerializer.Serialize(new WebSocketMessage { client = false, data = crypto.Encrypt(taskJson) });
+                fakeClient.StreamFakeMessage(ResponseMessage.TextMessage(frame));
+            };
+
+            // Act — enter StartBeacon directly with no Checkin() and empty MessageManager
+            Task beaconTask = profile.StartBeacon();
+            GetTaskingResponse tasking = await taskingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await beaconTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Assert
+            Assert.IsNotNull(capturedOutbound);
+            StringAssert.Contains(capturedOutbound, "\"action\":\"get_tasking\"");
+            Assert.AreEqual(1, tasking.tasks.Count);
+            Assert.AreEqual("ws-direct-1", tasking.tasks[0].id);
+        }
     }
 }

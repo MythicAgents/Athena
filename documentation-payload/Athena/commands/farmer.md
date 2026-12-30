@@ -59,7 +59,7 @@ Usage: farmer [port] [-ssl] [-thumbprint <sha1>] [-auth ntlm|basic]
 - T1187  
 ## Detailed Summary
 
-Each connection gets its own random NTLM challenge, and the challenge shown with a capture is the one that hashcat needs. Captures are reported as they arrive with the source address, the user, the realm and, for NetNTLMv2, the client challenge and timestamp. The same account from the same address is only reported once per run.
+Each connection gets its own random NTLM challenge, and the challenge shown with a capture is the one that hashcat needs. Captures are reported as they arrive with the source address, the user, the realm and, for NetNTLMv2, the client challenge and timestamp. The same account from the same address is only reported once per run. Unique captures are automatically recorded in Mythic's Credential Store (`hash` for NTLM, `plaintext` for Basic auth) and emit a warning alert (with webhook metadata excluding cleartext passwords).
 
 Point `crop` at this listener with a UNC path such as `\\host@7777\share` so the WebClient service authenticates over WebDAV. WebDAV authentication does not request signing, which is what makes it the one worth relaying.
 

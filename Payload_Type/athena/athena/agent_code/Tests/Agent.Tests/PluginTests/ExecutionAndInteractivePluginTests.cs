@@ -1,5 +1,9 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Agent.Managers;
+using Agent.ShellInternal;
 using Agent.Utilities;
 using Microsoft.Win32.SafeHandles;
 
@@ -96,38 +100,37 @@ namespace Agent.Tests.PluginTests
             bool exitSent = false;
             try
             {
-                // Act
+                // Act: LF-terminated arithmetic command proves LF->CR normalization and execution (not mere input echo)
                 await shell.Execute(job);
+                string execCmd = OperatingSystem.IsWindows() ? "set /a 4000+242\n" : "echo $((4000+242))\n";
                 shell.Interact(new InteractMessage
                 {
                     task_id = "sh-1",
-                    data = Misc.Base64Encode("echo ATHENA_SHELL_OK"),
+                    data = Misc.Base64Encode(execCmd),
                     message_type = InteractiveMessageType.Input,
                 });
 
-                string accumulated = string.Empty;
-                DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < deadline && !accumulated.Contains("ATHENA_SHELL_OK", StringComparison.Ordinal))
-                {
-                    if (mm.HasResponses())
-                    {
-                        GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
-                        if (gt?.interactive is not null)
-                        {
-                            foreach (InteractMessage msg in gt.interactive)
-                            {
-                                accumulated += Misc.Base64Decode(msg.data);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
-                    }
-                }
+                string accumulated = await WaitForInteractiveTextAsync(mm, "sh-1", "4242", TimeSpan.FromSeconds(5));
+                StringAssert.Contains(accumulated, "4242");
 
-                // Assert interactive output
-                StringAssert.Contains(accumulated, "ATHENA_SHELL_OK");
+                // Partial input without newline (Mythic None line-ending mode) continues when completed
+                string part1 = OperatingSystem.IsWindows() ? "set /a 100+" : "echo $((100+";
+                string part2 = OperatingSystem.IsWindows() ? "23\n" : "23))\n";
+                shell.Interact(new InteractMessage
+                {
+                    task_id = "sh-1",
+                    data = Misc.Base64Encode(part1),
+                    message_type = InteractiveMessageType.Input,
+                });
+                await Task.Delay(100);
+                shell.Interact(new InteractMessage
+                {
+                    task_id = "sh-1",
+                    data = Misc.Base64Encode(part2),
+                    message_type = InteractiveMessageType.Input,
+                });
+                accumulated += await WaitForInteractiveTextAsync(mm, "sh-1", "123", TimeSpan.FromSeconds(5), accumulated);
+                StringAssert.Contains(accumulated, "123");
 
                 // Exit and assert Exit interactive message + empty completed TaskResponse (no JSON in user_output)
                 exitSent = true;
@@ -138,43 +141,9 @@ namespace Agent.Tests.PluginTests
                     message_type = InteractiveMessageType.Exit,
                 });
 
-                TaskResponse? exitResponse = null;
-                InteractMessage? exitInteract = null;
-                DateTime exitDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < exitDeadline && (exitResponse is null || exitInteract is null))
-                {
-                    if (mm.HasResponses())
-                    {
-                        GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
-                        if (gt?.interactive is not null)
-                        {
-                            foreach (InteractMessage msg in gt.interactive)
-                            {
-                                if (msg.task_id == "sh-1" && msg.message_type == InteractiveMessageType.Exit)
-                                {
-                                    exitInteract = msg;
-                                }
-                            }
-                        }
-
-                        if (gt?.responses is not null)
-                        {
-                            foreach (string raw in gt.responses)
-                            {
-                                TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
-                                if (candidate is not null && candidate.task_id == "sh-1" && candidate.completed)
-                                {
-                                    exitResponse = candidate;
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
-                    }
-                }
-
+                (List<InteractMessage> exitMsgs, TaskResponse? exitResponse) =
+                    await WaitForTaskExitAsync(mm, "sh-1", TimeSpan.FromSeconds(5));
+                InteractMessage? exitInteract = exitMsgs.FirstOrDefault(m => m.message_type == InteractiveMessageType.Exit);
                 Assert.IsNotNull(exitInteract, "Expected Exit InteractMessage on shell exit.");
                 StringAssert.Contains(Misc.Base64Decode(exitInteract.data), "exited");
                 Assert.IsNotNull(exitResponse, "Expected completed TaskResponse on Exit.");
@@ -186,37 +155,8 @@ namespace Agent.Tests.PluginTests
                 using var shortJob = MakeJob("shell", new Dictionary<string, string> { ["shell"] = shortCmd }, taskId: "sh-short");
                 await shell.Execute(shortJob);
 
-                var shortInteractive = new List<InteractMessage>();
-                TaskResponse? shortComplete = null;
-                DateTime shortDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < shortDeadline && (shortComplete is null || !shortInteractive.Any(m => m.message_type == InteractiveMessageType.Exit)))
-                {
-                    if (mm.HasResponses())
-                    {
-                        GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
-                        if (gt?.interactive is not null)
-                        {
-                            shortInteractive.AddRange(gt.interactive.Where(m => m.task_id == "sh-short"));
-                        }
-
-                        if (gt?.responses is not null)
-                        {
-                            foreach (string raw in gt.responses)
-                            {
-                                TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
-                                if (candidate is not null && candidate.task_id == "sh-short" && candidate.completed)
-                                {
-                                    shortComplete = candidate;
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None);
-                    }
-                }
-
+                (List<InteractMessage> shortInteractive, TaskResponse? shortComplete) =
+                    await WaitForTaskExitAsync(mm, "sh-short", TimeSpan.FromSeconds(5));
                 int outputIndex = shortInteractive.FindIndex(m => m.message_type == InteractiveMessageType.Output);
                 int exitIndex = shortInteractive.FindIndex(m => m.message_type == InteractiveMessageType.Exit);
                 Assert.IsTrue(outputIndex >= 0, "Expected stdout Output InteractMessage from short-lived command.");
@@ -225,6 +165,17 @@ namespace Agent.Tests.PluginTests
                 Assert.IsNotNull(shortComplete, "Expected completed TaskResponse for short-lived command.");
                 Assert.AreEqual("success", shortComplete.status);
                 Assert.AreEqual(string.Empty, shortComplete.user_output);
+
+                // job-kill cancellation terminates an active shell session cleanly
+                using var cancelJob = MakeJob("shell", new Dictionary<string, string>(), taskId: "sh-cancel");
+                await shell.Execute(cancelJob);
+                cancelJob.cancellationtokensource.Cancel();
+
+                (List<InteractMessage> cancelMsgs, TaskResponse? cancelComplete) =
+                    await WaitForTaskExitAsync(mm, "sh-cancel", TimeSpan.FromSeconds(5));
+                Assert.IsTrue(cancelMsgs.Any(m => m.message_type == InteractiveMessageType.Exit), "Expected Exit InteractMessage on job-kill.");
+                Assert.IsNotNull(cancelComplete, "Expected completed TaskResponse on job-kill.");
+                Assert.IsTrue(cancelComplete.completed);
 
                 // Start failure writes plain-text error (not JSON)
                 using var badShellJob = MakeJob("shell", new Dictionary<string, string> { ["shell"] = "nonexistent_athena_shell_binary_12345" }, taskId: "sh-err");
@@ -250,6 +201,339 @@ namespace Agent.Tests.PluginTests
                     });
                 }
             }
+        }
+
+        [TestMethod]
+        public void PtyStreamHelpers_NormalizesLineEndingsPreservesUtf8AndParsesCommands()
+        {
+            // PTY normalizes CRLF and LF to CR without appending a newline
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes("echo hi\r"),
+                PtyStreamHelpers.NormalizeInput("echo hi\r\n"u8, isPty: true, isWindows: true));
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes("echo hi\r"),
+                PtyStreamHelpers.NormalizeInput("echo hi\n"u8, isPty: true, isWindows: false));
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes("q"),
+                PtyStreamHelpers.NormalizeInput("q"u8, isPty: true, isWindows: true));
+
+            // Pipe fallback normalizes line endings to OS convention without appending a newline
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes("a\r\nb\r\n"),
+                PtyStreamHelpers.NormalizeInput("a\nb\r"u8, isPty: false, isWindows: true));
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes("a\nb\n"),
+                PtyStreamHelpers.NormalizeInput("a\r\nb\r"u8, isPty: false, isWindows: false));
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes("tab"),
+                PtyStreamHelpers.NormalizeInput("tab"u8, isPty: false, isWindows: true));
+
+            // UTF-8 boundary detection across 1/2/3/4-byte sequences
+            Assert.AreEqual(1, PtyStreamHelpers.GetCompleteUtf8Length("a"u8));
+            byte[] twoByte = Encoding.UTF8.GetBytes("é");
+            Assert.AreEqual(0, PtyStreamHelpers.GetCompleteUtf8Length(twoByte.AsSpan(0, 1)));
+            Assert.AreEqual(2, PtyStreamHelpers.GetCompleteUtf8Length(twoByte));
+
+            byte[] threeByte = Encoding.UTF8.GetBytes("€");
+            Assert.AreEqual(0, PtyStreamHelpers.GetCompleteUtf8Length(threeByte.AsSpan(0, 2)));
+            Assert.AreEqual(3, PtyStreamHelpers.GetCompleteUtf8Length(threeByte));
+
+            byte[] fourByte = Encoding.UTF8.GetBytes("a😀");
+            Assert.AreEqual(1, PtyStreamHelpers.GetCompleteUtf8Length(fourByte.AsSpan(0, 3)));
+            Assert.AreEqual(5, PtyStreamHelpers.GetCompleteUtf8Length(fourByte));
+
+            // Invalid leading byte passes through without stalling
+            byte[] invalid = new byte[] { 0xFF, 0x80 };
+            Assert.AreEqual(2, PtyStreamHelpers.GetCompleteUtf8Length(invalid));
+
+            // POSIX parsing and Windows quoting
+            Assert.AreEqual(0, PtyStreamHelpers.ParsePosixCommandLine("   ").Length);
+            CollectionAssert.AreEqual(
+                new[] { "/bin/sh", "-c", "echo hi there" },
+                PtyStreamHelpers.ParsePosixCommandLine("/bin/sh -c \"echo hi there\""));
+            CollectionAssert.AreEqual(
+                new[] { "/tmp/my app/sh", "-i" },
+                PtyStreamHelpers.ParsePosixCommandLine("/tmp/my\\ app/sh -i"));
+
+            string tempDir = Path.Combine(Path.GetTempPath(), $"athena pty test {Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            string tempFile = Path.Combine(tempDir, "my tool.exe");
+            try
+            {
+                File.WriteAllText(tempFile, string.Empty);
+                Assert.AreEqual($"\"{tempFile}\"", PtyStreamHelpers.FormatWindowsCommandLine(tempFile));
+                Assert.AreEqual("cmd.exe /c whoami", PtyStreamHelpers.FormatWindowsCommandLine("cmd.exe /c whoami"));
+                CollectionAssert.AreEqual(new[] { tempFile }, PtyStreamHelpers.ParsePosixCommandLine(tempFile));
+            }
+            finally
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void ShellArgs_TryParse_ValidatesDefaultsStringsRangesAndErrors()
+        {
+            Assert.IsTrue(ShellArgs.TryParse("", out ShellArgs emptyArgs, out _));
+            Assert.AreEqual(((short)ShellArgs.DefaultCols, (short)ShellArgs.DefaultRows), emptyArgs.ResolveDimensions());
+
+            Assert.IsTrue(ShellArgs.TryParse("""{"shell":"pwsh.exe","cols":"80","rows":"24"}""", out ShellArgs strArgs, out _));
+            Assert.AreEqual("pwsh.exe", strArgs.Shell);
+            Assert.AreEqual((short)80, strArgs.ResolveDimensions().Cols);
+            Assert.AreEqual((short)24, strArgs.ResolveDimensions().Rows);
+
+            Assert.IsFalse(ShellArgs.TryParse("""{"cols":0}""", out _, out _));
+            Assert.IsFalse(ShellArgs.TryParse("""{"cols":-5}""", out _, out _));
+            Assert.IsFalse(ShellArgs.TryParse("""{"rows":1001}""", out _, out _));
+            Assert.IsFalse(ShellArgs.TryParse("{bad-json", out _, out _));
+            Assert.IsFalse(ShellArgs.TryParse("null", out _, out _));
+        }
+
+        [TestMethod]
+        public async Task ShellPlugin_FallsBackOnPtyUnavailable_ForwardsControlKeys_AndRejectsDuplicateTaskId()
+        {
+            var primary = new FakeShellBackend(isPty: true, throwPtyUnavailable: true);
+            var fallback = new FakeShellBackend(isPty: false);
+            ShellStartOptions fallbackOptions = default;
+            var mm = new MessageManager(new TestLogger());
+            Assembly shellAsm = Assembly.Load("shell, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null");
+            Type shellPluginType = shellAsm.GetTypes().Single(t => !t.IsAbstract && typeof(IPlugin).IsAssignableFrom(t));
+            Func<ShellStartOptions, IShellSessionBackend> primaryFactory = _ => primary;
+            Func<ShellStartOptions, IShellSessionBackend> fallbackFactory = opts =>
+            {
+                fallbackOptions = opts;
+                return fallback;
+            };
+            var plugin = (IInteractivePlugin)Activator.CreateInstance(
+                shellPluginType,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                binder: null,
+                args: new object?[] { mm, null, primaryFactory, fallbackFactory },
+                culture: null)!;
+
+            using var job = MakeJob("shell", new Dictionary<string, string> { ["shell"] = "cmd.exe", ["cols"] = "90", ["rows"] = "25" }, "fb-1");
+            await plugin.Execute(job);
+
+            Assert.IsTrue(primary.Disposed);
+            Assert.IsTrue(fallback.Started);
+            Assert.IsTrue(fallbackOptions.Cols == 90 && fallbackOptions.Rows == 25);
+
+            // Duplicate task ID rejected without affecting active session
+            using var dupJob = MakeJob("shell", new Dictionary<string, string> { ["shell"] = "cmd.exe" }, "fb-1");
+            await plugin.Execute(dupJob);
+            TaskResponse? dupError = mm.GetTaskResponses()
+                .Select(r => JsonSerializer.Deserialize<TaskResponse>(r))
+                .FirstOrDefault(r => r is not null && r.task_id == "fb-1");
+            Assert.IsNotNull(dupError);
+            Assert.AreEqual("error", dupError.status);
+            StringAssert.Contains(dupError.user_output, "Session already exists");
+
+            // Control keys forwarded as raw bytes
+            plugin.Interact(new InteractMessage { task_id = "fb-1", message_type = InteractiveMessageType.CtrlC });
+            plugin.Interact(new InteractMessage { task_id = "fb-1", message_type = InteractiveMessageType.Tab });
+            plugin.Interact(new InteractMessage { task_id = "fb-1", message_type = InteractiveMessageType.Escape });
+            plugin.Interact(new InteractMessage { task_id = "fb-1", message_type = InteractiveMessageType.CtrlD });
+            plugin.Interact(new InteractMessage { task_id = "fb-1", message_type = InteractiveMessageType.CtrlZ });
+            CollectionAssert.AreEqual(new byte[] { 0x03, 0x09, 0x1B, 0x04, 0x1A }, fallback.WrittenBytes);
+
+            // Input uses pipe line-ending normalization because fallback.IsPty is false
+            plugin.Interact(new InteractMessage
+            {
+                task_id = "fb-1",
+                data = Misc.Base64Encode("dir\n"),
+                message_type = InteractiveMessageType.Input,
+            });
+            string expectedNewline = OperatingSystem.IsWindows() ? "dir\r\n" : "dir\n";
+            CollectionAssert.AreEqual(
+                Encoding.UTF8.GetBytes(expectedNewline),
+                fallback.WrittenBytes.Skip(5).ToArray());
+
+            plugin.Interact(new InteractMessage { task_id = "fb-1", message_type = InteractiveMessageType.Exit });
+            Assert.IsTrue(fallback.Stopped);
+        }
+
+        private sealed class FakeShellBackend : IShellSessionBackend
+        {
+            private readonly bool _throwPtyUnavailable;
+
+            public int ProcessId => 4242;
+            public bool IsPty { get; }
+            public bool Started { get; private set; }
+            public bool Stopped { get; private set; }
+            public bool Disposed { get; private set; }
+            public List<byte> WrittenBytes { get; } = new();
+
+            public FakeShellBackend(bool isPty, bool throwPtyUnavailable = false)
+            {
+                IsPty = isPty;
+                _throwPtyUnavailable = throwPtyUnavailable;
+            }
+
+            public void Start(Action<ReadOnlySpan<byte>> onOutput, Action<int> onExited)
+            {
+                if (_throwPtyUnavailable)
+                {
+                    throw new PtyUnavailableException("simulated unavailable");
+                }
+
+                Started = true;
+            }
+
+            public void Write(ReadOnlySpan<byte> data) => WrittenBytes.AddRange(data.ToArray());
+
+            public void Resize(short cols, short rows)
+            {
+            }
+
+            public int Stop()
+            {
+                Stopped = true;
+                return 0;
+            }
+
+            public void Dispose() => Disposed = true;
+        }
+
+        /// <summary>
+        /// Fires onExited shortly after Start and makes Stop() block until the exit
+        /// was actually emitted (the runner's onExit callback). The exit callback needs
+        /// the runner's lifecycle lock, so Stop() must not hold that lock while the
+        /// backend waits — otherwise the callback stalls until Stop's timeout.
+        /// </summary>
+        private sealed class GateBackend : IShellSessionBackend
+        {
+            private readonly ManualResetEventSlim _exitEmitted;
+
+            public GateBackend(ManualResetEventSlim exitEmitted)
+            {
+                _exitEmitted = exitEmitted;
+            }
+
+            public int ProcessId => 4243;
+            public bool IsPty => true;
+
+            public void Start(Action<ReadOnlySpan<byte>> onOutput, Action<int> onExited)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(200).ConfigureAwait(false);
+                    onExited(0);
+                });
+            }
+
+            public void Write(ReadOnlySpan<byte> data)
+            {
+            }
+
+            public void Resize(short cols, short rows)
+            {
+            }
+
+            public int Stop() => _exitEmitted.Wait(3000) ? 0 : -1;
+
+            public void Dispose()
+            {
+            }
+        }
+
+        [TestMethod]
+        public void ShellSessionRunner_Stop_DoesNotHoldLifecycleLockAcrossBackendStop()
+        {
+            // Arrange
+            var mm = new MessageManager(new TestLogger());
+            using var exitEmitted = new ManualResetEventSlim(false);
+            var backend = new GateBackend(exitEmitted);
+            var runner = new ShellSessionRunner(
+                new ShellStartOptions("cmd.exe", 80, 24, 0),
+                "stop-gate-1",
+                mm,
+                tokenManager: null,
+                onExit: _ => exitEmitted.Set(),
+                backendFactory: _ => backend);
+
+            Assert.IsTrue(runner.Start());
+
+            // Act — the backend's Stop() blocks until the exit callback (which needs
+            // the lifecycle lock) has run; Stop must not hold that lock meanwhile.
+            var stopwatch = Stopwatch.StartNew();
+            runner.Stop();
+            stopwatch.Stop();
+
+            // Assert
+            Assert.IsTrue(exitEmitted.IsSet, "Exit callback never completed: Stop() held the lifecycle lock while the backend waited on its exit callback.");
+            Assert.IsTrue(
+                stopwatch.ElapsedMilliseconds < 1500,
+                $"Stop() stalled {stopwatch.ElapsedMilliseconds}ms behind its own exit callback.");
+        }
+
+        private static async Task<string> WaitForInteractiveTextAsync(
+            MessageManager mm,
+            string taskId,
+            string expectedSubstring,
+            TimeSpan timeout,
+            string initial = "")
+        {
+            string accumulated = initial;
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline && !accumulated.Contains(expectedSubstring, StringComparison.Ordinal))
+            {
+                if (mm.HasResponses())
+                {
+                    GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+                    if (gt?.interactive is not null)
+                    {
+                        foreach (InteractMessage msg in gt.interactive.Where(m => m.task_id == taskId))
+                        {
+                            accumulated += Misc.Base64Decode(msg.data);
+                        }
+                    }
+                }
+                else
+                {
+                    await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None);
+                }
+            }
+
+            return accumulated;
+        }
+
+        private static async Task<(List<InteractMessage> Interactive, TaskResponse? Completed)> WaitForTaskExitAsync(
+            MessageManager mm,
+            string taskId,
+            TimeSpan timeout)
+        {
+            var interactive = new List<InteractMessage>();
+            TaskResponse? completed = null;
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline && (completed is null || !interactive.Any(m => m.message_type == InteractiveMessageType.Exit)))
+            {
+                if (mm.HasResponses())
+                {
+                    GetTasking? gt = JsonSerializer.Deserialize<GetTasking>(mm.GetAgentResponseString());
+                    if (gt?.interactive is not null)
+                    {
+                        interactive.AddRange(gt.interactive.Where(m => m.task_id == taskId));
+                    }
+
+                    if (gt?.responses is not null)
+                    {
+                        foreach (string raw in gt.responses)
+                        {
+                            TaskResponse? candidate = JsonSerializer.Deserialize<TaskResponse>(raw);
+                            if (candidate is not null && candidate.task_id == taskId && candidate.completed)
+                            {
+                                completed = candidate;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    await mm.WaitForResponsesAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None);
+                }
+            }
+
+            return (interactive, completed);
         }
 
         [TestMethod]

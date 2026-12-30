@@ -202,6 +202,7 @@ class CoffCommandBase(CommandBase, ABC):
         timeout: int = 60,
         display_params: str = "",
         supported_archs: tuple[str, ...] | frozenset[str] = _SUPPORTED_BOF_ARCHS,
+        is_async: bool = False,
     ) -> PTTaskCreateTaskingMessageResponse:
         arch = (taskData.Callback.Architecture or "").lower()
         allowed = {a.lower() for a in supported_archs}
@@ -224,19 +225,21 @@ class CoffCommandBase(CommandBase, ABC):
             else ""
         )
 
+        params_dict = {
+            "coffFile": file_id,
+            "functionName": function_name,
+            "arguments": serialized_args,
+            "timeout": timeout,
+        }
+        if is_async:
+            params_dict["async"] = True
+
         subtask = await SendMythicRPCTaskCreateSubtask(
             MythicRPCTaskCreateSubtaskMessage(
                 taskData.Task.ID,
                 CommandName="coff",
                 SubtaskCallbackFunction="coff_completion_callback",
-                Params=json.dumps(
-                    {
-                        "coffFile": file_id,
-                        "functionName": function_name,
-                        "arguments": serialized_args,
-                        "timeout": timeout,
-                    }
-                ),
+                Params=json.dumps(params_dict),
                 Token=taskData.Task.TokenID,
             )
         )

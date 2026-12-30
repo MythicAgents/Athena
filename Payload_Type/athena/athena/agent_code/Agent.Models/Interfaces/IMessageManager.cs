@@ -40,6 +40,11 @@ namespace Agent.Interfaces
         bool HasActiveProxyTraffic(int idleWindowMs = 5000) => false;
         void NotifyProxyActivity() { }
 
+        /// <summary>
+        /// Requests an immediate communication check-in wakeup without enabling proxy burst polling.
+        /// </summary>
+        void RequestWakeup() { }
+
         void Write(string? output, string task_id, bool completed, string status);
 
         /// <summary>
@@ -106,6 +111,19 @@ namespace Agent.Interfaces
         void CompleteJob(string task_id);
         string GetAgentResponseString();
         bool HasResponses();
+
+        /// <summary>
+        /// Returns the unacknowledged outbound agent payload awaiting (re)send, if any.
+        /// </summary>
+        string? GetPendingOutboundPayload() => null;
+
+        /// <summary>
+        /// Tracks an unacknowledged outbound agent payload in a shared slot so any
+        /// profile (including a failover profile) can resend it; pass null to
+        /// acknowledge a successful send.
+        /// </summary>
+        void SetPendingOutboundPayload(string? payload) { }
+
         bool CaptureStdOut(string task_id);
         bool ReleaseStdOut();
         bool StdIsBusy();

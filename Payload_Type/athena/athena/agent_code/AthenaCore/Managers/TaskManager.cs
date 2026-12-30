@@ -23,12 +23,20 @@ namespace Agent.Managers
         private readonly ConcurrentDictionary<string, SemaphoreSlim> proxyDispatchGates = new();
         private readonly object fileTaskGatesLock = new();
         private readonly Dictionary<string, RefCountedGate> fileTaskGates = new();
+        private IProfileController? _profileController;
+
         public TaskManager(ILogger logger, IAssemblyManager assemblyManager, IMessageManager messageManager, ITokenManager tokenManager)
         {
             this.logger = logger;
             this.assemblyManager = assemblyManager;
             this.messageManager = messageManager;
             this.tokenManager = tokenManager;
+        }
+
+        public void RegisterProfileController(IProfileController controller)
+        {
+            ArgumentNullException.ThrowIfNull(controller);
+            _profileController = controller;
         }
 
         public Task StartTaskAsync(ServerJob job)
@@ -145,6 +153,12 @@ namespace Agent.Managers
                         this.messageManager.CompleteJob(job.task.id);
                     }
                     break;
+                case "list-profiles":
+                    HandleListProfiles(job);
+                    break;
+                case "switch-profile":
+                    HandleSwitchProfile(job);
+                    break;
                 default:
                     _ = Task.Run(async () =>
                     {
@@ -180,6 +194,72 @@ namespace Agent.Managers
             }
 
             return Task.CompletedTask;
+        }
+
+        private void HandleListProfiles(ServerJob job)
+        {
+            if (_profileController is null)
+            {
+                this.messageManager.WriteError(job.task.id, "Profile controller is not available.", "profile_controller_unavailable");
+                return;
+            }
+
+            List<ProfileStatusOutput> profiles = _profileController.GetProfiles().ToList();
+            this.messageManager.WriteJson(job.task.id, profiles, StructuredOutputJsonContext.Default.ListProfileStatusOutput);
+        }
+
+        private void HandleSwitchProfile(ServerJob job)
+        {
+            if (_profileController is null)
+            {
+                this.messageManager.WriteError(job.task.id, "Profile controller is not available.", "profile_controller_unavailable");
+                return;
+            }
+
+            string selector = ExtractProfileSelector(job.task.parameters);
+            ProfileSwitchDecision decision = _profileController.PrepareProfileSwitch(selector);
+            if (!decision.Success)
+            {
+                this.messageManager.WriteError(
+                    job.task.id,
+                    decision.Error ?? "Failed to switch profile.",
+                    decision.ErrorCode ?? "switch_profile_error");
+                return;
+            }
+
+            // Stop the outgoing beacon before enqueuing the response: duplex profiles
+            // (websocket/smb/tcp) have their WaitForResponsesAsync woken by WriteJson,
+            // which would otherwise drain the ProfileSwitchOutput onto the outgoing
+            // profile or strand it in its pending payload when the stop lands.
+            decision.ProfileToStop?.StopBeacon();
+            this.messageManager.WriteJson(job.task.id, decision.Output!, StructuredOutputJsonContext.Default.ProfileSwitchOutput);
+        }
+
+        private static string ExtractProfileSelector(string? rawParameters)
+        {
+            if (string.IsNullOrWhiteSpace(rawParameters))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = rawParameters.Trim();
+            if (!trimmed.StartsWith('{'))
+            {
+                return trimmed;
+            }
+
+            Dictionary<string, string> args = Misc.ConvertJsonStringToDict(trimmed);
+            if (args.TryGetValue("profile", out string? profile) && !string.IsNullOrWhiteSpace(profile))
+            {
+                return profile;
+            }
+
+            if (args.TryGetValue("index", out string? index) && !string.IsNullOrWhiteSpace(index))
+            {
+                return index;
+            }
+
+            return args.TryGetValue("name", out string? name) ? name : string.Empty;
         }
         public async Task HandleServerResponses(List<ServerTaskingResponse> responses)
         {

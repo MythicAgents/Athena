@@ -85,6 +85,9 @@ ds_disconnect_mod = _load_mod("ds-disconnect.py", "ds_disconnect")
 smb_link_mod = _load_mod("smb-link.py", "smb_link")
 smb_unlink_mod = _load_mod("smb-unlink.py", "smb_unlink")
 smb_list_mod = _load_mod("smb-list.py", "smb_list")
+tcp_link_mod = _load_mod("tcp-link.py", "tcp_link")
+tcp_unlink_mod = _load_mod("tcp-unlink.py", "tcp_unlink")
+tcp_list_mod = _load_mod("tcp-list.py", "tcp_list")
 reg_mod = _load_mod("reg.py", "reg")
 reg_query_mod = _load_mod("reg-query.py", "reg_query")
 reg_add_mod = _load_mod("reg-add.py", "reg_add")
@@ -93,6 +96,7 @@ token_mod = _load_mod("token.py", "token")
 token_make_mod = _load_mod("token-make.py", "token_make")
 token_steal_mod = _load_mod("token-steal.py", "token_steal")
 token_list_mod = _load_mod("token-list.py", "token_list")
+token_remove_mod = _load_mod("token-remove.py", "token_remove")
 http_server_mod = _load_mod("http-server.py", "http_server")
 http_server_start_mod = _load_mod("http-server-start.py", "http_server_start")
 http_server_host_mod = _load_mod("http-server-host.py", "http_server_host")
@@ -122,8 +126,9 @@ class TestRegistryAndLoadExpansion:
         [
             ("ds", ["ds-connect", "ds-query", "ds-disconnect"]),
             ("smb", ["smb-link", "smb-unlink", "smb-list"]),
+            ("tcp", ["tcp-link", "tcp-unlink", "tcp-list"]),
             ("reg", ["reg-query", "reg-add", "reg-delete"]),
-            ("token", ["token-make", "token-steal", "token-list"]),
+            ("token", ["token-make", "token-steal", "token-list", "token-remove"]),
             ("http-server", ["http-server-start", "http-server-host", "http-server-list", "http-server-stop"]),
             ("rportfwd", ["rportfwd-start", "rportfwd-stop", "rportfwd-list"]),
             ("portfwd", ["portfwd-start", "portfwd-stop"]),
@@ -145,8 +150,10 @@ class TestRegistryAndLoadExpansion:
         ("parent", "subcommand"),
         [
             ("smb", "smb-link"),
+            ("tcp", "tcp-link"),
             ("reg", "reg-query"),
             ("token", "token-make"),
+            ("token", "token-remove"),
             ("http-server", "http-server-stop"),
             ("rportfwd", "rportfwd-start"),
             ("rportfwd", "rportfwd-list"),
@@ -304,6 +311,78 @@ class TestSmbSplitCommands:
         resp = asyncio.run(_make_cmd(smb_list_mod.SmbListCommand).create_go_tasking(td))
         assert resp.Success is True
         assert resp.CommandName == "smb"
+        assert json.loads(str(td.args)) == {"action": "list"}
+
+
+class TestTcpSplitCommands:
+    def test_tcp_link_json_and_mythic_connection_info(self):
+        cli_td = _make_task_data(
+            tcp_link_mod.TcpLinkArguments,
+            json.dumps({"hostname": "10.0.0.9", "port": 40001}),
+        )
+        resp = asyncio.run(_make_cmd(tcp_link_mod.TcpLinkCommand).create_go_tasking(cli_td))
+        assert resp.Success is True
+        assert resp.CommandName == "tcp"
+        assert json.loads(str(cli_td.args)) == {
+            "action": "link",
+            "hostname": "10.0.0.9",
+            "port": 40001,
+        }
+
+        conn_td = _make_task_data(
+            tcp_link_mod.TcpLinkArguments,
+            {
+                "connection_info": {
+                    "host": "APP01",
+                    "c2_profile": {"name": "tcp", "parameters": {"port": "42222"}},
+                }
+            },
+            group_name="Mythic Link",
+            location="modal",
+        )
+        resp2 = asyncio.run(_make_cmd(tcp_link_mod.TcpLinkCommand).create_go_tasking(conn_td))
+        assert resp2.Success is True
+        assert resp2.CommandName == "tcp"
+        assert json.loads(str(conn_td.args)) == {
+            "action": "link",
+            "hostname": "APP01",
+            "port": 42222,
+        }
+
+    def test_tcp_unlink_link_info_and_bare_cli(self):
+        bare_td = _make_task_data(tcp_unlink_mod.TcpUnlinkArguments, "")
+        resp_bare = asyncio.run(_make_cmd(tcp_unlink_mod.TcpUnlinkCommand).create_go_tasking(bare_td))
+        assert resp_bare.Success is True
+        assert resp_bare.CommandName == "tcp"
+        assert json.loads(str(bare_td.args))["action"] == "unlink"
+
+        link_td = _make_task_data(
+            tcp_unlink_mod.TcpUnlinkArguments,
+            {
+                "link_info": {
+                    "callback_uuid": "11111111-2222-3333-4444-555555555555",
+                    "host": "APP01",
+                    "c2_profile": {"name": "tcp", "parameters": {"port": 42222}},
+                }
+            },
+            group_name="Link Info",
+            location="modal",
+        )
+        resp_link = asyncio.run(_make_cmd(tcp_unlink_mod.TcpUnlinkCommand).create_go_tasking(link_td))
+        assert resp_link.Success is True
+        assert resp_link.CommandName == "tcp"
+        assert json.loads(str(link_td.args)) == {
+            "action": "unlink",
+            "link_id": "11111111-2222-3333-4444-555555555555",
+            "hostname": "APP01",
+            "port": 42222,
+        }
+
+    def test_tcp_list_dispatches_directly(self):
+        td = _make_task_data(tcp_list_mod.TcpListArguments, "")
+        resp = asyncio.run(_make_cmd(tcp_list_mod.TcpListCommand).create_go_tasking(td))
+        assert resp.Success is True
+        assert resp.CommandName == "tcp"
         assert json.loads(str(td.args)) == {"action": "list"}
 
 
@@ -477,6 +556,41 @@ class TestTokenSplitCommands:
 
         with pytest.raises(ValueError):
             _make_task_data(token_mod.TokenArguments, json.dumps({"action": "make"}))
+
+    def test_token_remove_valid_alias_validation_and_parent(self):
+        rm_td = _make_task_data(token_remove_mod.TokenRemoveArguments, json.dumps({"token_id": 3}))
+        resp_rm = asyncio.run(_make_cmd(token_remove_mod.TokenRemoveCommand).create_go_tasking(rm_td))
+        assert resp_rm.Success is True
+        assert resp_rm.CommandName == "token"
+        assert resp_rm.DisplayParams == "remove token 3"
+        assert json.loads(str(rm_td.args)) == {"action": "remove", "token_id": 3}
+
+        alias_td = _make_task_data(token_remove_mod.TokenRemoveArguments, json.dumps({"id": 7}))
+        resp_alias = asyncio.run(_make_cmd(token_remove_mod.TokenRemoveCommand).create_go_tasking(alias_td))
+        assert resp_alias.Success is True
+        assert json.loads(str(alias_td.args)) == {"action": "remove", "token_id": 7}
+
+        for bad_id in (0, -1):
+            bad_td = _make_task_data(token_remove_mod.TokenRemoveArguments, {"token_id": bad_id})
+            resp_bad = asyncio.run(_make_cmd(token_remove_mod.TokenRemoveCommand).create_go_tasking(bad_td))
+            assert resp_bad.Success is False
+
+        with pytest.raises(ValueError):
+            _make_task_data(token_remove_mod.TokenRemoveArguments, {"token_id": True})
+
+        parent_td = _make_task_data(token_mod.TokenArguments, json.dumps({"action": "remove", "token_id": 3}))
+        assert parent_td.args.get_parameter_group_name() == "Remove"
+        parent_resp = asyncio.run(_make_cmd(token_mod.TokenCommand).create_go_tasking(parent_td))
+        assert parent_resp.Success is True
+        assert parent_resp.DisplayParams == "remove token 3"
+        assert json.loads(str(parent_td.args)) == {"action": "remove", "token_id": 3}
+
+        parent_alias_td = _make_task_data(token_mod.TokenArguments, json.dumps({"action": "remove", "id": 5}))
+        assert parent_alias_td.args.get_parameter_group_name() == "Remove"
+        assert parent_alias_td.args.get_arg("token_id") == 5
+
+        parent_bad_td = _make_task_data(token_mod.TokenArguments, {"action": "remove", "token_id": 0})
+        assert asyncio.run(_make_cmd(token_mod.TokenCommand).create_go_tasking(parent_bad_td)).Success is False
 
 
 class TestHttpServerSplitCommands:

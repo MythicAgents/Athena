@@ -187,6 +187,22 @@ def test_load_rejects_ds_subcommands_directly(tmp_path):
         mock_msg.assert_awaited_once()
 
 
+def test_load_rejects_builtin_profile_commands(tmp_path):
+    cmd = load_mod.LoadCommand(agent_path=tmp_path, agent_code_path=str(tmp_path), agent_browserscript_path=tmp_path)
+
+    for builtin_cmd in ("switch-profile", "list-profiles"):
+        task_data = _make_task_data(builtin_cmd, [{"name": "obfuscate", "value": False}])
+        with patch.object(load_mod.message_utilities, "send_agent_message", new=AsyncMock()) as mock_msg:
+            try:
+                asyncio.run(cmd.create_go_tasking(task_data))
+                raised = False
+            except Exception as exc:
+                raised = "is a built-in command and does not need to be loaded" in str(exc)
+
+        assert raised, f"Expected load {builtin_cmd} to fail because it is built-in"
+        mock_msg.assert_awaited_once()
+
+
 def test_ds_csproj_copy_platform_dlls_uses_item_metadata_condition():
     ds_csproj = pathlib.Path(__file__).resolve().parents[3] / "agent_code" / "ds" / "ds.csproj"
     text = ds_csproj.read_text(encoding="utf-8")

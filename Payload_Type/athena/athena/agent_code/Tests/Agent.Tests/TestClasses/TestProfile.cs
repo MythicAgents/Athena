@@ -5,15 +5,19 @@ namespace Agent.Tests.TestInterfaces
 {
     public sealed class TestProfile : IProfile
     {
+        public string Name { get; set; } = "test";
         public event EventHandler<TaskingReceivedArgs>? SetTaskingReceived;
 
         public CheckinResponse? checkinResponse { get; set; }
         public GetTaskingResponse? getTaskingResponse { get; set; }
         public Func<Checkin, Task<CheckinResponse>>? CheckinHandler { get; set; }
+        public Func<Task>? StartBeaconHandler { get; set; }
         public List<Checkin> ReceivedCheckins { get; } = new();
         public int CheckinAttempts => ReceivedCheckins.Count;
+        public int StartBeaconAttempts { get; private set; }
         public bool StartBeaconCalled { get; private set; }
         public bool StopBeaconCalled { get; private set; }
+        public bool HasBeaconFailed { get; set; }
 
         public TestProfile()
         {
@@ -49,9 +53,16 @@ namespace Agent.Tests.TestInterfaces
             };
         }
 
-        public Task StartBeacon()
+        public async Task StartBeacon()
         {
+            StartBeaconAttempts++;
             StartBeaconCalled = true;
+            if (StartBeaconHandler is not null)
+            {
+                await StartBeaconHandler();
+                return;
+            }
+
             GetTaskingResponse payload = getTaskingResponse ?? new GetTaskingResponse
             {
                 action = "get_tasking",
@@ -70,7 +81,6 @@ namespace Agent.Tests.TestInterfaces
             };
 
             SetTaskingReceived?.Invoke(this, new TaskingReceivedArgs(payload));
-            return Task.CompletedTask;
         }
 
         public void RaiseTasking(TaskingReceivedArgs args)

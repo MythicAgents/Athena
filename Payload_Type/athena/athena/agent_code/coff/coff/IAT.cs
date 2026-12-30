@@ -94,7 +94,7 @@ namespace Agent
 
             string key = dll_name + "$" + func_name;
             IntPtr entryAddr = this.iat_addr + (this.iat_count * IntPtr.Size);
-            Marshal.WriteInt64(entryAddr, func_address.ToInt64());
+            Marshal.WriteIntPtr(entryAddr, func_address);
             this.iat_entries[key] = entryAddr;
             this.iat_count++;
             return entryAddr;
@@ -112,7 +112,7 @@ namespace Agent
 
             // Write the new address into our IAT memory.
             // we don't need to update our internal iat_entries dict as that is just a mapping of name to IAT memory location.
-            Marshal.WriteInt64(entryAddr, func_address.ToInt64());
+            Marshal.WriteIntPtr(entryAddr, func_address);
             error = string.Empty;
             return true;
         }

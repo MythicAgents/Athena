@@ -10,12 +10,47 @@ namespace Agent.Tests.TestClasses
         private readonly object _responsesLock = new();
         public List<string> taskResponses { get; } = new();
         public List<InteractMessage> interactMessages { get; } = new();
+        public List<DelegateMessage> delegateMessages { get; } = new();
         public ConcurrentDictionary<string, ServerJob> activeJobs { get; } = new();
         public AutoResetEvent hasResponse { get; } = new(false);
+        private int _wakeupCount;
+        public int WakeupCount => Volatile.Read(ref _wakeupCount);
+        private readonly object _pendingOutboundLock = new();
+        private string? _pendingOutboundPayload;
+
+        public string? GetPendingOutboundPayload()
+        {
+            lock (_pendingOutboundLock)
+            {
+                return _pendingOutboundPayload;
+            }
+        }
+
+        public void SetPendingOutboundPayload(string? payload)
+        {
+            lock (_pendingOutboundLock)
+            {
+                _pendingOutboundPayload = string.IsNullOrEmpty(payload) ? null : payload;
+            }
+        }
+
+        public void RequestWakeup()
+        {
+            Interlocked.Increment(ref _wakeupCount);
+            hasResponse.Set();
+        }
 
         public void AddDatagram(DatagramSource source, ServerDatagram dg) => hasResponse.Set();
 
-        public void AddDelegateMessage(DelegateMessage dm) => hasResponse.Set();
+        public void AddDelegateMessage(DelegateMessage dm)
+        {
+            lock (_responsesLock)
+            {
+                delegateMessages.Add(dm);
+            }
+
+            hasResponse.Set();
+        }
 
         public void AddInteractMessage(InteractMessage im)
         {
@@ -191,6 +226,14 @@ namespace Agent.Tests.TestClasses
             }
 
             return docs;
+        }
+
+        public List<DelegateMessage> GetDelegates()
+        {
+            lock (_responsesLock)
+            {
+                return delegateMessages.ToList();
+            }
         }
 
         public string GetRecentOutput()
